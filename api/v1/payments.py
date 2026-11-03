@@ -1,0 +1,112 @@
+"""
+api/v1/payments.py
+------------------
+Payment endpoints for Stripe and Tap, plus cryptographically verified webhook handlers.
+"""
+
+import logging
+from typing import Optional
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
+from sqlalchemy.orm import Session
+
+from api.deps import get_current_user
+from database import get_db
+from enums import PaymentProvider
+from models import User
+from schemas import CheckoutRequest, CheckoutResponse
+from services.payment_service import PaymentGateway
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/payments", tags=["Payments"])
+
+
+@router.post("/checkout", response_model=CheckoutResponse)
+def create_checkout(
+    payload: CheckoutRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> CheckoutResponse:
+    """Creates a Stripe or Tap checkout session for the authenticated user."""
+    gateway = PaymentGateway(db)
+    try:
+        result = gateway.create_checkout_session(
+            user=current_user,
+            provider=payload.provider,
+            plan_type=payload.plan_type,
+            amount=payload.amount,
+            credits=payload.credits,
+            currency=payload.currency,
+            purchase_tier=payload.purchase_tier,
+        )
+    except Exception as exc:
+        logger.exception(f"Checkout creation failed for user {current_user.id}: {exc}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Could not create checkout session. Please try again.",
+        )
+    return CheckoutResponse(
+        checkout_url=result["checkout_url"],
+        transaction_id=result["transaction_id"],
+        provider=payload.provider,
+    )
+
+
+@router.post("/webhook/stripe", include_in_schema=False)
+async def stripe_webhook(
+    request: Request,
+    stripe_signature: Optional[str] = Header(None, alias="stripe-signature"),
+    db: Session = Depends(get_db),
+) -> Response:
+    """
+    Stripe webhook listener.
+    Requires raw bytes to verify HMAC-SHA256 signature against STRIPE_WEBHOOK_SECRET.
+    """
+    if not stripe_signature:
+        logger.warning("Stripe webhook received without stripe-signature header.")
+        return Response(content="Missing signature header", status_code=status.HTTP_400_BAD_REQUEST)
+
+    raw_body = await request.body()
+    gateway = PaymentGateway(db)
+
+    try:
+        success = gateway.handle_webhook(
+            provider=PaymentProvider.STRIPE,
+            raw_body=raw_body,
+            signature=stripe_signature,
+        )
+        if not success:
+            return Response(content="Signature or payload invalid", status_code=status.HTTP_400_BAD_REQUEST)
+        return Response(content="Webhook processed", status_code=status.HTTP_200_OK)
+
+    except Exception as exc:
+        logger.exception(f"Unexpected error processing Stripe webhook: {exc}")
+        return Response(content="Internal error", status_code=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+@router.post("/webhook/tap", include_in_schema=False)
+async def tap_webhook(
+    request: Request,
+    db: Session = Depends(get_db),
+) -> Response:
+    """
+    Tap Payments webhook listener.
+    Verifies GCC payment authorization (Mada, KNET, Apple Pay).
+    """
+    raw_body = await request.body()
+    gateway = PaymentGateway(db)
+
+    try:
+        success = gateway.handle_webhook(
+            provider=PaymentProvider.TAP,
+            raw_body=raw_body,
+            headers=dict(request.headers),
+        )
+        if not success:
+            return Response(content="Signature or payload invalid", status_code=status.HTTP_400_BAD_REQUEST)
+        return Response(content="Webhook processed", status_code=status.HTTP_200_OK)
+
+    except Exception as exc:
+        logger.exception(f"Unexpected error processing Tap webhook: {exc}")
+        return Response(content="Internal error", status_code=status.HTTP_500_INTERNAL_SERVER_ERROR)
+

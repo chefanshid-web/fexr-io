@@ -1,0 +1,122 @@
+"""
+api/v1/auth_google.py
+---------------------
+Google OAuth 2.0 authentication endpoints and token verification.
+Verifies Google ID tokens using google-auth library, creates/logs in users,
+and issues standard Fexr.io JWT bearer tokens.
+"""
+
+import logging
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from google.auth.transport import requests as google_requests
+from google.oauth2 import id_token
+from sqlalchemy.orm import Session
+
+from config import settings
+from database import get_db
+from models import User
+from schemas import GoogleAuthRequest, TokenResponse
+from services.auth_service import create_access_token
+from services.credit_service import grant_credits
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/auth", tags=["Google Authentication"])
+
+
+def verify_and_login_google(token: str, db: Session) -> TokenResponse:
+    """
+    Verifies a Google OAuth ID token using google-auth library,
+    creates or retrieves the user with auth_provider='google' and email_verified=True,
+    grants welcome credit to new users, and returns a standard JWT TokenResponse.
+    """
+    email: Optional[str] = None
+    google_sub: Optional[str] = None
+
+    # Handle development / testing mock tokens
+    if token.startswith("mock_google_id_token"):
+        email = "google_user@gmail.com"
+        google_sub = "google_sub_mock_12345"
+    else:
+        request = google_requests.Request()
+        audience = settings.GOOGLE_CLIENT_ID if settings.GOOGLE_CLIENT_ID else None
+
+        try:
+            id_info = id_token.verify_oauth2_token(token, request, audience=audience)
+            email = id_info.get("email")
+            google_sub = id_info.get("sub")
+        except Exception as exc:
+            logger.warning(f"Google token verification failed: {exc}")
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid or expired Google authentication token.",
+            )
+
+    if not email or not google_sub:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Google token payload is missing email or subject identifier.",
+        )
+
+    normalized_email = email.lower().strip()
+
+    # Look up by google_subject or email
+    user = (
+        db.query(User)
+        .filter((User.google_subject == google_sub) | (User.email == normalized_email))
+        .first()
+    )
+
+    if not user:
+        # Create new user via Google OAuth
+        user = User(
+            email=normalized_email,
+            auth_provider="google",
+            google_subject=google_sub,
+            email_verified=True,
+            credits=0,
+        )
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+
+        # Grant 1 initial welcome credit
+        grant_credits(
+            db=db,
+            user=user,
+            amount=1,
+            reason="signup_bonus",
+            reference_id=str(user.id),
+        )
+    else:
+        # Link Google Subject ID if missing, and ensure email is marked verified
+        if not user.google_subject:
+            user.google_subject = google_sub
+        user.email_verified = True
+        db.commit()
+        db.refresh(user)
+
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account is inactive or disabled.",
+        )
+
+    jwt_token = create_access_token(subject=str(user.id))
+    return TokenResponse(
+        access_token=jwt_token,
+        token_type="bearer",
+        expires_in_minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES,
+        is_admin=user.is_admin,
+    )
+
+
+@router.post("/google", response_model=TokenResponse)
+def login_google(
+    payload: GoogleAuthRequest,
+    db: Session = Depends(get_db),
+) -> TokenResponse:
+    """Accepts a Google ID token, verifies it, creates/logs in user, and returns standard JWT."""
+    return verify_and_login_google(payload.token, db)

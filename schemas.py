@@ -1,0 +1,360 @@
+"""
+schemas.py
+----------
+Pydantic v2 models for request validation and response serialization.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from decimal import Decimal
+from typing import Any, List, Optional
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
+
+from enums import ApplicationStatus, GCCCountry, PaymentProvider, PlanType
+
+
+# ==============================================================================
+# AUTH SCHEMAS
+# ==============================================================================
+
+class UserCreate(BaseModel):
+    email: EmailStr
+    password: str = Field(..., min_length=8, description="Password must be at least 8 characters")
+
+
+class UserLogin(BaseModel):
+    email: EmailStr
+    password: str
+
+
+class OTPRequest(BaseModel):
+    email: EmailStr
+
+
+class OTPVerify(BaseModel):
+    email: EmailStr
+    code: str = Field(..., min_length=6, max_length=6, description="6-digit verification code")
+
+
+class OTPResponse(BaseModel):
+    message: str
+    email: EmailStr
+
+
+class GoogleAuthRequest(BaseModel):
+    token: str
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    expires_in_minutes: int
+    is_admin: bool = False
+
+
+class UserResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    email: EmailStr
+    credits: int
+    vacancy_credits: int = 1
+    contact_credits: int = 0
+    wallet_balance: Optional[float] = None
+    subscription_tier: PlanType
+    subscription_expires_at: Optional[datetime] = None
+    is_admin: bool = False
+    email_verified: bool = False
+    created_at: datetime
+
+
+class NotificationPreferencesUpdate(BaseModel):
+    generation_complete_email: Optional[bool] = None
+    product_updates_email: Optional[bool] = None
+    gcc_market_alerts: Optional[bool] = None
+
+
+class NotificationPreferencesResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    user_id: Optional[uuid.UUID] = None
+    generation_complete_email: bool = True
+    product_updates_email: bool = False
+    gcc_market_alerts: bool = True
+
+
+class AdminUserItem(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    email: EmailStr
+    credits: int
+    vacancy_credits: int = 1
+    contact_credits: int = 0
+    is_admin: bool = False
+    subscription_tier: PlanType = PlanType.FREE
+    created_at: Optional[datetime] = None
+
+
+class AdminUserUpdate(BaseModel):
+    credits_to_add: Optional[int] = 0
+    is_admin: Optional[bool] = None
+
+
+# ==============================================================================
+# INTAKE / PROFILE SCHEMAS (QuestionnaireBot)
+# ==============================================================================
+
+class CVParseResponse(BaseModel):
+    first_name: str
+    last_name: str
+    email: Optional[str] = None
+    current_location: Optional[str] = "Dubai, UAE"
+    phone: Optional[str] = "+971 50 123 4567"
+    skills: List[str] = []
+    experience: Any = ""
+    education: Any = ""
+
+
+class QuestionItem(BaseModel):
+    id: str
+    text: str
+    type: str  # text, textarea, boolean, select
+    options: Optional[List[str]] = None
+
+
+class ProfileIntake(BaseModel):
+    first_name: str = Field(..., min_length=1, max_length=100)
+    last_name: str = Field(..., min_length=1, max_length=100)
+    phone: Optional[str] = Field(None, max_length=50)
+    current_location: Optional[str] = Field(None, max_length=150)
+    linkedin_url: Optional[str] = Field(None, max_length=255)
+    portfolio_url: Optional[str] = Field(None, max_length=255)
+    target_countries: List[str] = Field(default_factory=list)
+    target_country: Optional[str] = None
+    visa_status: Optional[str] = Field(None, max_length=100)
+    notice_period_days: Optional[int] = Field(None, ge=0, le=365)
+    is_fresher: bool = False
+    target_job_title: Optional[str] = Field(None, max_length=150)
+    target_company_type: Optional[str] = Field(None, max_length=100)
+    target_industry: Optional[str] = Field(None, max_length=100)
+    transferable_skills: Optional[List[str]] = Field(default_factory=list)
+    skills_raw: str = Field(..., description="Comma-separated or list of skills")
+    experience_raw: str = Field(..., description="Raw text of past work experience or projects")
+    education_raw: str = Field(..., description="Raw text of degrees and universities")
+
+
+class ProfileResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    first_name: Optional[str] = None
+    last_name: Optional[str] = None
+    linkedin_url: Optional[str] = None
+    portfolio_url: Optional[str] = None
+    target_countries: List[str] = []
+    target_country: Optional[str] = None
+    target_job_title: Optional[str] = None
+    target_company_type: Optional[str] = None
+    target_industry: Optional[str] = None
+    transferable_skills: List[str] = []
+    completion_percentage: int
+    skills: List[str]
+    experience: List[dict[str, Any]]
+    education: List[dict[str, Any]]
+    updated_at: datetime
+
+
+# ==============================================================================
+# JOB & APPLICATION SCHEMAS (MatcherBot & PrepBot)
+# ==============================================================================
+
+class JobAnalyzeRequest(BaseModel):
+    job_title: str = Field(..., min_length=2, max_length=255)
+    company: str = Field(..., min_length=1, max_length=255)
+    jd_text: str = Field(..., min_length=50, description="Full job description text (min 50 chars)")
+    source_url: str = Field(..., description="Direct URL to the job posting")
+
+
+class JobPostingSummary(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    job_title: str
+    company_name: str
+    source_url: Optional[str] = None
+
+
+class PreparedAssetResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    asset_type: str  # cv, cover_letter, prep_pack, brief
+    version: int
+    is_current: bool
+    content_text: Optional[str] = None
+    content_json: Optional[dict[str, Any]] = None
+    ats_score: Optional[int] = None
+    created_at: datetime
+
+
+class JobApplicationResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    status: ApplicationStatus
+    fit_score: int
+    matched_skills: List[str]
+    missing_skills: List[str]
+    predicted_assessments: List[dict[str, Any]]
+    line_manager_info: Optional[dict[str, Any]] = None
+    has_unlocked_manager: bool = False
+    job_posting: Optional[JobPostingSummary] = None
+    created_at: datetime
+
+
+class ApplicationDetailResponse(JobApplicationResponse):
+    """Full detail view including current generated assets."""
+    assets: List[PreparedAssetResponse] = []
+
+
+class ManagerPreviewResponse(BaseModel):
+    name: str
+    title: str
+    is_fallback: bool = False
+    note: Optional[str] = None
+    has_unlocked_manager: bool = False
+
+
+class ManagerUnlockResponse(BaseModel):
+    name: str
+    title: str
+    linkedin_url: str
+    email: str
+    drafted_message: str
+    is_fallback: bool = False
+    transaction_id: Optional[str] = None
+
+
+class LineManagerFindResponse(BaseModel):
+    name: str
+    title: str
+    linkedin_url: Optional[str] = None
+    email: Optional[str] = None
+    is_fallback: bool = False
+    requires_payment: bool = False
+    price: float = 0.0
+    note: Optional[str] = None
+
+
+class ManagerMessageResponse(BaseModel):
+    message: str
+    line_manager: Optional[dict[str, Any]] = None
+
+
+# ==============================================================================
+# COMMUNITY POST SCHEMAS
+# ==============================================================================
+
+class CommunityPostCreate(BaseModel):
+    title: str = Field(..., min_length=2, max_length=255)
+    company: str = Field(..., min_length=1, max_length=255)
+    description: str = Field(..., min_length=10)
+    location: Optional[str] = Field(None, max_length=150)
+
+
+class CommunityPostResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    user_id: uuid.UUID
+    title: str
+    company: str
+    description: str
+    location: Optional[str] = None
+    created_at: datetime
+
+
+# ==============================================================================
+# SUPPORT TICKET SCHEMAS
+# ==============================================================================
+
+class SupportTicketCreate(BaseModel):
+    subject: str = Field(..., min_length=2, max_length=255)
+    message: str = Field(..., min_length=5)
+    application_id: Optional[uuid.UUID] = None
+    transaction_id: Optional[uuid.UUID] = None
+
+
+class SupportTicketResolveRequest(BaseModel):
+    admin_notes: Optional[str] = None
+    refund: bool = False
+
+
+class SupportTicketResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    user_id: uuid.UUID
+    user_email: Optional[str] = None
+    application_id: Optional[uuid.UUID] = None
+    unlock_transaction_id: Optional[uuid.UUID] = None
+    subject: str
+    message: str
+    status: str
+    admin_notes: Optional[str] = None
+    created_at: datetime
+    updated_at: datetime
+
+
+# ==============================================================================
+# ADMIN / INTELLIGENCE SCHEMAS
+# ==============================================================================
+
+class DeepResearchRequest(BaseModel):
+    company_name: str = Field(..., min_length=1, description="Company or organization name")
+    department: str = Field(..., min_length=1, description="Target department (e.g. Sales, Kitchen, Marketing)")
+    job_title: Optional[str] = Field(None, description="Optional specific job title to map")
+
+
+class DeepResearchResponse(BaseModel):
+    company_name: str
+    department: str
+    seniority_map: dict[str, Any]
+    target_manager_titles: List[str]
+    identified_managers: List[dict[str, Any]]
+
+
+# ==============================================================================
+# PAYMENT SCHEMAS (PaymentGateway)
+# ==============================================================================
+
+class CheckoutRequest(BaseModel):
+    plan_type: PlanType
+    provider: PaymentProvider
+    amount: Decimal = Field(..., gt=0, description="Price in base currency")
+    currency: str = Field("AED", min_length=3, max_length=3, description="Currency code (AED, USD, SAR, etc.)")
+    credits: int = Field(0, ge=0, description="Credits to grant if package purchase")
+    purchase_tier: Optional[str] = Field(None, description="Tier identifier (e.g. tier_vacancy_1, tier_vacancy_5, tier_vacancy_10, tier_unlimited, tier_contact_1)")
+
+
+class CheckoutResponse(BaseModel):
+    checkout_url: str
+    transaction_id: str
+    provider: PaymentProvider
+
+
+# ==============================================================================
+# SIMULATION SCHEMAS (Assessment Prep Pack Simulation Mode)
+# ==============================================================================
+
+class SimulationReplyRequest(BaseModel):
+    user_message: str = ""
+    conversation_history: List[dict[str, Any]] = Field(default_factory=list)
+
+
+class SimulationReplyResponse(BaseModel):
+    response: str
+    application_id: str
+
+

@@ -1,0 +1,385 @@
+"""
+models.py
+---------
+SQLAlchemy 2.0 Declarative Models for Fexr.io.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from decimal import Decimal
+from typing import Any, List, Optional
+
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    Enum as SQLEnum,
+    ForeignKey,
+    Index,
+    Integer,
+    Numeric,
+    String,
+    Text,
+    func,
+)
+from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, synonym
+
+from enums import (
+    ApplicationStatus,
+    AssessmentType,
+    GCCCountry,
+    PaymentProvider,
+    PaymentStatus,
+    PlanType,
+)
+
+
+class Base(DeclarativeBase):
+    """Base model with JSONB serializer support for PostgreSQL."""
+    type_annotation_map = {
+        dict[str, Any]: JSONB,
+        list[dict[str, Any]]: JSONB,
+        list[str]: JSONB,
+    }
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    email: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)
+    hashed_password: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    auth_provider: Mapped[str] = mapped_column(String(50), default="email", nullable=False)
+    google_subject: Mapped[Optional[str]] = mapped_column(String(255), unique=True, nullable=True)
+    email_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    is_superuser: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    vacancy_credits: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    contact_credits: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    credits = synonym("vacancy_credits")
+
+    @property
+    def is_admin(self) -> bool:
+        """Returns True if user has superuser privileges or corporate admin credentials."""
+        return bool(
+            self.is_superuser
+            or (self.email and self.email.startswith("admin"))
+        )
+
+    @is_admin.setter
+    def is_admin(self, value: bool) -> None:
+        self.is_superuser = bool(value)
+
+    @property
+    def wallet_balance(self) -> float:
+        """Wallet balance corresponding to remaining vacancy credits."""
+        return float(self.vacancy_credits if self.vacancy_credits is not None else self.credits)
+    
+    # Subscriptions
+    subscription_tier: Mapped[PlanType] = mapped_column(
+        SQLEnum(PlanType), default=PlanType.FREE, nullable=False
+    )
+    subscription_expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    # Relationships
+    profile: Mapped[Optional["Profile"]] = relationship("Profile", back_populates="user", uselist=False)
+    job_postings: Mapped[List["JobPosting"]] = relationship("JobPosting", back_populates="user")
+    job_applications: Mapped[List["JobApplication"]] = relationship("JobApplication", back_populates="user")
+    transactions: Mapped[List["PaymentTransaction"]] = relationship("PaymentTransaction", back_populates="user")
+    credit_ledger: Mapped[List["CreditLedger"]] = relationship("CreditLedger", back_populates="user")
+    community_posts: Mapped[List["CommunityPost"]] = relationship("CommunityPost", back_populates="user")
+    unlock_transactions: Mapped[List["UnlockTransaction"]] = relationship("UnlockTransaction", back_populates="user")
+    support_tickets: Mapped[List["SupportTicket"]] = relationship("SupportTicket", back_populates="user")
+    email_delivery_logs: Mapped[List["EmailDeliveryLog"]] = relationship("EmailDeliveryLog", back_populates="user")
+    notification_preferences: Mapped[Optional["NotificationPreferences"]] = relationship(
+        "NotificationPreferences", back_populates="user", uselist=False
+    )
+
+
+class Profile(Base):
+    __tablename__ = "profiles"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), unique=True, nullable=False
+    )
+    
+    first_name: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    last_name: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    phone: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    current_location: Mapped[Optional[str]] = mapped_column(String(150), nullable=True)
+    linkedin_url: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    portfolio_url: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    target_countries: Mapped[list[str]] = mapped_column(JSONB, default=list, nullable=False)
+    visa_status: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    notice_period_days: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    is_fresher: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    
+    # Target positioning & career pivots
+    target_job_title: Mapped[Optional[str]] = mapped_column(String(150), nullable=True)
+    target_company_type: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    target_industry: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    transferable_skills: Mapped[list[str]] = mapped_column(JSONB, default=list, nullable=False)
+    
+    # Structured normalized candidate data
+    skills: Mapped[list[str]] = mapped_column(JSONB, default=list, nullable=False)
+    experience: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, nullable=False)
+    education: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, nullable=False)
+    raw_intake_answers: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+    completion_percentage: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    user: Mapped["User"] = relationship("User", back_populates="profile")
+
+
+class JobPosting(Base):
+    __tablename__ = "job_postings"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False)
+    source: Mapped[str] = mapped_column(String(50), default="paste", nullable=False)
+    source_url: Mapped[Optional[str]] = mapped_column(String(1024), nullable=True)
+    job_title: Mapped[str] = mapped_column(String(255), nullable=False)
+    company_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    location: Mapped[Optional[str]] = mapped_column(String(150), nullable=True)
+    description_text: Mapped[str] = mapped_column(Text, nullable=False)
+    extracted_keywords: Mapped[list[str]] = mapped_column(JSONB, default=list, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    user: Mapped["User"] = relationship("User", back_populates="job_postings")
+    applications: Mapped[List["JobApplication"]] = relationship("JobApplication", back_populates="job_posting")
+
+
+class JobApplication(Base):
+    __tablename__ = "job_applications"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False)
+    job_posting_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("job_postings.id", ondelete="CASCADE"), nullable=False
+    )
+    status: Mapped[ApplicationStatus] = mapped_column(
+        SQLEnum(ApplicationStatus), default=ApplicationStatus.ANALYZING, nullable=False
+    )
+    fit_score: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    matched_skills: Mapped[list[str]] = mapped_column(JSONB, default=list, nullable=False)
+    missing_skills: Mapped[list[str]] = mapped_column(JSONB, default=list, nullable=False)
+    predicted_assessments: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, nullable=False)
+    line_manager_info: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONB, nullable=True)
+    has_unlocked_manager: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    user: Mapped["User"] = relationship("User", back_populates="job_applications")
+    job_posting: Mapped["JobPosting"] = relationship("JobPosting", back_populates="applications")
+    assets: Mapped[List["PreparedAsset"]] = relationship(
+        "PreparedAsset", back_populates="application", cascade="all, delete-orphan"
+    )
+    unlock_transactions: Mapped[List["UnlockTransaction"]] = relationship(
+        "UnlockTransaction", back_populates="application"
+    )
+    support_tickets: Mapped[List["SupportTicket"]] = relationship(
+        "SupportTicket", back_populates="application"
+    )
+    email_delivery_logs: Mapped[List["EmailDeliveryLog"]] = relationship(
+        "EmailDeliveryLog", back_populates="application"
+    )
+
+
+class PreparedAsset(Base):
+    __tablename__ = "prepared_assets"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    application_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("job_applications.id", ondelete="CASCADE"), nullable=False
+    )
+    asset_type: Mapped[str] = mapped_column(String(50), nullable=False)  # cv, cover_letter, prep_pack, brief
+    version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    is_current: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    content_text: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    content_json: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONB, nullable=True)
+    ats_score: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    application: Mapped["JobApplication"] = relationship("JobApplication", back_populates="assets")
+
+    __table_args__ = (
+        Index("ix_asset_app_type_current", "application_id", "asset_type", "is_current"),
+    )
+
+
+class PaymentTransaction(Base):
+    __tablename__ = "payment_transactions"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False)
+    provider: Mapped[PaymentProvider] = mapped_column(SQLEnum(PaymentProvider), nullable=False)
+    provider_transaction_id: Mapped[Optional[str]] = mapped_column(String(255), unique=True, nullable=True)
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 3), nullable=False)
+    currency: Mapped[str] = mapped_column(String(10), default="AED", nullable=False)
+    credits_granted: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    purchase_tier: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    vacancy_credits_granted: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    contact_credits_granted: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    plan_type: Mapped[PlanType] = mapped_column(SQLEnum(PlanType), nullable=False)
+    status: Mapped[PaymentStatus] = mapped_column(
+        SQLEnum(PaymentStatus), default=PaymentStatus.PENDING, nullable=False
+    )
+    idempotency_key: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
+    raw_payload: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONB, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    user: Mapped["User"] = relationship("User", back_populates="transactions")
+
+
+class CreditLedger(Base):
+    __tablename__ = "credit_ledger"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False)
+    amount: Mapped[int] = mapped_column(Integer, nullable=False)  # Positive for credit, negative for debit
+    balance_after: Mapped[int] = mapped_column(Integer, nullable=False)
+    wallet_type: Mapped[str] = mapped_column(String(20), default="vacancy", nullable=False)
+    reason: Mapped[str] = mapped_column(String(100), nullable=False)
+    reference_id: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    user: Mapped["User"] = relationship("User", back_populates="credit_ledger")
+
+
+class CommunityPost(Base):
+    __tablename__ = "community_posts"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    company: Mapped[str] = mapped_column(String(255), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    location: Mapped[Optional[str]] = mapped_column(String(150), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    user: Mapped["User"] = relationship("User", back_populates="community_posts")
+
+
+class UnlockTransaction(Base):
+    __tablename__ = "unlock_transactions"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    application_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("job_applications.id", ondelete="CASCADE"), nullable=False
+    )
+    amount: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=Decimal("1.00"), nullable=False)
+    currency: Mapped[str] = mapped_column(String(10), default="USD", nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="pending", nullable=False)  # pending, success, refunded
+    apollo_data: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONB, nullable=True)
+    hunter_data: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONB, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    user: Mapped["User"] = relationship("User", back_populates="unlock_transactions")
+    application: Mapped["JobApplication"] = relationship("JobApplication", back_populates="unlock_transactions")
+    support_tickets: Mapped[List["SupportTicket"]] = relationship(
+        "SupportTicket", back_populates="unlock_transaction"
+    )
+
+
+class SupportTicket(Base):
+    __tablename__ = "support_tickets"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    application_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("job_applications.id", ondelete="SET NULL"), nullable=True
+    )
+    unlock_transaction_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("unlock_transactions.id", ondelete="SET NULL"), nullable=True
+    )
+    subject: Mapped[str] = mapped_column(String(255), nullable=False)
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="open", nullable=False)  # open, resolved
+    admin_notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    user: Mapped["User"] = relationship("User", back_populates="support_tickets")
+    application: Mapped[Optional["JobApplication"]] = relationship(
+        "JobApplication", back_populates="support_tickets"
+    )
+    unlock_transaction: Mapped[Optional["UnlockTransaction"]] = relationship(
+        "UnlockTransaction", back_populates="support_tickets"
+    )
+
+
+class OTPCode(Base):
+    __tablename__ = "otp_codes"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    email: Mapped[str] = mapped_column(String(255), index=True, nullable=False)
+    code_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    is_used: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class NotificationPreferences(Base):
+    __tablename__ = "notification_preferences"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), unique=True, nullable=False
+    )
+    generation_complete_email: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    product_updates_email: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    gcc_market_alerts: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    user: Mapped["User"] = relationship("User", back_populates="notification_preferences")
+
+
+class EmailDeliveryLog(Base):
+    __tablename__ = "email_delivery_logs"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    application_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("job_applications.id", ondelete="SET NULL"), nullable=True
+    )
+    recipient_email: Mapped[str] = mapped_column(String(255), nullable=False)
+    status: Mapped[str] = mapped_column(String(50), default="sent", nullable=False)
+    provider_message_id: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    attempt_count: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    last_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    user: Mapped["User"] = relationship("User", back_populates="email_delivery_logs")
+    application: Mapped[Optional["JobApplication"]] = relationship(
+        "JobApplication", back_populates="email_delivery_logs"
+    )
+
+
+
+

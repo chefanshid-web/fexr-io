@@ -1,0 +1,59 @@
+"""
+config.py
+---------
+Centralized configuration using Pydantic Settings.
+Loads from environment variables or .env file.
+"""
+
+from pydantic import field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    # App
+    PROJECT_NAME: str = "Fexr.io API"
+    API_URL: str = "http://localhost:8000"
+    FRONTEND_URL: str = "http://localhost:3000"
+
+    # Database
+    DATABASE_URL: str = "postgresql+psycopg2://fexr_user:fexr_password@db:5432/fexr_db"
+    REDIS_URL: str = "redis://redis:6379/0"
+
+    @field_validator("DATABASE_URL", mode="before")
+    @classmethod
+    def normalize_database_url(cls, v: str) -> str:
+        if isinstance(v, str):
+            if v.startswith("postgres://"):
+                return v.replace("postgres://", "postgresql+psycopg2://", 1)
+            if v.startswith("postgresql://") and not v.startswith("postgresql+"):
+                return v.replace("postgresql://", "postgresql+psycopg2://", 1)
+        return v
+
+    # Auth
+    SECRET_KEY: str = "super_secret_jwt_key_for_fexr_co_pilot_2026"
+    ALGORITHM: str = "HS256"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 10080  # 7 days
+    GOOGLE_CLIENT_ID: str = ""
+
+    # Email Delivery
+    RESEND_API_KEY: str = ""
+
+    # Payments
+    STRIPE_SECRET_KEY: str = "sk_test_mock_stripe_key"
+    STRIPE_WEBHOOK_SECRET: str = "whsec_mock_stripe_secret"
+    TAP_API_KEY: str = "sk_test_mock_tap_key"
+    TAP_WEBHOOK_SECRET: str = "mock_tap_webhook_secret"
+
+    # AI Models
+    GEMINI_API_KEY: str = "AIzaSy_mock_gemini_key_fexr"
+
+    # Line Manager & Intelligence APIs
+    APOLLO_API_KEY: str = ""
+    HUNTER_API_KEY: str = ""
+
+    # Load .env file automatically
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+
+settings = Settings()
+

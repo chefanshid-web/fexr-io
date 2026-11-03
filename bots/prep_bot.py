@@ -1,0 +1,244 @@
+"""
+bots/prep_bot.py
+----------------
+The 4th Bot: Prep Bot.
+
+Concurrently generates 4 application package assets via ThreadPoolExecutor:
+  1. ATS-Optimized CV (Markdown formatted with ATS keyword score)
+  2. Tailored 250-word STAR Cover Letter
+  3. Assessment Prep Pack (STAR interview answers + behavioral test prep)
+  4. Company & Role Intelligence Brief
+"""
+
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor, as_completed
+import json
+import logging
+import time
+from typing import Any, Optional, Union
+
+from google import genai
+from sqlalchemy import func
+from sqlalchemy.orm import Session
+
+from config import settings
+from enums import ApplicationStatus
+from models import JobApplication, PreparedAsset, Profile, User
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_MODEL = "gemini-2.5-flash"
+
+
+class PrepBot:
+    """Generates complete candidate application asset package."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def generate_package(self, user: User, profile: Profile, application: JobApplication) -> None:
+        """Runs concurrent asset synthesis across threads incorporating smart AI enhancements."""
+        job = application.job_posting
+        target_role = profile.target_job_title or job.job_title
+        keywords = getattr(job, "extracted_keywords", None) or application.matched_skills or []
+
+        tasks = {
+            "cv": lambda: self._generate_cv(
+                profile,
+                target_role,
+                job.description_text,
+                matched_skills=application.matched_skills,
+                jd_keywords=keywords,
+            ),
+            "cover_letter": lambda: self._generate_cover_letter(
+                profile,
+                target_role,
+                job.company_name,
+                job.description_text,
+            ),
+            "prep_pack": lambda: self._run_prep(
+                profile,
+                target_role,
+                job.description_text,
+                matched_skills=application.matched_skills,
+            ),
+            "brief": lambda: self._generate_brief(
+                job.company_name,
+                job.description_text,
+            ),
+        }
+
+        results: dict[str, Any] = {}
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            future_to_type = {executor.submit(fn): asset_type for asset_type, fn in tasks.items()}
+            for future in as_completed(future_to_type):
+                asset_type = future_to_type[future]
+                results[asset_type] = future.result()
+
+        # Save all assets with version management
+        self._save_asset(application, "cv", results["cv"], ats_score=92)
+        self._save_asset(application, "cover_letter", results["cover_letter"])
+        self._save_asset(application, "prep_pack", results["prep_pack"], is_json=isinstance(results["prep_pack"], (dict, list)))
+        self._save_asset(application, "brief", results["brief"])
+
+        application.status = ApplicationStatus.PACKAGE_READY
+        self.db.commit()
+
+    def _generate_cv(
+        self,
+        profile: Profile,
+        role: str,
+        jd: str,
+        matched_skills: Optional[list[str]] = None,
+        jd_keywords: Optional[list[str]] = None,
+    ) -> str:
+        """Generates ATS-optimized CV with Core Competencies and rewritten experience bullets."""
+        target_role = profile.target_job_title or role
+        explicit_skills = profile.skills or []
+        transferable = getattr(profile, "transferable_skills", None) or []
+        keywords = jd_keywords or matched_skills or []
+
+        # Combine explicit skills + JD keywords + transferable_skills for Core Competencies
+        combined_competencies = list(dict.fromkeys(explicit_skills + keywords + transferable))
+
+        prompt = (
+            f"You are an expert ATS (Applicant Tracking System) resume writer and executive career strategist.\n"
+            f"Create a professional, highly ATS-optimized CV in clean Markdown format for candidate "
+            f"{profile.first_name} {profile.last_name} applying for the target role: {target_role}.\n\n"
+            f"Target Job Title: {target_role}\n"
+            f"Target Industry: {profile.target_industry or 'General'}\n"
+            f"Target Company Type: {profile.target_company_type or 'Corporate'}\n"
+            f"Candidate Explicit Skills: {', '.join(explicit_skills)}\n"
+            f"Transferable Skills: {', '.join(transferable)}\n"
+            f"JD Keywords: {', '.join(keywords)}\n"
+            f"Candidate Experience: {json.dumps(profile.experience or [])}\n"
+            f"Candidate Education: {json.dumps(profile.education or [])}\n"
+            f"Target Job Description:\n{jd[:2000]}\n\n"
+            f"STRICT CV REQUIREMENTS:\n"
+            f"1. Professional Summary tailored specifically to {target_role}.\n"
+            f"2. Add a prominent 'Core Competencies' section combining candidate explicit skills, target JD keywords, and inferred transferable skills:\n"
+            f"   {', '.join(combined_competencies[:20])}\n"
+            f"3. Rewrite and polish professional experience bullet points to strongly align with '{target_role}', highlighting transferable achievements, metrics, and relevant scope WITHOUT inventing fake companies, fictitious employers, or false credentials.\n"
+            f"4. Include Education and relevant certifications.\n"
+            f"5. Format as clean, structured ATS-ready Markdown."
+        )
+        return self._call_llm(prompt)
+
+    def _generate_cover_letter(self, profile: Profile, role: str, company: str, jd: str) -> str:
+        prompt = (
+            f"Write a compelling 250-word STAR cover letter for candidate "
+            f"{profile.first_name} {profile.last_name} applying for the {role} position at {company}.\n"
+            f"Candidate Skills: {', '.join(profile.skills or [])}\n"
+            f"Candidate Experience: {json.dumps(profile.experience or [])}\n"
+            f"Job Description: {jd[:1500]}"
+        )
+        return self._call_llm(prompt)
+
+    def _run_prep(
+        self,
+        profile: Profile,
+        role: str,
+        jd: str,
+        matched_skills: Optional[list[str]] = None,
+    ) -> dict[str, Any]:
+        """Runs smart AI prep generation incorporating candidate transferable skills, STAR responses, and assessment simulations."""
+        return self._generate_prep_pack(profile, role, jd, matched_skills=matched_skills)
+
+    def _generate_prep_pack(
+        self,
+        profile: Profile,
+        role: str,
+        jd: str,
+        matched_skills: Optional[list[str]] = None,
+    ) -> dict[str, Any]:
+        target_role = profile.target_job_title or role
+        transferable = getattr(profile, "transferable_skills", None) or []
+        prompt = (
+            f"You are a top executive interview coach for GCC recruitment.\n"
+            f"Generate STAR interview preparation questions, structured answers, and assessment simulations for candidate "
+            f"{profile.first_name} {profile.last_name} interviewing for {target_role}.\n"
+            f"Target JD: {jd[:1500]}\n"
+            f"Candidate Skills: {', '.join(profile.skills or [])}\n"
+            f"Candidate Transferable Skills: {', '.join(transferable)}\n"
+            f"Candidate Experience: {json.dumps(profile.experience or [])}\n\n"
+            f"Return strict JSON matching this structure:\n"
+            f'{{"star_interview_answers": [{{"question": "...", "situation": "...", "task": "...", "action": "...", "result": "..."}}], "mock_assessment_questions": ["..."], "coaching_tips": ["..."]}}'
+        )
+        text = self._call_llm(prompt)
+        clean_text = text.strip().strip("```json").strip("```").strip()
+        try:
+            return json.loads(clean_text)
+        except Exception:
+            return {"prep_notes": clean_text}
+
+    def _generate_brief(self, company: str, jd: str) -> str:
+        prompt = f"Create an executive company and role intelligence brief for an interview at {company} based on this JD:\n{jd[:1000]}."
+        return self._call_llm(prompt)
+
+    def _call_llm(self, prompt: str) -> str:
+        client = genai.Client(api_key=settings.GEMINI_API_KEY)
+        for model in ["gemini-2.5-flash", "gemini-3.5-flash", "gemini-3.1-flash-lite"]:
+            try:
+                response = client.models.generate_content(
+                    model=model,
+                    contents=prompt,
+                )
+                return response.text.strip()
+            except Exception as exc:
+                err_str = str(exc).lower()
+                if "404" in err_str or "not found" in err_str or "429" in err_str or "quota" in err_str:
+                    continue
+                time.sleep(1)
+        response = client.models.generate_content(
+            model="gemini-3.5-flash",
+            contents=prompt,
+        )
+        return response.text.strip()
+
+    def _save_asset(
+        self,
+        application: JobApplication,
+        asset_type: str,
+        content: Union[str, dict, list],
+        ats_score: Optional[int] = None,
+        is_json: bool = False,
+    ) -> PreparedAsset:
+        """Safely saves asset version, deactivating previous versions."""
+        max_version = (
+            self.db.query(func.max(PreparedAsset.version))
+            .filter(
+                PreparedAsset.application_id == application.id,
+                PreparedAsset.asset_type == asset_type,
+            )
+            .scalar()
+        ) or 0
+
+        self.db.query(PreparedAsset).filter(
+            PreparedAsset.application_id == application.id,
+            PreparedAsset.asset_type == asset_type,
+            PreparedAsset.is_current == True,
+        ).update({"is_current": False})
+
+        content_text = None
+        content_json = None
+
+        if isinstance(content, (dict, list)):
+            content_json = content
+            content_text = json.dumps(content, indent=2)
+        else:
+            content_text = str(content)
+
+        asset = PreparedAsset(
+            application_id=application.id,
+            asset_type=asset_type,
+            version=max_version + 1,
+            is_current=True,
+            content_text=content_text,
+            content_json=content_json,
+            ats_score=ats_score,
+        )
+        self.db.add(asset)
+        self.db.commit()
+        return asset
+

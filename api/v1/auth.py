@@ -1,0 +1,291 @@
+"""
+api/v1/auth.py
+--------------
+Authentication endpoints:
+  - POST /auth/register    -> Password registration with signup bonus credit
+  - POST /auth/login       -> OAuth2 form-data password login
+  - POST /auth/login/json  -> JSON body password login
+  - POST /auth/request-otp -> Generate 6-digit OTP and send via email service
+  - POST /auth/verify-otp  -> Verify OTP code, provision/login user, return JWT + admin status
+  - POST /auth/google      -> Google OAuth ID token authentication
+  - GET  /auth/me          -> Authenticated user details & credits balance
+"""
+
+from datetime import datetime, timedelta, timezone
+import logging
+import secrets
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.security import OAuth2PasswordRequestForm
+from google.auth.transport import requests as google_requests
+from google.oauth2 import id_token
+from sqlalchemy.orm import Session
+
+from api.deps import get_current_user
+from config import settings
+from database import get_db
+from models import OTPCode, User
+from schemas import (
+    GoogleAuthRequest,
+    OTPRequest,
+    OTPResponse,
+    OTPVerify,
+    TokenResponse,
+    UserCreate,
+    UserLogin,
+    UserResponse,
+)
+from services import credit_service
+from services.auth_service import create_access_token, get_password_hash, verify_password
+from services.email_service import send_otp_email
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/auth", tags=["Authentication"])
+
+
+@router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
+def register(user_in: UserCreate, db: Session = Depends(get_db)) -> TokenResponse:
+    """
+    Registers a new candidate account, grants 1 signup bonus credit,
+    and logs the initial transaction in the credit ledger.
+    """
+    normalized_email = user_in.email.lower().strip()
+
+    if db.query(User).filter(User.email == normalized_email).first():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An account with this email already exists.",
+        )
+
+    # 1. Initialize user with 0 credits so ledger is 100% accurate
+    new_user = User(
+        email=normalized_email,
+        hashed_password=get_password_hash(user_in.password),
+        credits=0,
+    )
+    db.add(new_user)
+    db.commit()
+    db.refresh(new_user)
+
+    # 2. Grant 1 welcome credit via ledger service (updates user.credits to 1)
+    credit_service.grant_credits(
+        db=db,
+        user=new_user,
+        amount=1,
+        reason="signup_bonus",
+        reference_id=str(new_user.id),
+    )
+
+    token = create_access_token(subject=str(new_user.id))
+    return TokenResponse(
+        access_token=token,
+        token_type="bearer",
+        expires_in_minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES,
+        is_admin=new_user.is_admin,
+    )
+
+
+@router.post("/login", response_model=TokenResponse)
+def login(
+    form_data: OAuth2PasswordRequestForm = Depends(),
+    db: Session = Depends(get_db),
+) -> TokenResponse:
+    """OAuth2 compatible login endpoint (form-data for Swagger UI & clients)."""
+    normalized_email = form_data.username.lower().strip()
+    user = db.query(User).filter(User.email == normalized_email).first()
+
+    if not user or not user.hashed_password or not verify_password(form_data.password, user.hashed_password):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Incorrect email or password.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account is inactive or disabled.",
+        )
+
+    token = create_access_token(subject=str(user.id))
+    return TokenResponse(
+        access_token=token,
+        token_type="bearer",
+        expires_in_minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES,
+        is_admin=user.is_admin,
+    )
+
+
+@router.post("/login/json", response_model=TokenResponse)
+def login_json(
+    credentials: UserLogin,
+    db: Session = Depends(get_db),
+) -> TokenResponse:
+    """Alternative JSON body login endpoint for single-page applications."""
+    normalized_email = credentials.email.lower().strip()
+    user = db.query(User).filter(User.email == normalized_email).first()
+
+    if not user or not user.hashed_password or not verify_password(credentials.password, user.hashed_password):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Incorrect email or password.",
+        )
+
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account is inactive or disabled.",
+        )
+
+    token = create_access_token(subject=str(user.id))
+    return TokenResponse(
+        access_token=token,
+        token_type="bearer",
+        expires_in_minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES,
+        is_admin=user.is_admin,
+    )
+
+
+@router.post("/request-otp", response_model=OTPResponse)
+def request_otp(
+    payload: OTPRequest,
+    db: Session = Depends(get_db),
+) -> OTPResponse:
+    """
+    Generates a secure 6-digit one-time password (OTP), saves it to the database,
+    and dispatches it to the candidate's email address.
+    """
+    normalized_email = payload.email.lower().strip()
+
+    # Generate 6-digit cryptographic random code
+    code = f"{secrets.randbelow(900000) + 100000}"
+    code_hash = get_password_hash(code)
+    expires_at = datetime.now(timezone.utc) + timedelta(minutes=10)
+
+    # Invalidate previous unused codes for this email
+    db.query(OTPCode).filter(
+        OTPCode.email == normalized_email,
+        OTPCode.is_used == False,
+    ).update({"is_used": True})
+
+    # Save new OTP record
+    otp_record = OTPCode(
+        email=normalized_email,
+        code_hash=code_hash,
+        expires_at=expires_at,
+        is_used=False,
+    )
+    db.add(otp_record)
+    db.commit()
+
+    # Send OTP email
+    send_otp_email(normalized_email, code)
+
+    return OTPResponse(
+        message="A 6-digit verification code has been sent to your email.",
+        email=normalized_email,
+    )
+
+
+@router.post("/verify-otp", response_model=TokenResponse)
+def verify_otp(
+    payload: OTPVerify,
+    db: Session = Depends(get_db),
+) -> TokenResponse:
+    """
+    Verifies the submitted 6-digit OTP code against the database.
+    If valid, provisions a new candidate (or logs in existing user) and returns an access token.
+    """
+    normalized_email = payload.email.lower().strip()
+    submitted_code = payload.code.strip()
+    now = datetime.now(timezone.utc)
+
+    # Fetch active, unexpired, unused OTP records for email
+    records = (
+        db.query(OTPCode)
+        .filter(
+            OTPCode.email == normalized_email,
+            OTPCode.is_used == False,
+            OTPCode.expires_at > now,
+        )
+        .order_by(OTPCode.created_at.desc())
+        .all()
+    )
+
+    matching_record: Optional[OTPCode] = None
+    for r in records:
+        if verify_password(submitted_code, r.code_hash):
+            matching_record = r
+            break
+
+    if not matching_record:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or expired OTP code.",
+        )
+
+    # Mark OTP as consumed
+    matching_record.is_used = True
+    db.commit()
+
+    # Find or provision user
+    user = db.query(User).filter(User.email == normalized_email).first()
+    if not user:
+        user = User(
+            email=normalized_email,
+            auth_provider="otp",
+            email_verified=True,
+            credits=0,
+        )
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+
+        # Grant 1 signup bonus credit for new user
+        credit_service.grant_credits(
+            db=db,
+            user=user,
+            amount=1,
+            reason="signup_bonus",
+            reference_id=str(user.id),
+        )
+    else:
+        user.email_verified = True
+        db.commit()
+        db.refresh(user)
+
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account is inactive or disabled.",
+        )
+
+    token = create_access_token(subject=str(user.id))
+    return TokenResponse(
+        access_token=token,
+        token_type="bearer",
+        expires_in_minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES,
+        is_admin=user.is_admin,
+    )
+
+
+@router.post("/google", response_model=TokenResponse)
+def login_google(
+    payload: GoogleAuthRequest,
+    db: Session = Depends(get_db),
+) -> TokenResponse:
+    """
+    Authenticates a user using Google OAuth ID Token via auth_google service.
+    Accepts valid Google ID tokens or development mock tokens,
+    provisions new Google candidates with 1 free credit, and returns JWT.
+    """
+    from api.v1.auth_google import verify_and_login_google
+    return verify_and_login_google(payload.token, db)
+
+
+@router.get("/me", response_model=UserResponse)
+def read_current_user(current_user: User = Depends(get_current_user)) -> User:
+    """Returns the authenticated user's account details and remaining credits."""
+    return current_user
