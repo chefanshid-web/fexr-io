@@ -2,6 +2,8 @@
 .env
 .env*.local
 .env.production
+production_keys.env
+*.env
 !.env.example
 !.env.production.example
 
