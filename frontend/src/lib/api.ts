@@ -1,0 +1,588 @@
+/**
+ * frontend/src/lib/api.ts
+ * -----------------------
+ * Strongly-typed Fexr.io API Client for Next.js.
+ * Handles automatic token hydration, 401 expiration handling, and full type safety.
+ */
+
+const rawApiUrl = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/v1").replace(/\/+$/, "");
+const API_BASE_URL = rawApiUrl.endsWith("/api/v1") ? rawApiUrl : `${rawApiUrl}/api/v1`;
+
+export type PlanType = "free" | "starter" | "pro_monthly";
+export type PaymentProvider = "stripe" | "tap";
+
+export interface UserResponse {
+  id: string;
+  email: string;
+  credits: number;
+  vacancy_credits?: number;
+  contact_credits?: number;
+  wallet_balance?: number;
+  subscription_tier: PlanType;
+  subscription_expires_at?: string | null;
+  is_admin?: boolean;
+  email_verified?: boolean;
+  created_at: string;
+}
+
+export interface CVParseResult {
+  first_name: string;
+  last_name: string;
+  email?: string;
+  current_location?: string;
+  phone?: string;
+  skills: string[];
+  experience: string;
+  education: string;
+}
+
+export interface NotificationPreferences {
+  generation_complete_email: boolean;
+  product_updates_email: boolean;
+  gcc_market_alerts: boolean;
+}
+
+export interface QuestionItem {
+  id: string;
+  text: string;
+  type: "text" | "textarea" | "boolean" | "select";
+  options?: string[];
+}
+
+export interface ProfileIntakePayload {
+  first_name: string;
+  last_name: string;
+  phone?: string;
+  current_location?: string;
+  linkedin_url?: string;
+  portfolio_url?: string;
+  target_countries: string[];
+  target_country?: "uae" | "saudi_arabia" | "qatar" | "kuwait" | "bahrain" | "oman";
+  visa_status?: string;
+  notice_period_days?: number;
+  is_fresher?: boolean;
+  target_job_title?: string;
+  target_company_type?: string;
+  target_industry?: string;
+  transferable_skills?: string[];
+  skills_raw: string;
+  experience_raw: string;
+  education_raw: string;
+}
+
+export interface ProfileResponse {
+  id: string;
+  first_name?: string;
+  last_name?: string;
+  linkedin_url?: string;
+  portfolio_url?: string;
+  target_countries?: string[];
+  target_country?: string;
+  completion_percentage: number;
+  skills: string[];
+  experience: Record<string, any>[];
+  education: Record<string, any>[];
+  updated_at: string;
+}
+
+export interface JobAnalyzePayload {
+  job_title: string;
+  company: string;
+  jd_text: string;
+  source_url: string;
+}
+
+export interface PreparedAsset {
+  asset_type: "cv" | "cover_letter" | "prep_pack" | "brief";
+  version: number;
+  is_current: boolean;
+  content_text?: string | null;
+  content_json?: Record<string, any> | null;
+  ats_score?: number | null;
+  created_at: string;
+}
+
+export interface JobApplication {
+  id: string;
+  status: "analyzing" | "matched" | "preparing" | "package_ready" | "outreach_sent" | "failed";
+  fit_score: number;
+  matched_skills: string[];
+  missing_skills: string[];
+  predicted_assessments: Array<{ type: string; description?: string }>;
+  line_manager_info?: {
+    name: string;
+    title: string;
+    linkedin_url?: string | null;
+    email?: string | null;
+    whatsapp?: string | null;
+    outreach_sent_at?: string | null;
+    is_fallback?: boolean;
+    requires_payment?: boolean;
+    price?: number;
+    note?: string | null;
+  } | null;
+  has_unlocked_manager?: boolean;
+  job_posting?: {
+    job_title: string;
+    company_name: string;
+    source_url?: string;
+  };
+  created_at: string;
+}
+
+export interface ApplicationDetail extends JobApplication {
+  assets: PreparedAsset[];
+}
+
+export interface ManagerPreviewResponse {
+  name: string;
+  title: string;
+  is_fallback: boolean;
+  note?: string | null;
+  has_unlocked_manager?: boolean;
+}
+
+export interface LineManagerFindResponse {
+  name: string;
+  title: string;
+  linkedin_url: string | null;
+  email: string | null;
+  is_fallback?: boolean;
+  requires_payment?: boolean;
+  price?: number;
+  note?: string | null;
+}
+
+export interface ManagerUnlockResponse {
+  name: string;
+  title: string;
+  linkedin_url: string;
+  email: string;
+  drafted_message: string;
+  is_fallback: boolean;
+  transaction_id?: string;
+}
+
+export interface CommunityPost {
+  id: string;
+  user_id: string;
+  title: string;
+  company: string;
+  description: string;
+  location?: string | null;
+  created_at: string;
+}
+
+export interface CommunityPostCreate {
+  title: string;
+  company: string;
+  description: string;
+  location?: string;
+}
+
+export interface SupportTicket {
+  id: string;
+  user_id: string;
+  user_email?: string;
+  application_id?: string | null;
+  unlock_transaction_id?: string | null;
+  subject: string;
+  message: string;
+  status: string;
+  admin_notes?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SupportTicketCreate {
+  subject: string;
+  message: string;
+  application_id?: string;
+  transaction_id?: string;
+}
+
+export interface SupportTicketResolve {
+  admin_notes?: string;
+  refund: boolean;
+}
+
+export interface CheckoutPayload {
+  plan_type: PlanType | "starter" | "pro_monthly";
+  provider: PaymentProvider | "stripe" | "tap";
+  amount: number;
+  currency: string;
+  credits: number;
+  purchase_tier?: string;
+}
+
+export interface CheckoutResponse {
+  checkout_url: string;
+  transaction_id: string;
+  provider: string;
+}
+
+export interface AdminUserItem {
+  id: string;
+  email: string;
+  credits: number;
+  is_admin: boolean;
+  subscription_tier: string;
+  created_at?: string;
+  flashedGreen?: boolean;
+}
+
+export interface AdminUserUpdatePayload {
+  credits_to_add?: number;
+  is_admin?: boolean;
+}
+
+class ApiClient {
+  private token: string | null = null;
+
+  constructor() {
+    this.hydrateToken();
+  }
+
+  private hydrateToken(): void {
+    if (typeof window !== "undefined") {
+      this.token = localStorage.getItem("fexr_token");
+    }
+  }
+
+  public getToken(): string | null {
+    if (!this.token && typeof window !== "undefined") {
+      this.hydrateToken();
+    }
+    return this.token;
+  }
+
+  public setToken(token: string): void {
+    this.token = token;
+    if (typeof window !== "undefined") {
+      localStorage.setItem("fexr_token", token);
+    }
+  }
+
+  public clearToken(): void {
+    this.token = null;
+    if (typeof window !== "undefined") {
+      localStorage.removeItem("fexr_token");
+    }
+  }
+
+  public isAuthenticated(): boolean {
+    return !!this.getToken();
+  }
+
+  private async request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      ...(options.headers as Record<string, string>),
+    };
+
+    const token = this.getToken();
+    if (token) {
+      headers["Authorization"] = `Bearer ${token}`;
+    }
+
+    const response = await fetch(`${API_BASE_URL}${endpoint}`, {
+      ...options,
+      headers,
+    });
+
+    if (response.status === 401) {
+      this.clearToken();
+      if (typeof window !== "undefined" && !window.location.pathname.includes("/login")) {
+        window.location.href = "/login?expired=true";
+      }
+    }
+
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({}));
+      throw new Error(errorData.detail || `API Error (${response.status}): ${response.statusText}`);
+    }
+
+    if (response.status === 204) {
+      return {} as T;
+    }
+
+    return response.json();
+  }
+
+  async register(email: string, password: string): Promise<{ access_token: string; is_admin?: boolean }> {
+    const res = await this.request<{ access_token: string; is_admin?: boolean }>("/auth/register", {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+    });
+    this.setToken(res.access_token);
+    return res;
+  }
+
+  async login(email: string, password: string): Promise<{ access_token: string; is_admin?: boolean }> {
+    const res = await this.request<{ access_token: string; is_admin?: boolean }>("/auth/login/json", {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+    });
+    this.setToken(res.access_token);
+    return res;
+  }
+
+  async requestOtp(email: string): Promise<{ message: string; email: string }> {
+    return this.request<{ message: string; email: string }>("/auth/request-otp", {
+      method: "POST",
+      body: JSON.stringify({ email }),
+    });
+  }
+
+  async verifyOtp(email: string, code: string): Promise<{ access_token: string; is_admin?: boolean }> {
+    const res = await this.request<{ access_token: string; is_admin?: boolean }>("/auth/verify-otp", {
+      method: "POST",
+      body: JSON.stringify({ email, code }),
+    });
+    this.setToken(res.access_token);
+    return res;
+  }
+
+  async loginWithGoogle(token: string): Promise<{ access_token: string; is_admin?: boolean }> {
+    const res = await this.request<{ access_token: string; is_admin?: boolean }>("/auth/google", {
+      method: "POST",
+      body: JSON.stringify({ token }),
+    });
+    this.setToken(res.access_token);
+    return res;
+  }
+
+  async logout(): Promise<void> {
+    this.clearToken();
+    if (typeof window !== "undefined") {
+      window.location.href = "/login";
+    }
+  }
+
+  async getMe(): Promise<UserResponse> {
+    return this.request<UserResponse>("/auth/me");
+  }
+
+  async getIntakeQuestions(): Promise<QuestionItem[]> {
+    return this.request<QuestionItem[]>("/intake/questions");
+  }
+
+  async parseCV(file: File): Promise<CVParseResult> {
+    return this.parseCv(file);
+  }
+
+  async parseCv(file: File): Promise<CVParseResult> {
+    const formData = new FormData();
+    formData.append("file", file);
+
+    const token = this.getToken();
+    const headers: Record<string, string> = {};
+    if (token) {
+      headers["Authorization"] = `Bearer ${token}`;
+    }
+
+    const response = await fetch(`${API_BASE_URL}/intake/parse-cv`, {
+      method: "POST",
+      headers,
+      body: formData,
+    });
+
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({}));
+      throw new Error(errorData.detail || "Failed to parse CV.");
+    }
+
+    return response.json();
+  }
+
+  async submitIntake(payload: ProfileIntakePayload): Promise<ProfileResponse> {
+    return this.request<ProfileResponse>("/intake/submit", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async getProfile(): Promise<ProfileResponse> {
+    return this.request<ProfileResponse>("/intake/profile");
+  }
+
+  async getPreferences(): Promise<NotificationPreferences> {
+    return this.request<NotificationPreferences>("/users/me/preferences");
+  }
+
+  async updatePreferences(
+    preferences: Partial<NotificationPreferences>
+  ): Promise<NotificationPreferences> {
+    return this.request<NotificationPreferences>("/users/me/preferences", {
+      method: "PATCH",
+      body: JSON.stringify(preferences),
+    });
+  }
+
+  async deleteAccount(): Promise<{ status: string; message: string }> {
+    return this.request<{ status: string; message: string }>("/users/me", {
+      method: "DELETE",
+    });
+  }
+
+  async analyzeJob(payload: JobAnalyzePayload): Promise<JobApplication> {
+    return this.request<JobApplication>("/applications/analyze", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async prepareApplication(applicationId: string): Promise<{ status: string; message: string }> {
+    return this.request<{ status: string; message: string }>(`/applications/${applicationId}/prepare`, {
+      method: "POST",
+    });
+  }
+
+  async listApplications(): Promise<JobApplication[]> {
+    return this.request<JobApplication[]>("/applications");
+  }
+
+  async getApplicationDetail(applicationId: string): Promise<ApplicationDetail> {
+    return this.request<ApplicationDetail>(`/applications/${applicationId}`);
+  }
+
+  async previewLineManager(applicationId: string): Promise<ManagerPreviewResponse> {
+    return this.request<ManagerPreviewResponse>(`/applications/${applicationId}/preview-manager`, {
+      method: "POST",
+    });
+  }
+
+  async unlockLineManager(applicationId: string): Promise<ManagerUnlockResponse> {
+    return this.request<ManagerUnlockResponse>(`/applications/${applicationId}/unlock-manager`, {
+      method: "POST",
+    });
+  }
+
+  async findLineManager(applicationId: string): Promise<LineManagerFindResponse> {
+    return this.request<LineManagerFindResponse>(`/applications/${applicationId}/find-manager`, {
+      method: "POST",
+    });
+  }
+
+  async draftManagerMessage(applicationId: string): Promise<{ message: string; line_manager: any }> {
+    return this.request<{ message: string; line_manager: any }>(`/applications/${applicationId}/draft-manager-message`, {
+      method: "POST",
+    });
+  }
+
+  async markOutreachSent(
+    applicationId: string
+  ): Promise<{ status: string; outreach_sent_at: string; message: string }> {
+    return this.request<{ status: string; outreach_sent_at: string; message: string }>(
+      `/applications/${applicationId}/mark-outreach`,
+      {
+        method: "POST",
+      }
+    );
+  }
+
+  async deepResearch(payload: { company_name: string; department: string; job_title?: string }): Promise<any> {
+    return this.request<any>("/admin/deep-research", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async listCommunityPosts(skip: number = 0, limit: number = 20): Promise<CommunityPost[]> {
+    return this.request<CommunityPost[]>(`/community/posts?skip=${skip}&limit=${limit}`);
+  }
+
+  async createCommunityPost(payload: CommunityPostCreate): Promise<CommunityPost> {
+    return this.request<CommunityPost>("/community/posts", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async analyzeCommunityPost(postId: string): Promise<JobApplication> {
+    return this.request<JobApplication>(`/community/posts/${postId}/analyze`, {
+      method: "POST",
+    });
+  }
+
+  async createSupportTicket(payload: SupportTicketCreate): Promise<SupportTicket> {
+    return this.request<SupportTicket>("/support/ticket", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async listMySupportTickets(): Promise<SupportTicket[]> {
+    return this.request<SupportTicket[]>("/support/tickets");
+  }
+
+  async listAdminSupportTickets(status?: string): Promise<SupportTicket[]> {
+    return this.adminGetTickets(status);
+  }
+
+  async adminGetUsers(): Promise<AdminUserItem[]> {
+    return this.request<AdminUserItem[]>("/admin/users");
+  }
+
+  async adminUpdateUser(
+    userId: string,
+    payload: AdminUserUpdatePayload
+  ): Promise<AdminUserItem> {
+    return this.request<AdminUserItem>(`/admin/users/${userId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async adminGetTickets(status?: string): Promise<SupportTicket[]> {
+    const query = status ? `?status_filter=${status}` : "";
+    return this.request<SupportTicket[]>(`/admin/support/tickets${query}`);
+  }
+
+  async emailPackage(
+    applicationId: string
+  ): Promise<{ status: string; message: string; application_id: string }> {
+    return this.sendPackageEmail(applicationId);
+  }
+
+  async sendPackageEmail(
+    appId: string
+  ): Promise<{ status: string; message: string; application_id: string }> {
+    return this.request<{ status: string; message: string; application_id: string }>(
+      `/applications/${appId}/email`,
+      {
+        method: "POST",
+      }
+    );
+  }
+
+  async resolveSupportTicket(ticketId: string, payload: SupportTicketResolve): Promise<SupportTicket> {
+    return this.request<SupportTicket>(`/admin/support/tickets/${ticketId}/resolve`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async createCheckout(payload: CheckoutPayload): Promise<CheckoutResponse> {
+    return this.request<CheckoutResponse>("/payments/checkout", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async simulateReply(
+    applicationId: string,
+    payload: { user_message: string; conversation_history: Array<{ role: string; content: string }> }
+  ): Promise<{ response: string; application_id: string }> {
+    return this.request<{ response: string; application_id: string }>(
+      `/applications/${applicationId}/simulate-reply`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    );
+  }
+}
+
+export const api = new ApiClient();
+
