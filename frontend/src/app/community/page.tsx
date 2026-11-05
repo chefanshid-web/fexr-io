@@ -162,7 +162,7 @@ export default function CommunityPage() {
             <h1 className="text-xl font-bold text-gray-900">Community Job Board</h1>
             <p className="text-xs text-gray-500 mt-1 max-w-xl">
               Browse opportunities shared by candidates across the GCC and globally.
-              Click <strong>"Analyze with AI"</strong> on any post to run Bot 3's match algorithm instantly without pasting the job description.
+              Click <strong>&quot;Analyze with AI&quot;</strong> on any post to run Bot 3&apos;s match algorithm instantly without pasting the job description.
             </p>
           </div>
           <button

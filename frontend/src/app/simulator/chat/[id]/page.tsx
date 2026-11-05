@@ -287,7 +287,7 @@ export default function LiveVoiceChatPage() {
           </div>
 
           <h2 className="text-base font-bold text-gray-900 leading-relaxed font-sans min-h-[50px]">
-            "{typedQuestion}"
+            &quot;{typedQuestion}&quot;
             {isTyping && <span className="inline-block w-1.5 h-4 bg-blue-600 ml-1 animate-pulse" />}
           </h2>
         </div>

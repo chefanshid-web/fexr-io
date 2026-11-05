@@ -215,7 +215,7 @@ export default function SimulatorResultsPage() {
           </div>
 
           <p className="text-xs text-gray-800 leading-relaxed font-sans bg-gray-50/70 p-4 rounded-2xl border border-gray-100">
-            "Your answers demonstrated strong operational and strategic instincts. When pushed on the multi-million dollar margin defense, you successfully anchored on TCO rather than folding on price. However, ensure you explicitly cite GCC regulatory frameworks (e.g. ZATCA e-invoicing Phase 2, Dubai Municipality HACCP standards, or regional UAE Labor decrees) early in your responses to establish immediate local authority."
+            &quot;Your answers demonstrated strong operational and strategic instincts. When pushed on the multi-million dollar margin defense, you successfully anchored on TCO rather than folding on price. However, ensure you explicitly cite GCC regulatory frameworks (e.g. ZATCA e-invoicing Phase 2, Dubai Municipality HACCP standards, or regional UAE Labor decrees) early in your responses to establish immediate local authority.&quot;
           </p>
         </section>
 
@@ -302,7 +302,7 @@ export default function SimulatorResultsPage() {
                   </button>
                 </div>
                 <p className="text-xs text-gray-700 italic bg-gray-50 p-3.5 rounded-xl border border-gray-200">
-                  "{managerUnlocked.drafted_message || "Ready to connect directly with hiring manager."}"
+                  &quot;{managerUnlocked.drafted_message || "Ready to connect directly with hiring manager."}&quot;
                 </p>
               </div>
             </div>

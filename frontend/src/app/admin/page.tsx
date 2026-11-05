@@ -272,7 +272,7 @@ export default function AdminDashboardPage() {
                         <h4 className="text-xs font-bold text-gray-900">{t.subject}</h4>
                       </div>
                       <p className="text-xs text-gray-700 italic font-sans bg-gray-50 p-2.5 rounded-lg border border-gray-100 max-w-xl">
-                        "{t.message}"
+                        &quot;{t.message}&quot;
                       </p>
                       <span className="text-[10px] text-gray-400">
                         Candidate: {t.user_email || t.user_id} • ID: {t.id}

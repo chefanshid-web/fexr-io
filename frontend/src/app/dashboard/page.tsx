@@ -973,7 +973,7 @@ export default function DashboardPage() {
                             </button>
                           </div>
                           <p className="text-xs text-gray-800 italic bg-white p-3 rounded-xl border border-purple-100">
-                            "{(activeUnlocked as any).drafted_message || draftedMessage || 'Ready to reach out directly.'}"
+                            &quot;{(activeUnlocked as any).drafted_message || draftedMessage || 'Ready to reach out directly.'}&quot;
                           </p>
                         </div>
 
@@ -1235,7 +1235,7 @@ ${user?.email || "Candidate"}`;
                         </pre>
 
                         <div className="flex items-center justify-between pt-1">
-                          <span className="text-[11px] text-gray-500">Opens manager's LinkedIn profile page</span>
+                          <span className="text-[11px] text-gray-500">Opens manager&apos;s LinkedIn profile page</span>
                           <div className="flex items-center gap-2">
                             <button
                               type="button"
