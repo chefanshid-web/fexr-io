@@ -153,6 +153,12 @@ def login_json(
 
 
 # In-memory IP rate limiter: max 10 requests per minute per IP
+# NOTE: The application is currently deployed on a single instance (Render free tier, 1 container,
+# single uvicorn process). In-memory IP tracking is fully effective in this single-node topology.
+# LIMITATION: If migrated to multi-instance/horizontal scaling or multi-worker uvicorn in the future,
+# this in-memory IP dictionary will not be shared across instances/workers and should be migrated to
+# Redis (e.g. redis-py with sliding window or atomic INCR/EXPIRE via settings.REDIS_URL).
+# Note that per-email cooldown and window quotas are already globally persistent via the database (OTPCode).
 _ip_rate_limits: dict[str, list[float]] = {}
 
 
