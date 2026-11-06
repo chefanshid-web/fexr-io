@@ -23,11 +23,23 @@ logging.basicConfig(
 )
 logger = logging.getLogger("fexr_api")
 
+DEFAULT_DEV_SECRET = "super_secret_jwt_key_for_fexr_co_pilot_2026"
+if settings.SECRET_KEY == DEFAULT_DEV_SECRET:
+    logger.warning(
+        "SECURITY WARNING: SECRET_KEY is set to the default development secret string! "
+        "In production, configure a unique cryptographic SECRET_KEY in your environment variables."
+    )
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Lifecycle events: verify database connectivity on startup."""
     logger.info("Initializing Fexr.io API...")
+    if settings.SECRET_KEY == DEFAULT_DEV_SECRET:
+        logger.warning(
+            "SECURITY WARNING: Server started with default development SECRET_KEY. "
+            "Set a strong SECRET_KEY in production!"
+        )
     # Base.metadata.create_all(bind=engine)
     logger.info("Database connection pool established.")
     yield

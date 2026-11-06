@@ -5,7 +5,7 @@ Centralized configuration using Pydantic Settings.
 Loads from environment variables or .env file.
 """
 
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -30,7 +30,7 @@ class Settings(BaseSettings):
         return v
 
     # Auth
-    SECRET_KEY: str = "super_secret_jwt_key_for_fexr_co_pilot_2026"
+    SECRET_KEY: str = Field(..., description="Cryptographic secret key for signing JWT tokens")
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 10080  # 7 days
     GOOGLE_CLIENT_ID: str = ""
