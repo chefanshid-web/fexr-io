@@ -5,8 +5,11 @@
  * Handles automatic token hydration, 401 expiration handling, and full type safety.
  */
 
-const rawApiUrl = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/v1").replace(/\/+$/, "");
-const API_BASE_URL = rawApiUrl.endsWith("/api/v1") ? rawApiUrl : `${rawApiUrl}/api/v1`;
+const rawApiUrl = (process.env.NEXT_PUBLIC_API_URL || "https://fexr-io.onrender.com/api/v1")
+  .replace(/^\uFEFF/, "")
+  .trim()
+  .replace(/\/+$/, "");
+export const API_BASE_URL = rawApiUrl.endsWith("/api/v1") ? rawApiUrl : `${rawApiUrl}/api/v1`;
 
 export type PlanType = "free" | "starter" | "pro_monthly";
 export type PaymentProvider = "stripe" | "tap";
@@ -285,7 +288,10 @@ class ApiClient {
       headers["Authorization"] = `Bearer ${token}`;
     }
 
-    const response = await fetch(`${API_BASE_URL}${endpoint}`, {
+    const cleanEndpoint = endpoint.startsWith("/") ? endpoint : `/${endpoint}`;
+    const targetUrl = `${API_BASE_URL}${cleanEndpoint}`;
+
+    const response = await fetch(targetUrl, {
       ...options,
       headers,
     });
