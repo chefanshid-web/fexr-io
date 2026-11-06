@@ -45,10 +45,14 @@ app = FastAPI(
 
 # CORS Configuration
 origins = [
-    settings.FRONTEND_URL,
+    "https://frontend-opal-tau-20.vercel.app",
     "http://localhost:3000",
     "http://localhost:5173",
+    "http://127.0.0.1:3000",
+    settings.FRONTEND_URL,
 ]
+# Clean and deduplicate origins
+origins = list({o.rstrip("/") for o in origins if o})
 
 app.add_middleware(
     CORSMiddleware,
