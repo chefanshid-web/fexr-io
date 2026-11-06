@@ -4,6 +4,7 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import Logo from "@/components/Logo";
 import { api, AdminUserItem, SupportTicket, UserResponse } from "@/lib/api";
 
 interface AdminUserRow extends AdminUserItem {
@@ -118,7 +119,7 @@ export default function AdminDashboardPage() {
       <header className="bg-gray-900 text-white border-b border-gray-800 sticky top-0 z-20">
         <div className="max-w-6xl mx-auto px-4 py-3.5 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <span className="text-xl font-black tracking-tight text-white">Fexr.io</span>
+            <Logo size="md" variant="light" />
             <span className="text-xs bg-red-500/20 text-red-400 border border-red-500/30 px-2.5 py-0.5 rounded-full font-bold uppercase tracking-wider flex items-center gap-1.5">
               <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
               Shadow Admin Panel

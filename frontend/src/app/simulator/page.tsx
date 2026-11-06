@@ -4,6 +4,7 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import Logo from "@/components/Logo";
 import { api, JobApplication, UserResponse } from "@/lib/api";
 
 interface Scenario {
@@ -102,8 +103,8 @@ export default function SimulatorHubPage() {
       <header className="bg-white border-b border-gray-200 sticky top-0 z-20">
         <div className="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <Link href="/dashboard" className="text-xl font-black text-gray-900 tracking-tight hover:text-blue-600 transition-colors">
-              Fexr.io
+            <Link href="/dashboard" className="flex items-center hover:opacity-95 transition-opacity">
+              <Logo size="md" />
             </Link>
             <span className="text-xs bg-indigo-50 text-indigo-700 px-2.5 py-0.5 rounded-full font-semibold border border-indigo-100">
               🎙️ Simulator Hub

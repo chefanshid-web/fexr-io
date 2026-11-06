@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" fill="none">
+  <defs>
+    <linearGradient id="fexrBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f172a" />
+      <stop offset="100%" stop-color="#020617" />
+    </linearGradient>
+    <linearGradient id="fexrIconGrad" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#2563eb" />
+      <stop offset="100%" stop-color="#10b981" />
+    </linearGradient>
+  </defs>
+  <rect width="40" height="40" rx="9" fill="url(#fexrBg)" />
+  <rect width="40" height="40" rx="9" stroke="#1e293b" stroke-width="1.2" />
+  <!-- Forward-tilted checkmark spine & top arm forming F -->
+  <path
+    d="M8.5 22L14.5 30L24.5 8H33.5"
+    stroke="url(#fexrIconGrad)"
+    stroke-width="4.2"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <!-- Middle arm forming F crossbar -->
+  <path
+    d="M19.5 19H28.5"
+    stroke="url(#fexrIconGrad)"
+    stroke-width="4.2"
+    stroke-linecap="round"
+  />
+</svg>

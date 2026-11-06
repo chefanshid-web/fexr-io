@@ -5,6 +5,7 @@ import React, { Suspense, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { GoogleLogin, CredentialResponse } from "@react-oauth/google";
 import { isGoogleConfigured } from "@/components/GoogleAuthProvider";
+import Logo from "@/components/Logo";
 import { api } from "@/lib/api";
 
 function LoginContent() {
@@ -202,8 +203,8 @@ function LoginContent() {
 
       {/* Main Login Card - Fades in & Slides Up smoothly */}
       <div className="w-full max-w-md bg-white rounded-3xl p-8 shadow-xl border border-gray-100 space-y-6 animate-in fade-in slide-in-from-bottom-6 duration-500">
-        <div className="text-center space-y-1.5">
-          <h1 className="text-3xl font-black text-gray-900 tracking-tight">Fexr.io</h1>
+        <div className="text-center space-y-3 flex flex-col items-center">
+          <Logo size="xl" layout="vertical" />
           <p className="text-xs text-gray-500 font-medium">
             {isRtl
               ? "المساعد الذكي لتخطي أنظمة التوظيف وحجز المقابلات في الخليج"

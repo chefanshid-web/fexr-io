@@ -4,6 +4,7 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import Logo from "@/components/Logo";
 import { api, UserResponse } from "@/lib/api";
 
 export default function SettingsPage() {
@@ -84,9 +85,9 @@ export default function SettingsPage() {
           <div className="flex items-center gap-3">
             <Link
               href="/dashboard"
-              className="text-xl font-black text-gray-900 tracking-tight hover:text-blue-600 transition-colors"
+              className="flex items-center hover:opacity-95 transition-opacity"
             >
-              Fexr.io
+              <Logo size="md" />
             </Link>
             <span className="text-xs bg-gray-100 text-gray-600 px-2.5 py-0.5 rounded-full font-semibold">
               ⚙️ Account Settings
