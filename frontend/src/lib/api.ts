@@ -336,14 +336,14 @@ class ApiClient {
   async requestOtp(email: string): Promise<{ message: string; email: string }> {
     return this.request<{ message: string; email: string }>("/auth/request-otp", {
       method: "POST",
-      body: JSON.stringify({ email }),
+      body: JSON.stringify({ email: email.trim().toLowerCase() }),
     });
   }
 
   async verifyOtp(email: string, code: string): Promise<{ access_token: string; is_admin?: boolean }> {
     const res = await this.request<{ access_token: string; is_admin?: boolean }>("/auth/verify-otp", {
       method: "POST",
-      body: JSON.stringify({ email, code }),
+      body: JSON.stringify({ email: email.trim().toLowerCase(), code: code.trim() }),
     });
     this.setToken(res.access_token);
     return res;

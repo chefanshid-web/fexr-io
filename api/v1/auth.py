@@ -244,13 +244,16 @@ def verify_otp(
         db.refresh(user)
 
         # Grant 1 signup bonus credit for new user
-        credit_service.grant_credits(
-            db=db,
-            user=user,
-            amount=1,
-            reason="signup_bonus",
-            reference_id=str(user.id),
-        )
+        try:
+            credit_service.grant_credits(
+                db=db,
+                user=user,
+                amount=1,
+                reason="signup_bonus",
+                reference_id=str(user.id),
+            )
+        except Exception as e:
+            logger.warning(f"Failed to grant signup bonus credits to {user.id}: {e}")
     else:
         user.email_verified = True
         db.commit()
