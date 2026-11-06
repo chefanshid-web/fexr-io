@@ -1,0 +1,18 @@
+name: Render Keep-Alive
+
+on:
+  schedule:
+    # Trigger every 10 minutes to prevent Render free-tier spin down
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+jobs:
+  keep-alive:
+    name: Keep Alive Ping
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Render Backend Health Endpoint
+        run: |
+          echo "Pinging Render backend at https://fexr-io.onrender.com/health..."
+          curl -sS --retry 3 --retry-delay 5 --max-time 60 https://fexr-io.onrender.com/health
+          echo -e "\nBackend successfully pinged and kept awake."
