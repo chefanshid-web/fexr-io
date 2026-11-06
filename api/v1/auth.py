@@ -16,7 +16,7 @@ import logging
 import secrets
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordRequestForm
 from google.auth.transport import requests as google_requests
 from google.oauth2 import id_token
@@ -152,27 +152,94 @@ def login_json(
     )
 
 
+# In-memory IP rate limiter: max 10 requests per minute per IP
+_ip_rate_limits: dict[str, list[float]] = {}
+
+
 @router.post("/request-otp", response_model=OTPResponse)
 def request_otp(
     payload: OTPRequest,
+    request: Request,
     db: Session = Depends(get_db),
 ) -> OTPResponse:
     """
     Generates a secure 6-digit one-time password (OTP), saves it to the database,
     and dispatches it to the candidate's email address.
+    Protected by per-email cooldown, per-email window quota, and per-IP rate limiting.
     """
     normalized_email = payload.email.lower().strip()
+    now = datetime.now(timezone.utc)
+
+    # 1. Per-IP Rate Limiting (max 10 requests per minute)
+    client_ip = request.client.host if request.client and request.client.host else "unknown"
+    if client_ip != "unknown":
+        now_ts = now.timestamp()
+        history = [t for t in _ip_rate_limits.get(client_ip, []) if now_ts - t < 60]
+        if len(history) >= 10:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many verification requests from this network. Please wait a moment before trying again.",
+                headers={"Retry-After": "60"},
+            )
+        history.append(now_ts)
+        _ip_rate_limits[client_ip] = history
+
+    # 2. Per-Email Cooldown Rate Limiting (e.g. 60 seconds)
+    recent_otp = (
+        db.query(OTPCode)
+        .filter(func.lower(OTPCode.email) == func.lower(normalized_email))
+        .order_by(OTPCode.created_at.desc())
+        .first()
+    )
+    if recent_otp and recent_otp.created_at:
+        created_at = recent_otp.created_at
+        if created_at.tzinfo is None:
+            created_at = created_at.replace(tzinfo=timezone.utc)
+        elapsed = (now - created_at).total_seconds()
+        if elapsed < settings.OTP_COOLDOWN_SECONDS:
+            retry_after = max(1, int(settings.OTP_COOLDOWN_SECONDS - elapsed))
+            logger.warning(
+                f"Rate limit exceeded for OTP request ({normalized_email}): "
+                f"{elapsed:.1f}s since last request (cooldown: {settings.OTP_COOLDOWN_SECONDS}s)"
+            )
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=f"Please wait {retry_after} seconds before requesting another verification code.",
+                headers={"Retry-After": str(retry_after)},
+            )
+
+    # 3. Per-Email Window Quota (max 5 requests per 15 minutes)
+    window_start = now - timedelta(minutes=settings.OTP_WINDOW_MINUTES)
+    recent_count = (
+        db.query(OTPCode)
+        .filter(
+            func.lower(OTPCode.email) == func.lower(normalized_email),
+            OTPCode.created_at >= window_start,
+        )
+        .count()
+    )
+    if recent_count >= settings.OTP_MAX_PER_WINDOW:
+        retry_after = settings.OTP_WINDOW_MINUTES * 60
+        logger.warning(
+            f"Rate limit window quota exceeded for OTP request ({normalized_email}): "
+            f"{recent_count} requests in the last {settings.OTP_WINDOW_MINUTES} minutes"
+        )
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Too many verification code requests. Please wait {settings.OTP_WINDOW_MINUTES} minutes before trying again.",
+            headers={"Retry-After": str(retry_after)},
+        )
 
     # Generate 6-digit cryptographic random code
     code = f"{secrets.randbelow(900000) + 100000}"
     code_hash = get_password_hash(code)
-    expires_at = datetime.now(timezone.utc) + timedelta(minutes=10)
+    expires_at = now + timedelta(minutes=10)
 
     # Invalidate previous unused codes for this email
     db.query(OTPCode).filter(
-        OTPCode.email == normalized_email,
+        func.lower(OTPCode.email) == func.lower(normalized_email),
         OTPCode.is_used == False,
-    ).update({"is_used": True})
+    ).update({"is_used": True}, synchronize_session=False)
 
     # Save new OTP record
     otp_record = OTPCode(
