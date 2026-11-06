@@ -70,13 +70,16 @@ def register(user_in: UserCreate, db: Session = Depends(get_db)) -> TokenRespons
     db.refresh(new_user)
 
     # 2. Grant 1 welcome credit via ledger service (updates user.credits to 1)
-    credit_service.grant_credits(
-        db=db,
-        user=new_user,
-        amount=1,
-        reason="signup_bonus",
-        reference_id=str(new_user.id),
-    )
+    try:
+        credit_service.grant_credits(
+            db=db,
+            user=new_user,
+            amount=1,
+            reason="signup_bonus",
+            reference_id=str(new_user.id),
+        )
+    except Exception as e:
+        logger.error(f"Failed to grant signup bonus credits to user {new_user.id}: {e}", exc_info=True)
 
     token = create_access_token(subject=str(new_user.id))
     return TokenResponse(
@@ -253,7 +256,7 @@ def verify_otp(
                 reference_id=str(user.id),
             )
         except Exception as e:
-            logger.warning(f"Failed to grant signup bonus credits to {user.id}: {e}")
+            logger.error(f"Failed to grant signup bonus credits to user {user.id}: {e}", exc_info=True)
     else:
         user.email_verified = True
         db.commit()
