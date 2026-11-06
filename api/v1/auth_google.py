@@ -32,27 +32,26 @@ def verify_and_login_google(token: str, db: Session) -> TokenResponse:
     creates or retrieves the user with auth_provider='google' and email_verified=True,
     grants welcome credit to new users, and returns a standard JWT TokenResponse.
     """
-    email: Optional[str] = None
-    google_sub: Optional[str] = None
+    request = google_requests.Request()
+    audience = settings.GOOGLE_CLIENT_ID.strip() if settings.GOOGLE_CLIENT_ID else None
 
-    # Handle development / testing mock tokens
-    if token.startswith("mock_google_id_token"):
-        email = "google_user@gmail.com"
-        google_sub = "google_sub_mock_12345"
-    else:
-        request = google_requests.Request()
-        audience = settings.GOOGLE_CLIENT_ID if settings.GOOGLE_CLIENT_ID else None
+    if not audience or audience == "your_google_id_here":
+        logger.error("GOOGLE_CLIENT_ID is not configured in backend settings.")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Google authentication is not configured on this server.",
+        )
 
-        try:
-            id_info = id_token.verify_oauth2_token(token, request, audience=audience)
-            email = id_info.get("email")
-            google_sub = id_info.get("sub")
-        except Exception as exc:
-            logger.warning(f"Google token verification failed: {exc}")
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid or expired Google authentication token.",
-            )
+    try:
+        id_info = id_token.verify_oauth2_token(token, request, audience=audience)
+        email = id_info.get("email")
+        google_sub = id_info.get("sub")
+    except Exception as exc:
+        logger.warning(f"Google token verification failed: {exc}")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired Google authentication token.",
+        )
 
     if not email or not google_sub:
         raise HTTPException(
