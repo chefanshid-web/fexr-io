@@ -83,7 +83,7 @@ async def global_exception_handler(request: Request, exc: Exception):
     origin = request.headers.get("origin")
     response = JSONResponse(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-        content={"detail": f"Internal server error: {type(exc).__name__}: {str(exc)}"},
+        content={"detail": "An internal server error occurred. Please try again later."},
     )
     if origin and (origin in origins or origin.endswith(".vercel.app")):
         response.headers["Access-Control-Allow-Origin"] = origin

@@ -55,9 +55,9 @@ class User(Base):
     google_subject: Mapped[Optional[str]] = mapped_column(String(255), unique=True, nullable=True)
     email_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     is_superuser: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    credits: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     vacancy_credits: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     contact_credits: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
-    credits = synonym("vacancy_credits")
 
     @property
     def is_admin(self) -> bool:
