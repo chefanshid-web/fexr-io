@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse
 
 from config import settings
 from database import engine
-from models import Base
+from models import Base, RefreshToken
 from api.v1.router import api_router
 from api.v1.users import router as users_router
 
@@ -40,8 +40,8 @@ async def lifespan(app: FastAPI):
             "SECURITY WARNING: Server started with default development SECRET_KEY. "
             "Set a strong SECRET_KEY in production!"
         )
-    # Base.metadata.create_all(bind=engine)
-    logger.info("Database connection pool established.")
+    Base.metadata.create_all(bind=engine)
+    logger.info("Database schema synchronized (refresh_tokens ensured) and pool established.")
     yield
     logger.info("Shutting down Fexr.io API...")
     engine.dispose()

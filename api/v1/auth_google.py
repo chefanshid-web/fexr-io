@@ -19,7 +19,7 @@ from config import settings
 from database import get_db
 from models import User
 from schemas import GoogleAuthRequest, TokenResponse
-from services.auth_service import create_access_token
+from services.auth_service import create_access_token, create_refresh_token
 from services.credit_service import grant_credits
 
 logger = logging.getLogger(__name__)
@@ -105,8 +105,10 @@ def verify_and_login_google(token: str, db: Session) -> TokenResponse:
         )
 
     jwt_token = create_access_token(subject=str(user.id))
+    refresh_tok = create_refresh_token(db=db, user_id=user.id)
     return TokenResponse(
         access_token=jwt_token,
+        refresh_token=refresh_tok,
         token_type="bearer",
         expires_in_minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES,
         is_admin=user.is_admin,

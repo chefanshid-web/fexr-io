@@ -50,9 +50,14 @@ class GoogleAuthRequest(BaseModel):
 
 class TokenResponse(BaseModel):
     access_token: str
+    refresh_token: Optional[str] = None
     token_type: str = "bearer"
     expires_in_minutes: int
     is_admin: bool = False
+
+
+class RefreshTokenRequest(BaseModel):
+    refresh_token: str = Field(..., description="7-day refresh token string")
 
 
 class UserResponse(BaseModel):

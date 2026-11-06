@@ -32,13 +32,20 @@ from schemas import (
     OTPRequest,
     OTPResponse,
     OTPVerify,
+    RefreshTokenRequest,
     TokenResponse,
     UserCreate,
     UserLogin,
     UserResponse,
 )
 from services import credit_service
-from services.auth_service import create_access_token, get_password_hash, verify_password
+from services.auth_service import (
+    create_access_token,
+    create_refresh_token,
+    get_password_hash,
+    rotate_refresh_token,
+    verify_password,
+)
 from services.email_service import send_otp_email
 
 logger = logging.getLogger(__name__)
@@ -83,8 +90,10 @@ def register(user_in: UserCreate, db: Session = Depends(get_db)) -> TokenRespons
         logger.error(f"Failed to grant signup bonus credits to user {new_user.id}: {e}", exc_info=True)
 
     token = create_access_token(subject=str(new_user.id))
+    refresh_tok = create_refresh_token(db=db, user_id=new_user.id)
     return TokenResponse(
         access_token=token,
+        refresh_token=refresh_tok,
         token_type="bearer",
         expires_in_minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES,
         is_admin=new_user.is_admin,
@@ -114,8 +123,10 @@ def login(
         )
 
     token = create_access_token(subject=str(user.id))
+    refresh_tok = create_refresh_token(db=db, user_id=user.id)
     return TokenResponse(
         access_token=token,
+        refresh_token=refresh_tok,
         token_type="bearer",
         expires_in_minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES,
         is_admin=user.is_admin,
@@ -144,8 +155,10 @@ def login_json(
         )
 
     token = create_access_token(subject=str(user.id))
+    refresh_tok = create_refresh_token(db=db, user_id=user.id)
     return TokenResponse(
         access_token=token,
+        refresh_token=refresh_tok,
         token_type="bearer",
         expires_in_minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES,
         is_admin=user.is_admin,
@@ -343,8 +356,10 @@ def verify_otp(
         )
 
     token = create_access_token(subject=str(user.id))
+    refresh_tok = create_refresh_token(db=db, user_id=user.id)
     return TokenResponse(
         access_token=token,
+        refresh_token=refresh_tok,
         token_type="bearer",
         expires_in_minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES,
         is_admin=user.is_admin,
@@ -363,6 +378,28 @@ def login_google(
     """
     from api.v1.auth_google import verify_and_login_google
     return verify_and_login_google(payload.token, db)
+
+
+@router.post("/refresh", response_model=TokenResponse)
+def refresh_token(
+    payload: RefreshTokenRequest,
+    db: Session = Depends(get_db),
+) -> TokenResponse:
+    """
+    Exchanges an active 7-day refresh token for a new 60-minute JWT access token
+    and a rotated 7-day refresh token.
+    """
+    user, new_access_token, new_refresh_token = rotate_refresh_token(
+        db=db,
+        token_str=payload.refresh_token.strip(),
+    )
+    return TokenResponse(
+        access_token=new_access_token,
+        refresh_token=new_refresh_token,
+        token_type="bearer",
+        expires_in_minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES,
+        is_admin=user.is_admin,
+    )
 
 
 @router.get("/me", response_model=UserResponse)

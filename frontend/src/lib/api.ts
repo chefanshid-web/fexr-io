@@ -239,8 +239,17 @@ export interface AdminUserUpdatePayload {
   is_admin?: boolean;
 }
 
+export interface AuthResponse {
+  access_token: string;
+  refresh_token?: string;
+  token_type?: string;
+  expires_in_minutes?: number;
+  is_admin?: boolean;
+}
+
 class ApiClient {
   private token: string | null = null;
+  private refreshToken: string | null = null;
 
   constructor() {
     this.hydrateToken();
@@ -249,6 +258,7 @@ class ApiClient {
   private hydrateToken(): void {
     if (typeof window !== "undefined") {
       this.token = localStorage.getItem("fexr_token");
+      this.refreshToken = localStorage.getItem("fexr_refresh_token");
     }
   }
 
@@ -259,17 +269,30 @@ class ApiClient {
     return this.token;
   }
 
-  public setToken(token: string): void {
+  public getRefreshToken(): string | null {
+    if (!this.refreshToken && typeof window !== "undefined") {
+      this.hydrateToken();
+    }
+    return this.refreshToken;
+  }
+
+  public setToken(token: string, refreshToken?: string): void {
     this.token = token;
     if (typeof window !== "undefined") {
       localStorage.setItem("fexr_token", token);
+      if (refreshToken) {
+        this.refreshToken = refreshToken;
+        localStorage.setItem("fexr_refresh_token", refreshToken);
+      }
     }
   }
 
   public clearToken(): void {
     this.token = null;
+    this.refreshToken = null;
     if (typeof window !== "undefined") {
       localStorage.removeItem("fexr_token");
+      localStorage.removeItem("fexr_refresh_token");
     }
   }
 
@@ -296,7 +319,29 @@ class ApiClient {
       headers,
     });
 
-    if (response.status === 401) {
+    if (response.status === 401 && !cleanEndpoint.startsWith("/auth/")) {
+      const currentRefresh = this.getRefreshToken();
+      if (currentRefresh) {
+        try {
+          const refreshRes = await fetch(`${API_BASE_URL}/auth/refresh`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ refresh_token: currentRefresh }),
+          });
+          if (refreshRes.ok) {
+            const data: AuthResponse = await refreshRes.json();
+            this.setToken(data.access_token, data.refresh_token);
+            headers["Authorization"] = `Bearer ${data.access_token}`;
+            const retryRes = await fetch(targetUrl, { ...options, headers });
+            if (retryRes.ok) {
+              if (retryRes.status === 204) return {} as T;
+              return retryRes.json();
+            }
+          }
+        } catch {
+          // Fall through to logout
+        }
+      }
       this.clearToken();
       if (typeof window !== "undefined" && !window.location.pathname.includes("/login")) {
         window.location.href = "/login?expired=true";
@@ -315,21 +360,21 @@ class ApiClient {
     return response.json();
   }
 
-  async register(email: string, password: string): Promise<{ access_token: string; is_admin?: boolean }> {
-    const res = await this.request<{ access_token: string; is_admin?: boolean }>("/auth/register", {
+  async register(email: string, password: string): Promise<AuthResponse> {
+    const res = await this.request<AuthResponse>("/auth/register", {
       method: "POST",
       body: JSON.stringify({ email, password }),
     });
-    this.setToken(res.access_token);
+    this.setToken(res.access_token, res.refresh_token);
     return res;
   }
 
-  async login(email: string, password: string): Promise<{ access_token: string; is_admin?: boolean }> {
-    const res = await this.request<{ access_token: string; is_admin?: boolean }>("/auth/login/json", {
+  async login(email: string, password: string): Promise<AuthResponse> {
+    const res = await this.request<AuthResponse>("/auth/login/json", {
       method: "POST",
       body: JSON.stringify({ email, password }),
     });
-    this.setToken(res.access_token);
+    this.setToken(res.access_token, res.refresh_token);
     return res;
   }
 
@@ -340,21 +385,21 @@ class ApiClient {
     });
   }
 
-  async verifyOtp(email: string, code: string): Promise<{ access_token: string; is_admin?: boolean }> {
-    const res = await this.request<{ access_token: string; is_admin?: boolean }>("/auth/verify-otp", {
+  async verifyOtp(email: string, code: string): Promise<AuthResponse> {
+    const res = await this.request<AuthResponse>("/auth/verify-otp", {
       method: "POST",
       body: JSON.stringify({ email: email.trim().toLowerCase(), code: code.trim() }),
     });
-    this.setToken(res.access_token);
+    this.setToken(res.access_token, res.refresh_token);
     return res;
   }
 
-  async loginWithGoogle(token: string): Promise<{ access_token: string; is_admin?: boolean }> {
-    const res = await this.request<{ access_token: string; is_admin?: boolean }>("/auth/google", {
+  async loginWithGoogle(token: string): Promise<AuthResponse> {
+    const res = await this.request<AuthResponse>("/auth/google", {
       method: "POST",
       body: JSON.stringify({ token }),
     });
-    this.setToken(res.access_token);
+    this.setToken(res.access_token, res.refresh_token);
     return res;
   }
 
