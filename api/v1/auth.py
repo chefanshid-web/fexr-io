@@ -20,6 +20,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordRequestForm
 from google.auth.transport import requests as google_requests
 from google.oauth2 import id_token
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from api.deps import get_current_user
@@ -53,7 +54,7 @@ def register(user_in: UserCreate, db: Session = Depends(get_db)) -> TokenRespons
     """
     normalized_email = user_in.email.lower().strip()
 
-    if db.query(User).filter(User.email == normalized_email).first():
+    if db.query(User).filter(func.lower(User.email) == func.lower(normalized_email)).first():
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="An account with this email already exists.",
@@ -97,7 +98,7 @@ def login(
 ) -> TokenResponse:
     """OAuth2 compatible login endpoint (form-data for Swagger UI & clients)."""
     normalized_email = form_data.username.lower().strip()
-    user = db.query(User).filter(User.email == normalized_email).first()
+    user = db.query(User).filter(func.lower(User.email) == func.lower(normalized_email)).first()
 
     if not user or not user.hashed_password or not verify_password(form_data.password, user.hashed_password):
         raise HTTPException(
@@ -128,7 +129,7 @@ def login_json(
 ) -> TokenResponse:
     """Alternative JSON body login endpoint for single-page applications."""
     normalized_email = credentials.email.lower().strip()
-    user = db.query(User).filter(User.email == normalized_email).first()
+    user = db.query(User).filter(func.lower(User.email) == func.lower(normalized_email)).first()
 
     if not user or not user.hashed_password or not verify_password(credentials.password, user.hashed_password):
         raise HTTPException(
@@ -209,7 +210,7 @@ def verify_otp(
     records = (
         db.query(OTPCode)
         .filter(
-            OTPCode.email == normalized_email,
+            func.lower(OTPCode.email) == func.lower(normalized_email),
             OTPCode.is_used == False,
             OTPCode.expires_at > now,
         )
@@ -234,7 +235,7 @@ def verify_otp(
     db.commit()
 
     # Find or provision user
-    user = db.query(User).filter(User.email == normalized_email).first()
+    user = db.query(User).filter(func.lower(User.email) == func.lower(normalized_email)).first()
     if not user:
         user = User(
             email=normalized_email,

@@ -12,6 +12,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, status
 from google.auth.transport import requests as google_requests
 from google.oauth2 import id_token
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from config import settings
@@ -61,10 +62,10 @@ def verify_and_login_google(token: str, db: Session) -> TokenResponse:
 
     normalized_email = email.lower().strip()
 
-    # Look up by google_subject or email
+    # Look up by google_subject or email (case-insensitive)
     user = (
         db.query(User)
-        .filter((User.google_subject == google_sub) | (User.email == normalized_email))
+        .filter((User.google_subject == google_sub) | (func.lower(User.email) == func.lower(normalized_email)))
         .first()
     )
 
