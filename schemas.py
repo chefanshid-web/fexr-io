@@ -60,6 +60,10 @@ class RefreshTokenRequest(BaseModel):
     refresh_token: str = Field(..., description="7-day refresh token string")
 
 
+class LogoutRequest(BaseModel):
+    refresh_token: Optional[str] = Field(None, description="The 7-day refresh token to revoke")
+
+
 class UserResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

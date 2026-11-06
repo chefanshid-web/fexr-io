@@ -29,6 +29,7 @@ from database import get_db
 from models import OTPCode, User
 from schemas import (
     GoogleAuthRequest,
+    LogoutRequest,
     OTPRequest,
     OTPResponse,
     OTPVerify,
@@ -43,6 +44,7 @@ from services.auth_service import (
     create_access_token,
     create_refresh_token,
     get_password_hash,
+    revoke_refresh_token,
     rotate_refresh_token,
     verify_password,
 )
@@ -400,6 +402,19 @@ def refresh_token(
         expires_in_minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES,
         is_admin=user.is_admin,
     )
+
+
+@router.post("/logout")
+def logout(
+    payload: Optional[LogoutRequest] = None,
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    """
+    Revokes the provided 7-day refresh token in the database upon user logout.
+    """
+    if payload and payload.refresh_token:
+        revoke_refresh_token(db=db, token_str=payload.refresh_token.strip())
+    return {"message": "Logged out successfully."}
 
 
 @router.get("/me", response_model=UserResponse)

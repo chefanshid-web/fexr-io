@@ -404,6 +404,18 @@ class ApiClient {
   }
 
   async logout(): Promise<void> {
+    const currentRefresh = this.getRefreshToken();
+    if (currentRefresh) {
+      try {
+        await fetch(`${API_BASE_URL}/auth/logout`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ refresh_token: currentRefresh }),
+        });
+      } catch {
+        // Ignore network failure during logout
+      }
+    }
     this.clearToken();
     if (typeof window !== "undefined") {
       window.location.href = "/login";
