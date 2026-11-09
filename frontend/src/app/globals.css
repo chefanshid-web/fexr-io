@@ -2,13 +2,39 @@
 @tailwind components;
 @tailwind utilities;
 
-:root {
-  --primary-blue: #2563EB;
+@layer base {
+  :root {
+    --primary-blue: #2563EB;
+    --primary-indigo: #4F46E5;
+    --primary-emerald: #059669;
+  }
+
+  body {
+    background-color: #f8fafc;
+    color: #0f172a;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
 }
 
-body {
-  background-color: #f9fafb;
-  color: #111827;
+@layer utilities {
+  /* Modern Button & Glassmorphism Utilities */
+  .btn-primary {
+    @apply relative inline-flex items-center justify-center font-bold text-white bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-700 hover:from-blue-500 hover:via-indigo-500 hover:to-blue-600 active:scale-[0.98] shadow-md hover:shadow-lg transition-all duration-200 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100;
+  }
+
+  .btn-secondary {
+    @apply relative inline-flex items-center justify-center font-semibold text-slate-700 bg-white border border-slate-200/90 hover:bg-slate-50 hover:border-slate-300 hover:text-slate-900 active:scale-[0.98] shadow-xs hover:shadow-sm transition-all duration-200 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+
+  .btn-emerald {
+    @apply relative inline-flex items-center justify-center font-bold text-white bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 active:scale-[0.98] shadow-md hover:shadow-lg transition-all duration-200 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+
+  .card-premium {
+    @apply bg-white/95 backdrop-blur-md rounded-3xl border border-slate-200/80 shadow-[0_4px_20px_-4px_rgba(15,23,42,0.06)] hover:shadow-[0_8px_30px_-6px_rgba(15,23,42,0.09)] transition-all duration-300;
+  }
 }
 
 @keyframes pulseGlow {
@@ -23,4 +49,3 @@ body {
 .mic-pulse {
   animation: pulseGlow 1.5s infinite;
 }
-

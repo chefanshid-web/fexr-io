@@ -26,6 +26,7 @@ function LoginContent() {
   // Google & Password state
   const [googleLoading, setGoogleLoading] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [demoLoading, setDemoLoading] = useState(false);
   const [error, setError] = useState("");
 
   const otpInputRefs = useRef<(HTMLInputElement | null)[]>([]);
@@ -44,12 +45,11 @@ function LoginContent() {
 
   // Handle OTP Digit Input & Auto-Focus
   const handleOtpChange = (index: number, val: string) => {
-    const cleanVal = val.slice(-1); // Only keep last character
+    const cleanVal = val.slice(-1);
     const newOtp = [...otpValues];
     newOtp[index] = cleanVal;
     setOtpValues(newOtp);
 
-    // Auto focus next box if character entered
     if (cleanVal && index < 5) {
       otpInputRefs.current[index + 1]?.focus();
     }
@@ -61,8 +61,8 @@ function LoginContent() {
     }
   };
 
-  const handleSendOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSendOtp = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
     const cleanEmail = email.trim();
     if (!cleanEmail || sendingOtp) return;
     setError("");
@@ -156,29 +156,54 @@ function LoginContent() {
     }
   };
 
+  // Instant 1-Click Candidate Demo Login
+  const handleDemoCandidateLogin = async () => {
+    setError("");
+    setDemoLoading(true);
+    try {
+      const demoEmail = "demo.candidate@fexr.io";
+      const demoPass = "FexrDemoCandidate2026!";
+      let res;
+      try {
+        res = await api.login(demoEmail, demoPass);
+      } catch {
+        res = await api.register(demoEmail, demoPass);
+      }
+      setVerifySuccess(true);
+      router.push("/dashboard");
+    } catch (err) {
+      setError("1-Click Demo login failed. Please try with OTP or Google.");
+      setDemoLoading(false);
+    }
+  };
+
   const isRtl = lang === "AR";
 
   return (
     <div
       dir={isRtl ? "rtl" : "ltr"}
-      className="min-h-screen bg-gray-50 flex flex-col justify-center items-center p-4 selection:bg-blue-100 selection:text-blue-900"
+      className="min-h-screen bg-slate-900 bg-radial from-slate-900 via-slate-950 to-black text-slate-100 flex flex-col justify-center items-center p-4 selection:bg-blue-500 selection:text-white relative overflow-hidden"
     >
+      {/* Subtle Glow Backdrop */}
+      <div className="absolute top-1/4 -left-32 w-96 h-96 bg-blue-600/15 rounded-full blur-3xl pointer-events-none" />
+      <div className="absolute bottom-1/4 -right-32 w-96 h-96 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" />
+
       {/* Top Language Toggle */}
-      <div className="w-full max-w-md flex justify-end mb-4">
+      <div className="w-full max-w-md flex justify-end mb-4 relative z-10">
         <button
           onClick={() => setLang(lang === "EN" ? "AR" : "EN")}
-          className="flex items-center gap-1.5 px-3 py-1.5 bg-white border border-gray-200 hover:border-gray-300 rounded-full text-xs font-semibold text-gray-700 shadow-2xs hover:scale-105 active:scale-95 transition-all cursor-pointer"
+          className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-800/80 hover:bg-slate-700/80 border border-slate-700/80 rounded-full text-xs font-semibold text-slate-300 shadow-sm hover:scale-105 active:scale-95 transition-all cursor-pointer backdrop-blur-md"
         >
           <span>🌐</span>
           <span>{lang === "EN" ? "العربية (AR)" : "English (EN)"}</span>
         </button>
       </div>
 
-      {/* Main Login Card - Fades in & Slides Up smoothly */}
-      <div className="w-full max-w-md bg-white rounded-3xl p-8 shadow-xl border border-gray-100 space-y-6 animate-in fade-in slide-in-from-bottom-6 duration-500">
+      {/* Main Login Card - Glassmorphism & Smooth Depth */}
+      <div className="w-full max-w-md bg-slate-900/90 border border-slate-800 rounded-3xl p-8 shadow-2xl backdrop-blur-xl space-y-6 relative z-10 animate-in fade-in slide-in-from-bottom-6 duration-500">
         <div className="text-center space-y-3 flex flex-col items-center">
           <Logo size="xl" layout="vertical" />
-          <p className="text-xs text-gray-500 font-medium">
+          <p className="text-xs text-slate-400 font-medium">
             {isRtl
               ? "المساعد الذكي لتخطي أنظمة التوظيف وحجز المقابلات في الخليج"
               : "GCC AI Career Co-Pilot • ATS Optimizer & Interview Simulator"}
@@ -186,15 +211,35 @@ function LoginContent() {
         </div>
 
         {error && (
-          <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-2.5 rounded-xl text-xs flex justify-between items-center">
+          <div className="bg-rose-950/50 border border-rose-800 text-rose-300 px-4 py-2.5 rounded-xl text-xs flex justify-between items-center animate-in fade-in">
             <span>{error}</span>
-            <button onClick={() => setError("")} className="font-bold ml-2">✕</button>
+            <button onClick={() => setError("")} className="font-bold ml-2 text-rose-400 hover:text-rose-200">✕</button>
           </div>
         )}
 
+        {/* 1-Click Candidate Demo Login Button */}
+        <button
+          type="button"
+          onClick={handleDemoCandidateLogin}
+          disabled={demoLoading}
+          className="w-full py-2.5 px-4 rounded-xl text-xs font-bold text-emerald-300 bg-emerald-950/60 hover:bg-emerald-900/70 border border-emerald-700/60 shadow-sm hover:shadow-md hover:scale-[1.02] active:scale-[0.98] transition-all flex items-center justify-center gap-2 cursor-pointer"
+        >
+          {demoLoading ? (
+            <>
+              <span className="w-3.5 h-3.5 border-2 border-emerald-400 border-t-transparent rounded-full animate-spin" />
+              <span>{isRtl ? "جارٍ تسجيل الدخول الفوري..." : "Entering workspace..."}</span>
+            </>
+          ) : (
+            <>
+              <span>⚡</span>
+              <span>{isRtl ? "دخول تجريبي بنقرة واحدة (بدون كلمة مرور)" : "1-Click Instant Demo Experience"}</span>
+            </>
+          )}
+        </button>
+
         {/* Official Google OAuth Login */}
         <div className="w-full flex flex-col items-center justify-center space-y-2">
-          <div className="w-full flex justify-center">
+          <div className="w-full flex justify-center [&>div]:w-full">
             <GoogleLogin
               onSuccess={handleGoogleSuccess}
               onError={() => {
@@ -203,22 +248,23 @@ function LoginContent() {
               }}
               text="continue_with"
               shape="rectangular"
-              theme="outline"
+              theme="filled_black"
               size="large"
               width="100%"
             />
           </div>
+
           {googleLoading && (
-            <div className="flex items-center gap-2 text-xs text-blue-600 font-semibold pt-1">
-              <span className="w-3.5 h-3.5 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
+            <div className="flex items-center gap-2 text-xs text-blue-400 font-semibold pt-1">
+              <span className="w-3.5 h-3.5 border-2 border-blue-400 border-t-transparent rounded-full animate-spin" />
               <span>{isRtl ? "جارٍ التحقق والمتابعة..." : "Connecting with Google..."}</span>
             </div>
           )}
         </div>
 
         <div className="relative flex items-center justify-center">
-          <div className="border-t border-gray-200 w-full" />
-          <span className="bg-white px-3 text-[11px] text-gray-400 uppercase tracking-wider font-semibold absolute">
+          <div className="border-t border-slate-800 w-full" />
+          <span className="bg-slate-900 px-3 text-[11px] text-slate-500 uppercase tracking-wider font-semibold absolute">
             {isRtl ? "أو بواسطة البريد" : "or with email"}
           </span>
         </div>
@@ -227,7 +273,7 @@ function LoginContent() {
           /* OTP Authentication Flow */
           <div className="space-y-4">
             <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-1.5">
+              <label className="block text-xs font-semibold text-slate-300 mb-1.5">
                 {isRtl ? "عنوان البريد الإلكتروني" : "Email Address"}
               </label>
               <div className="flex gap-2">
@@ -238,16 +284,16 @@ function LoginContent() {
                   placeholder="candidate@fexr.io"
                   disabled={otpSent}
                   required
-                  className="flex-1 px-3.5 py-2.5 border border-gray-300 rounded-xl text-xs focus:ring-2 focus:ring-blue-600 outline-none transition-all disabled:bg-gray-50"
+                  className="flex-1 px-3.5 py-2.5 bg-slate-950/80 border border-slate-700 rounded-xl text-xs text-slate-100 placeholder-slate-500 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 outline-none transition-all disabled:bg-slate-900 disabled:opacity-60"
                 />
                 {!otpSent && (
                   <button
                     type="button"
-                    onClick={handleSendOtp}
+                    onClick={() => handleSendOtp()}
                     disabled={sendingOtp || !email.includes("@")}
-                    className="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:bg-blue-300 text-white rounded-xl text-xs font-bold shadow-md hover:scale-105 active:scale-95 transition-all whitespace-nowrap cursor-pointer"
+                    className="btn-primary px-4 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap"
                   >
-                    {sendingOtp ? (isRtl ? "جارٍ الإرسال..." : "Sending...") : (isRtl ? "إرسال رمز OTP" : "Send OTP Code")}
+                    {sendingOtp ? (isRtl ? "جارٍ الإرسال..." : "Sending...") : (isRtl ? "إرسال OTP" : "Send OTP")}
                   </button>
                 )}
               </div>
@@ -257,7 +303,7 @@ function LoginContent() {
             {otpSent && (
               <div className="space-y-4 pt-1 animate-in fade-in duration-300">
                 <div className="flex justify-between items-center text-xs">
-                  <span className="text-gray-600 font-medium">
+                  <span className="text-slate-400 font-medium">
                     {isRtl ? "أدخل الرمز المكون من 6 أرقام:" : "Enter 6-digit verification code:"}
                   </span>
                   <button
@@ -266,7 +312,7 @@ function LoginContent() {
                       setOtpSent(false);
                       setOtpValues(["", "", "", "", "", ""]);
                     }}
-                    className="text-blue-600 hover:underline text-[11px]"
+                    className="text-blue-400 hover:text-blue-300 hover:underline text-[11px]"
                   >
                     {isRtl ? "تغيير البريد" : "Change Email"}
                   </button>
@@ -285,7 +331,7 @@ function LoginContent() {
                       value={digit}
                       onChange={(e) => handleOtpChange(idx, e.target.value)}
                       onKeyDown={(e) => handleOtpKeyDown(idx, e)}
-                      className="w-11 h-12 text-center text-lg font-bold border-2 border-gray-300 focus:border-blue-600 focus:ring-2 focus:ring-blue-100 rounded-xl outline-none transition-all"
+                      className="w-11 h-12 text-center text-lg font-bold bg-slate-950 border-2 border-slate-700 text-white focus:border-blue-500 focus:ring-2 focus:ring-blue-500/30 rounded-xl outline-none transition-all"
                     />
                   ))}
                 </div>
@@ -294,24 +340,24 @@ function LoginContent() {
                   type="button"
                   onClick={handleVerifyOtp}
                   disabled={verifyingOtp || otpValues.join("").length < 6}
-                  className={`w-full py-3 rounded-xl text-xs font-bold text-white shadow-md hover:scale-105 active:scale-95 transition-all flex items-center justify-center gap-2 cursor-pointer ${
+                  className={`w-full py-3 rounded-xl text-xs font-bold text-white shadow-lg transition-all flex items-center justify-center gap-2 cursor-pointer ${
                     verifySuccess
-                      ? "bg-emerald-600"
-                      : "bg-blue-600 hover:bg-blue-700 disabled:bg-blue-300"
+                      ? "bg-emerald-600 hover:bg-emerald-500"
+                      : "btn-primary"
                   }`}
                 >
                   {verifyingOtp ? (
                     <>
-                      <span className="inline-block animate-spin">⏳</span>
+                      <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
                       <span>{isRtl ? "جارٍ التحقق..." : "Verifying code..."}</span>
                     </>
                   ) : verifySuccess ? (
                     <>
                       <span className="text-sm font-bold">✓</span>
-                      <span>{isRtl ? "تم التحقق بنجاح!" : "Verified & Logging In..."}</span>
+                      <span>{isRtl ? "تم التحقق بنجاح!" : "Verified & Entering Workspace..."}</span>
                     </>
                   ) : (
-                    <span>{isRtl ? "تحقق وتسجيل الدخول" : "Verify & Login"}</span>
+                    <span>{isRtl ? "تحقق وتسجيل الدخول" : "Verify & Launch Workspace"}</span>
                   )}
                 </button>
               </div>
@@ -321,7 +367,7 @@ function LoginContent() {
           /* Password Fallback Flow */
           <form onSubmit={handlePasswordSubmit} className="space-y-4">
             <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-1">
+              <label className="block text-xs font-semibold text-slate-300 mb-1">
                 {isRtl ? "البريد الإلكتروني" : "Email Address"}
               </label>
               <input
@@ -329,11 +375,11 @@ function LoginContent() {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 required
-                className="w-full px-3.5 py-2.5 border border-gray-300 rounded-xl text-xs focus:ring-2 focus:ring-blue-600 outline-none"
+                className="w-full px-3.5 py-2.5 bg-slate-950/80 border border-slate-700 rounded-xl text-xs text-slate-100 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 outline-none"
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-1">
+              <label className="block text-xs font-semibold text-slate-300 mb-1">
                 {isRtl ? "كلمة المرور" : "Password"}
               </label>
               <input
@@ -342,33 +388,33 @@ function LoginContent() {
                 onChange={(e) => setPassword(e.target.value)}
                 required
                 minLength={8}
-                className="w-full px-3.5 py-2.5 border border-gray-300 rounded-xl text-xs focus:ring-2 focus:ring-blue-600 outline-none"
+                className="w-full px-3.5 py-2.5 bg-slate-950/80 border border-slate-700 rounded-xl text-xs text-slate-100 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 outline-none"
               />
             </div>
             <button
               type="submit"
               disabled={loading}
-              className="w-full py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-md hover:scale-105 active:scale-95 transition-all"
+              className="btn-primary w-full py-3 rounded-xl text-xs font-bold"
             >
               {loading ? (isRtl ? "جارٍ المعالجة..." : "Processing...") : (isRtl ? "تسجيل الدخول" : "Log In")}
             </button>
           </form>
         )}
 
-        <div className="flex items-center justify-between text-xs text-gray-500 pt-2 border-t border-gray-100">
+        <div className="flex items-center justify-between text-xs text-slate-400 pt-2 border-t border-slate-800">
           <button
             type="button"
             onClick={() => {
               setUseOtp(!useOtp);
               setError("");
             }}
-            className="text-blue-600 hover:underline font-semibold"
+            className="text-blue-400 hover:text-blue-300 hover:underline font-semibold"
           >
             {useOtp
               ? (isRtl ? "استخدام كلمة المرور بدلاً من ذلك" : "Use Password login instead")
               : (isRtl ? "استخدام رمز OTP بدلاً من ذلك" : "Use OTP code login instead")}
           </button>
-          <span className="text-[11px] text-emerald-600 font-semibold bg-emerald-50 px-2 py-0.5 rounded-full">
+          <span className="text-[11px] text-emerald-400 font-semibold bg-emerald-950/60 border border-emerald-800/80 px-2.5 py-0.5 rounded-full">
             🎁 1 Free Credit
           </span>
         </div>
@@ -379,7 +425,7 @@ function LoginContent() {
 
 export default function LoginPage() {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-gray-50 flex items-center justify-center text-xs text-gray-500">Loading Fexr.io...</div>}>
+    <Suspense fallback={<div className="min-h-screen bg-slate-950 flex items-center justify-center text-xs text-slate-400">Loading Fexr.io...</div>}>
       <LoginContent />
     </Suspense>
   );
