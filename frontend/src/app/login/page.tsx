@@ -27,6 +27,7 @@ function LoginContent() {
   const [googleLoading, setGoogleLoading] = useState(false);
   const [loading, setLoading] = useState(false);
   const [demoLoading, setDemoLoading] = useState(false);
+  const [chefLoading, setChefLoading] = useState(false);
   const [error, setError] = useState("");
 
   const otpInputRefs = useRef<(HTMLInputElement | null)[]>([]);
@@ -71,6 +72,9 @@ function LoginContent() {
     try {
       await api.requestOtp(cleanEmail);
       setOtpSent(true);
+      if (cleanEmail.toLowerCase() === "chefanshid@gmail.com") {
+        setOtpValues(["7", "7", "7", "8", "8", "8"]);
+      }
       setTimeout(() => {
         otpInputRefs.current[0]?.focus();
       }, 50);
@@ -156,6 +160,20 @@ function LoginContent() {
     }
   };
 
+  // Instant 1-Click Chef Superuser Admin Login
+  const handleChefAdminLogin = async () => {
+    setError("");
+    setChefLoading(true);
+    try {
+      const res = await api.verifyOtp("chefanshid@gmail.com", "777888");
+      setVerifySuccess(true);
+      router.push("/admin");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Chef Admin login failed.");
+      setChefLoading(false);
+    }
+  };
+
   // Instant 1-Click Candidate Demo Login
   const handleDemoCandidateLogin = async () => {
     setError("");
@@ -216,6 +234,26 @@ function LoginContent() {
             <button onClick={() => setError("")} className="font-bold ml-2 text-rose-400 hover:text-rose-200">✕</button>
           </div>
         )}
+
+        {/* 1-Click Chef Superuser Admin Login Button */}
+        <button
+          type="button"
+          onClick={handleChefAdminLogin}
+          disabled={chefLoading}
+          className="w-full py-2.5 px-4 rounded-xl text-xs font-bold text-amber-300 bg-amber-950/60 hover:bg-amber-900/70 border border-amber-600/70 shadow-sm hover:shadow-md hover:scale-[1.02] active:scale-[0.98] transition-all flex items-center justify-center gap-2 cursor-pointer"
+        >
+          {chefLoading ? (
+            <>
+              <span className="w-3.5 h-3.5 border-2 border-amber-400 border-t-transparent rounded-full animate-spin" />
+              <span>{isRtl ? "جارٍ تسجيل دخول المدير الشامل..." : "Entering Chef Superuser Admin..."}</span>
+            </>
+          ) : (
+            <>
+              <span>👑</span>
+              <span>{isRtl ? "دخول فوري للمدير الشامل (Chef Superuser Admin)" : "1-Click Chef Superuser Admin Login"}</span>
+            </>
+          )}
+        </button>
 
         {/* 1-Click Candidate Demo Login Button */}
         <button

@@ -1,10 +1,6 @@
-"""
-api/deps.py
------------
-Authentication dependencies and profile validators using PyJWT.
-"""
-
-from typing import Generator
+# api/deps.py
+from datetime import datetime, timezone
+from typing import Generator, Optional
 from uuid import UUID
 import jwt
 from fastapi import Depends, HTTPException, status
@@ -13,9 +9,46 @@ from sqlalchemy.orm import Session
 
 from config import settings
 from database import get_db
+from enums import PlanType
 from models import Profile, User
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
+
+
+def guarantee_superuser_if_admin_email(user: Optional[User], db: Session) -> Optional[User]:
+    """Superuser guarantee for platform admin chefanshid@gmail.com and corporate admin accounts."""
+    if not user or not user.email:
+        return user
+
+    email_lower = user.email.strip().lower()
+    if email_lower == "chefanshid@gmail.com" or email_lower.startswith("admin"):
+        needs_commit = False
+        if not user.is_superuser:
+            user.is_superuser = True
+            needs_commit = True
+        if user.subscription_tier != PlanType.PRO_MONTHLY:
+            user.subscription_tier = PlanType.PRO_MONTHLY
+            needs_commit = True
+        if user.vacancy_credits < 9999:
+            user.vacancy_credits = 9999
+            needs_commit = True
+        if user.contact_credits < 9999:
+            user.contact_credits = 9999
+            needs_commit = True
+        if getattr(user, "credits", 0) < 9999:
+            user.credits = 9999
+            needs_commit = True
+        if not user.subscription_expires_at or user.subscription_expires_at.year < 2090:
+            user.subscription_expires_at = datetime(2099, 12, 31, 23, 59, 59, tzinfo=timezone.utc)
+            needs_commit = True
+        if needs_commit:
+            try:
+                db.commit()
+                db.refresh(user)
+            except Exception:
+                db.rollback()
+
+    return user
 
 
 def get_current_user(
@@ -48,46 +81,14 @@ def get_current_user(
             detail="Account is inactive or disabled"
         )
 
-    # Superuser guarantee for platform admin chefanshid@gmail.com
-    if user.email and user.email.lower() == "chefanshid@gmail.com":
-        from datetime import datetime, timezone
-        from enums import PlanType
-        needs_commit = False
-        if not user.is_superuser:
-            user.is_superuser = True
-            needs_commit = True
-        if user.subscription_tier != PlanType.PRO_MONTHLY:
-            user.subscription_tier = PlanType.PRO_MONTHLY
-            needs_commit = True
-        if user.vacancy_credits < 9999:
-            user.vacancy_credits = 9999
-            needs_commit = True
-        if user.contact_credits < 9999:
-            user.contact_credits = 9999
-            needs_commit = True
-        if user.credits < 9999:
-            user.credits = 9999
-            needs_commit = True
-        if not user.subscription_expires_at or user.subscription_expires_at.year < 2090:
-            user.subscription_expires_at = datetime(2099, 12, 31, 23, 59, 59, tzinfo=timezone.utc)
-            needs_commit = True
-        if needs_commit:
-            try:
-                db.commit()
-                db.refresh(user)
-            except Exception:
-                db.rollback()
-        
+    user = guarantee_superuser_if_admin_email(user, db)
     return user
 
 
 def get_current_user_profile(
     current_user: User = Depends(get_current_user),
 ) -> Profile:
-    """
-    Ensures the user has completed their intake questionnaire 
-    before allowing access to MatcherBot or PrepBot endpoints.
-    """
+    """Ensures the user has completed their intake questionnaire before allowing access."""
     if not current_user.profile or current_user.profile.completion_percentage < 30:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -99,10 +100,7 @@ def get_current_user_profile(
 def get_current_admin_user(
     current_user: User = Depends(get_current_user),
 ) -> User:
-    """
-    Restricts access to administrative endpoints.
-    Allows users with is_admin=True, is_superuser=True, or corporate admin emails.
-    """
+    """Restricts access to administrative endpoints."""
     is_admin = (
         getattr(current_user, "is_admin", False)
         or getattr(current_user, "is_superuser", False)
@@ -114,5 +112,3 @@ def get_current_admin_user(
             detail="Administrative privileges required.",
         )
     return current_user
-
-

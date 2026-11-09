@@ -51,7 +51,28 @@ export default function OnboardingPage() {
   useEffect(() => {
     if (!api.isAuthenticated()) {
       router.replace("/login");
+      return;
     }
+    // Auto-load existing saved profile if available
+    api.getProfile().then((existing) => {
+      if (existing && existing.completion_percentage && existing.completion_percentage > 0) {
+        setForm((prev) => ({
+          ...prev,
+          first_name: existing.first_name || prev.first_name,
+          last_name: existing.last_name || prev.last_name,
+          phone: (existing as any).phone || prev.phone,
+          current_location: (existing as any).current_location || prev.current_location,
+          target_job_title: (existing as any).target_job_title || prev.target_job_title || "Commis Chef / Culinary Professional",
+          target_industry: (existing as any).target_industry || prev.target_industry || "Hospitality, Culinary & Luxury Dining",
+          skills_raw: Array.isArray(existing.skills) ? existing.skills.join(", ") : (existing.skills || prev.skills_raw),
+          experience_raw: Array.isArray(existing.experience) ? existing.experience.map((e: any) => `${e.title || ""} at ${e.company || ""}: ${Array.isArray(e.highlights) ? e.highlights.join("; ") : e.description || ""}`).join("\n\n") : prev.experience_raw,
+          education_raw: Array.isArray(existing.education) ? existing.education.map((e: any) => `${e.degree || ""} from ${e.institution || ""}`).join("\n") : prev.education_raw,
+        }));
+        setStep(2);
+      }
+    }).catch(() => {
+      // Continue onboarding if no profile found
+    });
   }, [router]);
 
   // Auto-expand textareas
@@ -87,18 +108,36 @@ export default function OnboardingPage() {
 
       // Prepopulate form based on extracted CV data
       const inferredRole = (parsed as any).experience_json?.[0]?.title || "";
-      setForm((prev) => ({
-        ...prev,
-        first_name: parsed.first_name || prev.first_name,
-        last_name: parsed.last_name || prev.last_name,
-        current_location: parsed.current_location || prev.current_location,
-        phone: parsed.phone || prev.phone,
-        target_job_title: prev.target_job_title || inferredRole || "Senior Professional",
-        target_industry: prev.target_industry || "Technology & GCC Enterprise",
-        skills_raw: Array.isArray(parsed.skills) ? parsed.skills.join(", ") : parsed.skills || prev.skills_raw,
-        experience_raw: parsed.experience || prev.experience_raw,
-        education_raw: parsed.education || prev.education_raw,
-      }));
+      const textToScan = `${parsed.experience || ""} ${Array.isArray(parsed.skills) ? parsed.skills.join(" ") : ""}`.toLowerCase();
+
+      setForm((prev) => {
+        let detectedIndustry = prev.target_industry;
+        let detectedRole = prev.target_job_title || inferredRole;
+
+        if (textToScan.includes("chef") || textToScan.includes("culinary") || textToScan.includes("kitchen") || textToScan.includes("michelin") || textToScan.includes("food") || textToScan.includes("hotel")) {
+          detectedIndustry = "Hospitality, Culinary & Luxury Dining";
+          if (!detectedRole) detectedRole = "Commis Chef / Culinary Professional";
+        } else if (textToScan.includes("software") || textToScan.includes("developer") || textToScan.includes("engineer")) {
+          detectedIndustry = "Technology & Software Engineering";
+          if (!detectedRole) detectedRole = "Software Engineer";
+        } else {
+          if (!detectedIndustry) detectedIndustry = "GCC Enterprise & Professional Services";
+          if (!detectedRole) detectedRole = "Senior Professional";
+        }
+
+        return {
+          ...prev,
+          first_name: parsed.first_name || prev.first_name,
+          last_name: parsed.last_name || prev.last_name,
+          current_location: parsed.current_location || prev.current_location,
+          phone: parsed.phone || prev.phone,
+          target_job_title: detectedRole,
+          target_industry: detectedIndustry,
+          skills_raw: Array.isArray(parsed.skills) ? parsed.skills.join(", ") : parsed.skills || prev.skills_raw,
+          experience_raw: parsed.experience || prev.experience_raw,
+          education_raw: parsed.education || prev.education_raw,
+        };
+      });
 
       setStep(2);
     } catch (err) {

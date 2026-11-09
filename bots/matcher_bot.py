@@ -26,7 +26,8 @@ from models import JobApplication, JobPosting, Profile, User
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_MODEL = "gemini-2.5-flash"
+DEFAULT_MODEL = "gemini-3.5-flash"
+MODELS_CASCADE = ["gemini-3.5-flash", "gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-3.8-flash"]
 
 
 class MatcherBot:
@@ -130,7 +131,7 @@ Return STRICT JSON only matching this format:
 
     def _call_model(self, prompt: str) -> str:
         client = genai.Client(api_key=settings.GEMINI_API_KEY)
-        for model in ["gemini-2.5-flash", "gemini-3.5-flash", "gemini-3.1-flash-lite"]:
+        for model in MODELS_CASCADE:
             try:
                 response = client.models.generate_content(
                     model=model,

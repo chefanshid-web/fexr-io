@@ -15,6 +15,7 @@ from google.oauth2 import id_token
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from api.deps import guarantee_superuser_if_admin_email
 from config import settings
 from database import get_db
 from models import User

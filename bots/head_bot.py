@@ -48,6 +48,10 @@ class HeadBot:
         application.status = ApplicationStatus.PACKAGE_READY
         self.db.commit()
 
-        # In production, dispatch notification via SendGrid / Resend:
-        # EmailService.send_package_email(user.email, job, assets)
+        # Dispatch notification via Resend/email service
+        try:
+            from services.email_service import send_package_email
+            send_package_email(user.email, str(application.id), list(assets.values()))
+        except Exception as exc:
+            logger.warning(f"HeadBot: email dispatch failed: {exc}")
 
