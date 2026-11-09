@@ -130,8 +130,16 @@ export default function DashboardPage() {
       const me = await api.getMe();
       setUser(me);
       triggerWalletPulse();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Job analysis failed. Please verify your credit balance.");
+    } catch (err: any) {
+      let msg = "Job analysis failed. Please check your credit balance or try again.";
+      if (err instanceof Error) {
+        msg = err.message;
+      } else if (typeof err === "string") {
+        msg = err;
+      } else if (err && typeof err === "object") {
+        msg = err.message || err.detail || JSON.stringify(err);
+      }
+      setError(msg);
     } finally {
       setAnalyzing(false);
     }
@@ -452,8 +460,8 @@ export default function DashboardPage() {
         )}
 
         {error && (
-          <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-xl text-xs flex justify-between items-center">
-            <span>{error}</span>
+          <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-xl text-xs flex justify-between items-center animate-in fade-in">
+            <span>{typeof error === "string" ? error : JSON.stringify(error)}</span>
             <button onClick={() => setError("")} className="font-bold ml-4">✕</button>
           </div>
         )}
@@ -535,13 +543,17 @@ export default function DashboardPage() {
                 />
 
                 <textarea
-                  placeholder="Paste the full job description text here..."
+                  placeholder="Paste the full job description text here (or role summary)..."
                   value={jdText}
                   onChange={(e) => setJdText(e.target.value)}
                   required
                   rows={5}
                   className="w-full px-3.5 py-2.5 border border-gray-300 rounded-xl text-xs focus:ring-2 focus:ring-blue-600 outline-none resize-none font-sans"
                 />
+                <div className="flex justify-between items-center text-[11px] text-gray-400 -mt-2 px-1">
+                  <span>💡 Tip: Paste full requirements or duties for 90%+ ATS precision.</span>
+                  <span>{jdText.length} chars</span>
+                </div>
 
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2">
                   <span className="text-[11px] text-gray-500">

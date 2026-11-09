@@ -184,7 +184,7 @@ class ProfileResponse(BaseModel):
 class JobAnalyzeRequest(BaseModel):
     job_title: str = Field(..., min_length=2, max_length=255)
     company: str = Field(..., min_length=1, max_length=255)
-    jd_text: str = Field(..., min_length=50, description="Full job description text (min 50 chars)")
+    jd_text: str = Field(..., min_length=2, description="Job description or role details (min 2 chars)")
     source_url: str = Field(..., description="Direct URL to the job posting")
 
 

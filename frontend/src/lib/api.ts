@@ -350,7 +350,24 @@ class ApiClient {
 
     if (!response.ok) {
       const errorData = await response.json().catch(() => ({}));
-      throw new Error(errorData.detail || `API Error (${response.status}): ${response.statusText}`);
+      let msg = "";
+      if (typeof errorData.detail === "string") {
+        msg = errorData.detail;
+      } else if (Array.isArray(errorData.detail)) {
+        msg = errorData.detail
+          .map((item: any) => {
+            if (typeof item === "string") return item;
+            const field = Array.isArray(item.loc) ? item.loc.slice(1).join(".") : "";
+            const message = item.msg || item.message || JSON.stringify(item);
+            return field ? `${field}: ${message}` : message;
+          })
+          .join(" | ");
+      } else if (errorData.detail && typeof errorData.detail === "object") {
+        msg = errorData.detail.msg || errorData.detail.message || JSON.stringify(errorData.detail);
+      } else {
+        msg = errorData.message || `API Error (${response.status}): ${response.statusText}`;
+      }
+      throw new Error(msg);
     }
 
     if (response.status === 204) {

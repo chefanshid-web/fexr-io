@@ -128,13 +128,17 @@ def analyze_job(
 
     # 2. Run Bot 3
     try:
+        jd_text = payload.jd_text.strip()
+        if len(jd_text) < 50:
+            jd_text = f"{jd_text}\n\nTarget Role: {payload.job_title} at {payload.company}."
+
         matcher = MatcherBot(db)
         application = matcher.analyze_job(
             user=current_user,
             profile=profile,
             job_title=payload.job_title,
             company=payload.company,
-            jd_text=payload.jd_text,
+            jd_text=jd_text,
             source_url=payload.source_url,
         )
         return application
