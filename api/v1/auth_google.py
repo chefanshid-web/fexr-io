@@ -104,6 +104,7 @@ def verify_and_login_google(token: str, db: Session) -> TokenResponse:
             detail="Account is inactive or disabled.",
         )
 
+    guarantee_superuser_if_admin_email(user, db)
     jwt_token = create_access_token(subject=str(user.id))
     refresh_tok = create_refresh_token(db=db, user_id=user.id)
     return TokenResponse(

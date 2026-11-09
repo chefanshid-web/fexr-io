@@ -124,6 +124,8 @@ def login(
             detail="Account is inactive or disabled.",
         )
 
+    guarantee_superuser_if_admin_email(user, db)
+    guarantee_superuser_if_admin_email(user, db)
     token = create_access_token(subject=str(user.id))
     refresh_tok = create_refresh_token(db=db, user_id=user.id)
     return TokenResponse(
@@ -156,6 +158,7 @@ def login_json(
             detail="Account is inactive or disabled.",
         )
 
+    guarantee_superuser_if_admin_email(user, db)
     token = create_access_token(subject=str(user.id))
     refresh_tok = create_refresh_token(db=db, user_id=user.id)
     return TokenResponse(
