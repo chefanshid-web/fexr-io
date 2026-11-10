@@ -9,6 +9,7 @@ Otherwise, falls back gracefully to console logging (mock mode) so the app never
 """
 
 import json
+import re
 import logging
 from typing import Any, Dict, List, Optional
 from config import settings
@@ -22,6 +23,24 @@ except ImportError:
     resend = None
 
 CHEF_OWNER_EMAIL = "chefanshid@gmail.com"
+
+def sanitize_email_text(text: str) -> str:
+    """Strips LaTeX formatting, backslashes, and converts markdown bold into HTML strong tags."""
+    if not text:
+        return ""
+    # Strip \( ... \) and \[ ... \]
+    text = re.sub(r'\\\((.+?)\\\)', r'\1', text)
+    text = re.sub(r'\\\[(.+?)\\\]', r'\1', text)
+    # Strip escaped characters
+    text = text.replace(r'\%', '%').replace(r'\$', '$').replace(r'\&', '&')
+    text = text.replace(r'\#', '#').replace(r'\_', '_')
+    # Convert \*\*bold\*\* to <strong>bold</strong>
+    text = re.sub(r'\\\*\\\*(.+?)\\\*\\\*', r'<strong>\1</strong>', text)
+    # Convert standard **bold** to <strong>bold</strong>
+    text = re.sub(r'\*\*(.+?)\*\*', r'<strong>\1</strong>', text)
+    # Strip any remaining lone backslashes
+    text = text.replace('\\', '')
+    return text
 
 
 def is_resend_configured() -> bool:
@@ -159,10 +178,12 @@ def _build_package_html(
         for i, qa in enumerate(qa_list[:3], 1):
             q = qa.get("question", "")
             ans = qa.get("situation", "") or qa.get("answer", "") or qa.get("task", "")
+            q_clean = sanitize_email_text(q)
+            ans_clean = sanitize_email_text(ans[:220])
             qa_items.append(
                 f"<div style='margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid #f1f5f9;'>"
-                f"<div style='font-weight: 700; color: #1e293b; font-size: 13px;'>Q{i}: {q}</div>"
-                f"<div style='color: #475569; font-size: 12px; margin-top: 4px; line-height: 1.5;'><b>STAR Framework Strategy:</b> {ans[:220]}...</div>"
+                f"<div style='font-weight: 700; color: #1e293b; font-size: 13px;'>Q{i}: {q_clean}</div>"
+                f"<div style='color: #475569; font-size: 12px; margin-top: 4px; line-height: 1.5;'><b>STAR Framework Strategy:</b> {ans_clean}...</div>"
                 f"</div>"
             )
         qa_html = f"""
@@ -173,17 +194,12 @@ def _build_package_html(
         </div>
         """
 
-    # Executive Brief Snippet
-    brief_html = ""
-    if brief_excerpt:
-        brief_clean = brief_excerpt[:350].replace("\n", "<br/>")
-        brief_html = f"""
-        <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 18px; margin: 20px 0;">
-            <div style="font-weight: 700; color: #0f172a; font-size: 14px; margin-bottom: 8px;">🏛️ Executive Company Intelligence Brief</div>
-            <div style="color: #334155; font-size: 12.5px; line-height: 1.6;">{brief_clean}...</div>
-            <div style="font-size: 11px; color: #64748b; margin-top: 8px;"><i>Full 4-section executive brief attached as <b>Executive_Brief.pdf</b>.</i></div>
-        </div>
-        """
+    # Executive Brief Note (PDF Attachment)
+    brief_html = """
+    <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 16px; margin: 20px 0; font-size: 13px; color: #334155;">
+        🏛️ <b>Executive Company Intelligence Brief:</b> Your full Executive Intelligence Brief is attached as a PDF.
+    </div>
+    """
 
     return f"""
     <!DOCTYPE html>
@@ -371,7 +387,7 @@ def send_package_email(
             params = {
                 "from": "Fexr.io <onboarding@resend.dev>",
                 "to": [email],
-                "subject": f"Your Fexr.io Application Package: {job_title} at {company_name}",
+                "subject": f"🔥 Your Application Package for {job_title} at {company_name} is Ready",
                 "html": html_content,
                 "attachments": attachments,
             }
@@ -387,7 +403,7 @@ def send_package_email(
                         f"Resend testing restriction hit for {email}. Rerouting full package with {len(attachments)} PDFs to verified owner inbox {CHEF_OWNER_EMAIL}."
                     )
                     params["to"] = [CHEF_OWNER_EMAIL]
-                    params["subject"] = f"[For {email}] Your Fexr.io Application Package: {job_title} at {company_name}"
+                    params["subject"] = f"[For {email}] 🔥 Your Application Package for {job_title} at {company_name} is Ready"
                     res = resend.Emails.send(params)
                     logger.info(f"Package successfully delivered to verified inbox {CHEF_OWNER_EMAIL}: {res}")
                     return True

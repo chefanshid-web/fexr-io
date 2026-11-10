@@ -80,11 +80,20 @@ class PrepBot:
                 asset_type = future_to_type[future]
                 results[asset_type] = future.result()
 
+        # Clean all generated texts of raw LaTeX/backslashes before saving
+        cv_clean = self._clean_latex_formatting(results.get("cv", ""))
+        cl_clean = self._clean_latex_formatting(results.get("cover_letter", ""))
+        brief_clean = self._clean_latex_formatting(results.get("brief", ""))
+
+        prep_data = results.get("prep_pack", "")
+        if isinstance(prep_data, str):
+            prep_data = self._clean_latex_formatting(prep_data)
+
         # Save all assets with version management
-        self._save_asset(application, "cv", results["cv"], ats_score=92)
-        self._save_asset(application, "cover_letter", results["cover_letter"])
-        self._save_asset(application, "prep_pack", results["prep_pack"], is_json=isinstance(results["prep_pack"], (dict, list)))
-        self._save_asset(application, "brief", results["brief"])
+        self._save_asset(application, "cv", cv_clean, ats_score=92)
+        self._save_asset(application, "cover_letter", cl_clean)
+        self._save_asset(application, "prep_pack", prep_data, is_json=isinstance(prep_data, (dict, list)))
+        self._save_asset(application, "brief", brief_clean)
 
         application.status = ApplicationStatus.PACKAGE_READY
         self.db.commit()

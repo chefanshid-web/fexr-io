@@ -48,10 +48,24 @@ class HeadBot:
         application.status = ApplicationStatus.PACKAGE_READY
         self.db.commit()
 
-        # Dispatch notification via Resend/email service
+        # Dispatch notification via Resend/email service with exact job and profile metadata
         try:
             from services.email_service import send_package_email
-            send_package_email(user.email, str(application.id), list(assets.values()))
+            profile = getattr(user, "profile", None)
+            candidate_name = f"{profile.first_name} {profile.last_name}".strip() if profile else (user.full_name or user.email.split("@")[0])
+            send_package_email(
+                email=user.email,
+                application_id=str(application.id),
+                assets=list(assets.values()),
+                job_info={
+                    "job_title": job.job_title,
+                    "company_name": job.company_name,
+                    "source_url": job.source_url or "",
+                },
+                manager_info=application.line_manager_info or {},
+                has_unlocked_manager=bool(application.line_manager_info and application.line_manager_info.get("linkedin_url")),
+                candidate_name=candidate_name,
+            )
         except Exception as exc:
             logger.warning(f"HeadBot: email dispatch failed: {exc}")
 

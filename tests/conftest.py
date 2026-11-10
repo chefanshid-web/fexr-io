@@ -1,3 +1,6 @@
+import os
+os.environ["DATABASE_URL"] = "sqlite:///:memory:"
+os.environ["TESTING"] = "true"
 """
 tests/conftest.py
 -----------------
@@ -13,6 +16,8 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from sqlalchemy.dialects.sqlite.base import SQLiteTypeCompiler
+SQLiteTypeCompiler.visit_JSONB = lambda self, type_, **kw: "JSON"
 from database import get_db
 from main import app
 from models import Base, Profile, User
@@ -63,6 +68,8 @@ def test_user(db_session: Session) -> User:
         email="candidate@fexr.io",
         hashed_password=get_password_hash("TestPassword123!"),
         credits=5,
+        vacancy_credits=5,
+        contact_credits=2,
         is_active=True,
     )
     db_session.add(user)
