@@ -260,6 +260,7 @@ export interface MatchedJobVacancy {
   ats_fit_score: number;
   salary_range?: string;
   source_url: string;
+  company_careers_url?: string;
   required_skills: string[];
   transferable_strengths: string[];
   description_snippet: string;

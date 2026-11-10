@@ -383,6 +383,7 @@ class MatchedJobVacancy(BaseModel):
     ats_fit_score: int
     salary_range: Optional[str] = None
     source_url: str
+    company_careers_url: Optional[str] = None
     required_skills: List[str] = Field(default_factory=list)
     transferable_strengths: List[str] = Field(default_factory=list)
     description_snippet: str
