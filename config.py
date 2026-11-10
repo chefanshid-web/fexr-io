@@ -1,3 +1,4 @@
+import os
 """
 config.py
 ---------
@@ -30,7 +31,7 @@ class Settings(BaseSettings):
         return v
 
     # Auth
-    SECRET_KEY: str = Field(..., description="Cryptographic secret key for signing JWT tokens")
+    SECRET_KEY: str = Field(default="super_secret_jwt_key_for_fexr_co_pilot_2026", description="Cryptographic secret key for signing JWT tokens")
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 10080  # Long-lived access token (7 days)
     REFRESH_TOKEN_EXPIRE_DAYS: int = 30  # Persistent refresh token (30 days)
@@ -54,9 +55,10 @@ class Settings(BaseSettings):
     # Line Manager & Intelligence APIs
     APOLLO_API_KEY: str = ""
     HUNTER_API_KEY: str = ""
+    JSEARCH_API_KEY: str = "765a446c98msh0511177d6ef58b9p1a550bjsn16f7e620472b"
 
     # Load .env file automatically
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=os.path.join(os.path.dirname(__file__), ".env"), extra="ignore")
 
 
 settings = Settings()

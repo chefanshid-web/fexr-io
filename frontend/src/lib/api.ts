@@ -275,6 +275,14 @@ export interface MatchedJobsResponse {
   vacancies: MatchedJobVacancy[];
 }
 
+export interface HunterJob {
+  job_title: string;
+  company_name: string;
+  job_url: string;
+  job_description: string;
+  publisher: string;
+}
+
 class ApiClient {
   private token: string | null = null;
   private refreshToken: string | null = null;
@@ -754,6 +762,13 @@ class ApiClient {
         body: JSON.stringify(payload),
       }
     );
+  }
+
+  async searchJobs(query: string, country: string = "ae"): Promise<HunterJob[]> {
+    const searchParams = new URLSearchParams();
+    searchParams.set("query", query);
+    searchParams.set("country", country);
+    return this.request<HunterJob[]>(`/applications/search?${searchParams.toString()}`);
   }
 
   async getMatchedJobs(params?: {

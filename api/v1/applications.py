@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 from api.deps import get_current_user, get_current_user_profile
 from bots.head_bot import HeadBot
 from bots.matcher_bot import MatcherBot
+from bots.hunter_bot import search_jobs
 from bots.prep_bot import PrepBot
 from bots.network_bot import NetworkBot, draft_manager_intro, find_line_manager
 from config import settings
@@ -30,6 +31,7 @@ from database import SessionLocal, get_db
 from enums import ApplicationStatus, PlanType
 from models import JobApplication, Profile, UnlockTransaction, User
 from schemas import (
+    HunterJobItem,
     MatchedJobVacancy,
     MatchedJobsResponse,
     ApplicationDetailResponse,
@@ -215,6 +217,19 @@ def list_applications(
         .order_by(JobApplication.created_at.desc())
         .all()
     )
+
+
+@router.get("/search", response_model=List[HunterJobItem])
+def search_jobs_endpoint(
+    query: str,
+    country: Optional[str] = "ae",
+) -> List[HunterJobItem]:
+    """
+    Bot 6 (Hunter): Searches live vacancies across LinkedIn, Bayt, Indeed, etc. via JSearch API.
+    """
+    country_code = country or "ae"
+    jobs = search_jobs(query=query, country=country_code)
+    return [HunterJobItem(**j) for j in jobs]
 
 
 @router.get("/{application_id}", response_model=ApplicationDetailResponse)

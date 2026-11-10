@@ -11,6 +11,7 @@ import Logo from "@/components/Logo";
 import {
   api,
   ApplicationDetail,
+  HunterJob,
   JobApplication,
   MatchedJobVacancy,
   ManagerPreviewResponse,
@@ -74,6 +75,13 @@ export default function DashboardPage() {
   const [showSupportModal, setShowSupportModal] = useState(false);
 
   // Job Form state
+  // Hunter Bot (Bot 6) Job Search
+  const [targetJobTitle, setTargetJobTitle] = useState("Demi Chef");
+  const [targetCountry, setTargetCountry] = useState("ae");
+  const [hunterJobs, setHunterJobs] = useState<HunterJob[]>([]);
+  const [searchingJobs, setSearchingJobs] = useState(false);
+  const [generatingJobId, setGeneratingJobId] = useState<string | null>(null);
+
   const [jdText, setJdText] = useState("");
   const [jobTitle, setJobTitle] = useState("");
   const [company, setCompany] = useState("");
@@ -114,6 +122,9 @@ export default function DashboardPage() {
           setMatchedVacancies(matchedRes.vacancies);
           if (matchedRes.candidate_name) setCandidateName(matchedRes.candidate_name);
         }
+        api.searchJobs("Demi Chef", "ae")
+          .then((jobs) => setHunterJobs(jobs))
+          .catch((err) => console.warn("Hunter jobs load error:", err));
       } catch (err: any) {
         const msg = err instanceof Error ? err.message : String(err);
         if (msg.includes("credentials") || msg.includes("token expired") || msg.includes("401")) {
@@ -221,6 +232,70 @@ export default function DashboardPage() {
 
     return matchesQuery && matchesPlatform && matchesLocation;
   });
+
+  const handleSearchJobs = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    setError("");
+    setSearchingJobs(true);
+    try {
+      const q = targetJobTitle.trim() || "Chef";
+      const results = await api.searchJobs(q, targetCountry);
+      setHunterJobs(results);
+    } catch (err: any) {
+      setError(err instanceof Error ? err.message : "Failed to search jobs.");
+    } finally {
+      setSearchingJobs(false);
+    }
+  };
+
+  const handleGenerateApplication = async (job: HunterJob) => {
+    setError("");
+    if (!hasSub && vacancyCreditsLeft < 1) {
+      setShowPaymentModal(true);
+      setError("You need at least 1 Vacancy Credit (5 AED) to generate an application package. Please top up below.");
+      return;
+    }
+
+    const jobKey = job.job_url || `${job.company_name}-${job.job_title}`;
+    setGeneratingJobId(jobKey);
+
+    try {
+      const newApp = await api.analyzeJob({
+        job_title: job.job_title,
+        company: job.company_name,
+        jd_text: job.job_description,
+        source_url: job.job_url,
+      });
+
+      setApplications((prev) => [newApp, ...prev]);
+
+      try {
+        await api.prepareApplication(newApp.id);
+        setApplications((prev) =>
+          prev.map((a) => (a.id === newApp.id ? { ...a, status: "preparing" } : a))
+        );
+      } catch (prepErr) {
+        console.warn("Auto-prep error:", prepErr);
+      }
+
+      setAppliedJobToast(
+        `⚡ Application package initiated for ${job.job_title} at ${job.company_name}! Bot 3 analyzed match and Bot 4 is synthesizing your tailored ATS CV, STAR cover letter & interview pack.`
+      );
+      setTimeout(() => setAppliedJobToast(null), 8000);
+
+      const me = await api.getMe();
+      setUser(me);
+      triggerWalletPulse();
+    } catch (err: any) {
+      let msg = "Failed to generate application. Please check your credit balance or try again.";
+      if (err instanceof Error) msg = err.message;
+      else if (typeof err === "string") msg = err;
+      else if (err && typeof err === "object") msg = err.message || err.detail || JSON.stringify(err);
+      setError(msg);
+    } finally {
+      setGeneratingJobId(null);
+    }
+  };
 
   const handleAnalyze = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -617,35 +692,96 @@ export default function DashboardPage() {
         {/* Tab 1: Analyze Job View */}
         {mainTab === "analyze" && (
           <div className="space-y-6 animate-in fade-in duration-300">
-            {/* Automated Discovery Banner */}
-            <div className="bg-white p-5 rounded-3xl border border-gray-200 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-xl">🤖</span>
-                  <h2 className="text-base font-extrabold text-gray-900 tracking-tight">
-                    Automated GCC Vacancies & Direct Application Hub (Bot 3)
-                  </h2>
-                  <span className="bg-emerald-100 text-emerald-800 text-[10px] px-2 py-0.5 rounded-full font-black flex items-center gap-1">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-ping" />
-                    {filteredVacancies.length} LIVE VACANCIES
-                  </span>
+            {/* Hunter Bot (Bot 6) Job Search Header */}
+            <div className="bg-white p-6 rounded-3xl border border-gray-200 shadow-sm space-y-5">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-xl">🎯</span>
+                    <h2 className="text-base font-extrabold text-gray-900 tracking-tight">
+                      Hunter Job Discovery (Bot 6)
+                    </h2>
+                    <span className="bg-blue-100 text-blue-800 text-[10px] px-2.5 py-0.5 rounded-full font-black tracking-wide">
+                      JSEARCH API AGGREGATOR
+                    </span>
+                  </div>
+                  <p className="text-xs text-gray-500 max-w-2xl leading-relaxed">
+                    Aggregate real-time job vacancies across LinkedIn, Bayt, Indeed, and more. Find live vacancies for free, then generate a tailored ATS CV and STAR package with 1 click.
+                  </p>
                 </div>
-                <p className="text-xs text-gray-500 max-w-3xl leading-relaxed">
-                  Bot 3 continuously scans top GCC platforms (LinkedIn, Indeed, Naukrigulf, CatererGlobal, Bayt) and official luxury hotel careers portals. All vacancies are auto-discovered and matched directly to your CV—no need to search or paste job links manually.
-                </p>
+
+                <div className="flex items-center gap-2 shrink-0 bg-gray-50 border border-gray-200 px-3 py-2 rounded-2xl">
+                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
+                  <div className="text-right">
+                    <div className="text-[11px] font-bold text-gray-900">
+                      {candidateName || user?.full_name || "Muhammed Ansheed"}
+                    </div>
+                    <div className="text-[9px] font-bold text-emerald-700 uppercase tracking-tight">
+                      {hasSub ? "Unlimited Pro Member" : `${vacancyCreditsLeft} Vacancy Credits`}
+                    </div>
+                  </div>
+                </div>
               </div>
 
-              <div className="flex items-center gap-2 shrink-0 bg-gray-50 border border-gray-200 px-3 py-2 rounded-2xl">
-                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
-                <div className="text-right">
-                  <div className="text-[11px] font-bold text-gray-900">
-                    {candidateName || user?.full_name || "Muhammed Ansheed"}
-                  </div>
-                  <div className="text-[9px] font-bold text-emerald-700 uppercase tracking-tight">
-                    Michelin & Luxury Hospitality CV
+              {/* Search Form */}
+              <form onSubmit={handleSearchJobs} className="grid grid-cols-1 md:grid-cols-12 gap-3 pt-1">
+                <div className="md:col-span-6 space-y-1">
+                  <label className="text-[11px] font-bold text-gray-700 uppercase tracking-wider block">
+                    Target Job Title
+                  </label>
+                  <div className="relative">
+                    <input
+                      type="text"
+                      placeholder="e.g. Demi Chef, Sous Chef, Executive Chef..."
+                      value={targetJobTitle}
+                      onChange={(e) => setTargetJobTitle(e.target.value)}
+                      className="w-full pl-9 pr-4 py-2.5 bg-gray-50/80 border border-gray-200 rounded-2xl text-xs font-medium focus:bg-white focus:ring-2 focus:ring-blue-600 focus:border-blue-600 outline-none transition-all placeholder:text-gray-400"
+                    />
+                    <span className="absolute left-3 top-2.5 text-gray-400 text-sm">💼</span>
                   </div>
                 </div>
-              </div>
+
+                <div className="md:col-span-3 space-y-1">
+                  <label className="text-[11px] font-bold text-gray-700 uppercase tracking-wider block">
+                    Target Country
+                  </label>
+                  <div className="relative">
+                    <select
+                      value={targetCountry}
+                      onChange={(e) => setTargetCountry(e.target.value)}
+                      className="w-full pl-9 pr-8 py-2.5 bg-gray-50/80 border border-gray-200 rounded-2xl text-xs font-medium focus:bg-white focus:ring-2 focus:ring-blue-600 focus:border-blue-600 outline-none transition-all cursor-pointer appearance-none text-gray-800"
+                    >
+                      <option value="ae">United Arab Emirates (UAE)</option>
+                      <option value="sa">Saudi Arabia (KSA)</option>
+                      <option value="qa">Qatar</option>
+                      <option value="kw">Kuwait</option>
+                      <option value="bh">Bahrain</option>
+                      <option value="om">Oman</option>
+                      <option value="gb">United Kingdom (UK)</option>
+                      <option value="us">United States (US)</option>
+                    </select>
+                    <span className="absolute left-3 top-2.5 text-gray-400 text-sm">🌍</span>
+                    <span className="absolute right-3 top-3 text-gray-400 text-[10px] pointer-events-none">▼</span>
+                  </div>
+                </div>
+
+                <div className="md:col-span-3 flex items-end">
+                  <button
+                    type="submit"
+                    disabled={searchingJobs}
+                    className="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 disabled:bg-blue-300 text-white font-bold rounded-2xl text-xs shadow-sm hover:scale-[1.02] active:scale-95 transition-all flex items-center justify-center gap-2 cursor-pointer h-[42px]"
+                  >
+                    {searchingJobs ? (
+                      <>
+                        <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                        <span>Searching...</span>
+                      </>
+                    ) : (
+                      <span>🔍 Find Jobs (Free)</span>
+                    )}
+                  </button>
+                </div>
+              </form>
             </div>
 
             {/* 1-Click Launch Toast Notification */}
@@ -664,283 +800,112 @@ export default function DashboardPage() {
               </div>
             )}
 
-            {/* Search & Filter Control Bar */}
-            <div className="bg-white p-5 rounded-3xl border border-gray-200 shadow-sm space-y-4">
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-                <div className="text-xs text-gray-700 font-bold flex items-center gap-2">
-                  <span>🔎</span>
-                  <span>Search Vacancies by Company, Role, or Specialization:</span>
-                </div>
-
-                <div className="text-xs text-gray-500 font-medium">
-                  Showing <strong className="text-blue-600 font-bold">{filteredVacancies.length}</strong> verified opportunities
-                </div>
+            {/* Hunter Job Results List */}
+            <section className="space-y-4">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-extrabold text-gray-900 flex items-center gap-2">
+                  <span>📋</span>
+                  <span>Discovered Vacancies ({hunterJobs.length})</span>
+                </h3>
+                <span className="text-xs text-gray-500 font-medium">
+                  Aggregated from LinkedIn, Bayt, Indeed & Portals
+                </span>
               </div>
 
-              {/* Search Input */}
-              <div className="relative">
-                <input
-                  type="text"
-                  placeholder="Filter companies (e.g. Mandarin Oriental, Jumeirah, Atlantis, Four Seasons, Zuma) or roles (e.g. Demi Chef, Butchery, CDP)..."
-                  value={jobSearchQuery}
-                  onChange={(e) => setJobSearchQuery(e.target.value)}
-                  className="w-full pl-10 pr-10 py-3 bg-gray-50/70 border border-gray-200 rounded-2xl text-xs focus:bg-white focus:ring-2 focus:ring-blue-600 focus:border-blue-600 outline-none transition-all placeholder:text-gray-400 font-medium"
-                />
-                <span className="absolute left-3.5 top-3.5 text-gray-400 text-sm">🔍</span>
-                {jobSearchQuery && (
-                  <button
-                    onClick={() => setJobSearchQuery("")}
-                    className="absolute right-3.5 top-3 text-gray-400 hover:text-gray-600 text-xs font-bold cursor-pointer"
-                  >
-                    ✕
-                  </button>
-                )}
-              </div>
-
-              {/* Platform & Location Filter Chips */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-gray-100">
-                {/* Platform Filter */}
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  <span className="text-[11px] font-bold text-gray-400 uppercase tracking-wider mr-1">Source Platform:</span>
-                  {[
-                    { label: "All Platforms", val: "all" },
-                    { label: "LinkedIn", val: "linkedin" },
-                    { label: "Indeed", val: "indeed" },
-                    { label: "Naukrigulf", val: "naukrigulf" },
-                    { label: "CatererGlobal", val: "catererglobal" },
-                    { label: "Bayt", val: "bayt" },
-                  ].map((item) => (
-                    <button
-                      key={item.val}
-                      type="button"
-                      onClick={() => setSelectedPlatform(item.val)}
-                      className={`px-3 py-1 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
-                        selectedPlatform === item.val
-                          ? "bg-blue-600 text-white shadow-xs font-bold"
-                          : "bg-gray-100 text-gray-600 hover:bg-gray-200 hover:text-gray-900"
-                      }`}
-                    >
-                      {item.label}
-                    </button>
-                  ))}
+              {searchingJobs ? (
+                <div className="text-center py-12 bg-white rounded-3xl border border-gray-200 space-y-3">
+                  <div className="w-8 h-8 border-3 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto" />
+                  <p className="text-gray-700 text-xs font-semibold">Hunting live opportunities via JSearch API...</p>
                 </div>
-
-                {/* Location Filter */}
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  <span className="text-[11px] font-bold text-gray-400 uppercase tracking-wider mr-1">Location:</span>
-                  {[
-                    { label: "All GCC", val: "all" },
-                    { label: "Abu Dhabi", val: "abu dhabi" },
-                    { label: "Dubai", val: "dubai" },
-                    { label: "Riyadh", val: "riyadh" },
-                  ].map((item) => (
-                    <button
-                      key={item.val}
-                      type="button"
-                      onClick={() => setSelectedLocation(item.val)}
-                      className={`px-2.5 py-1 rounded-xl text-[11px] font-semibold transition-all cursor-pointer ${
-                        selectedLocation === item.val
-                          ? "bg-gray-900 text-white shadow-xs font-bold"
-                          : "bg-gray-100 text-gray-600 hover:bg-gray-200 hover:text-gray-900"
-                      }`}
-                    >
-                      {item.label}
-                    </button>
-                  ))}
+              ) : hunterJobs.length === 0 ? (
+                <div className="text-center py-12 bg-white rounded-3xl border border-gray-200 space-y-3">
+                  <span className="text-3xl">🔍</span>
+                  <p className="text-gray-700 text-xs font-semibold">No vacancies found for your search. Try adjusting the target job title or country.</p>
                 </div>
-              </div>
-            </div>
+              ) : (
+                <div className="grid grid-cols-1 gap-4">
+                  {hunterJobs.map((job, idx) => {
+                    const jobKey = job.job_url || `${job.company_name}-${job.job_title}-${idx}`;
+                    const isGenerating = generatingJobId === jobKey;
+                    const publisherLower = (job.publisher || "").toLowerCase();
+                    const publisherBadge =
+                      publisherLower.includes("linkedin")
+                        ? "bg-sky-50 text-sky-700 border-sky-200"
+                        : publisherLower.includes("bayt")
+                        ? "bg-rose-50 text-rose-700 border-rose-200"
+                        : publisherLower.includes("indeed")
+                        ? "bg-indigo-50 text-indigo-700 border-indigo-200"
+                        : "bg-emerald-50 text-emerald-700 border-emerald-200";
 
-            {/* Vacancies Feed Cards */}
-            {filteredVacancies.length === 0 ? (
-              <div className="text-center py-12 bg-white rounded-3xl border border-gray-200 space-y-3">
-                <span className="text-3xl">🔍</span>
-                <p className="text-gray-700 text-xs font-semibold">No vacancies found matching your current filter.</p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setJobSearchQuery("");
-                    setSelectedPlatform("all");
-                    setSelectedLocation("all");
-                  }}
-                  className="px-4 py-2 bg-blue-50 text-blue-700 hover:bg-blue-100 rounded-xl text-xs font-bold cursor-pointer transition-all"
-                >
-                  Reset All Filters
-                </button>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 gap-4">
-                {filteredVacancies.map((v) => {
-                  const isApplying = oneClickStartingId === v.id;
-                  const platformBadgeStyle =
-                    v.platform === "LinkedIn"
-                      ? "bg-sky-50 text-sky-700 border-sky-200"
-                      : v.platform === "Indeed"
-                      ? "bg-indigo-50 text-indigo-700 border-indigo-200"
-                      : v.platform === "Naukrigulf"
-                      ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                      : v.platform === "CatererGlobal"
-                      ? "bg-amber-50 text-amber-800 border-amber-200"
-                      : "bg-rose-50 text-rose-700 border-rose-200";
-
-                  return (
-                    <div
-                      key={v.id}
-                      className="bg-white p-5 rounded-3xl border border-gray-200 hover:border-blue-400 hover:shadow-md transition-all space-y-4 animate-in slide-in-from-bottom-2 duration-200"
-                    >
-                      {/* Card Header: Company, Platform Badge, Location, and Official Portal Link */}
-                      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                        <div className="space-y-1">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-black text-gray-900 text-sm tracking-tight">{v.company_name}</span>
-                            
-                            {/* Platform Badge */}
-                            <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold border ${platformBadgeStyle}`}>
-                              {v.platform === "LinkedIn" ? "🔵 LinkedIn GCC" :
-                               v.platform === "Indeed" ? "🟣 Indeed UAE" :
-                               v.platform === "Naukrigulf" ? "🟢 Naukrigulf" :
-                               v.platform === "CatererGlobal" ? "🟡 CatererGlobal" : "🔴 Bayt.com"}
-                            </span>
-
-                            <span className="text-[11px] text-gray-500 flex items-center gap-1">
-                              <span>📍</span> {v.location}
-                            </span>
-                            <span className="text-[10px] text-gray-400 font-medium">
-                              ⏱ {v.posted_at}
-                            </span>
-
-                            {/* Direct Company Career Portal Link */}
-                            {v.company_careers_url && (
-                              <a
-                                href={v.company_careers_url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-700 hover:text-indigo-900 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 px-2 py-0.5 rounded-lg transition-colors cursor-pointer"
-                                title={`Open ${v.company_name} official careers portal`}
-                              >
-                                <span>🏢</span>
-                                <span>Official Careers Portal</span>
-                                <span className="text-[9px]">↗</span>
-                              </a>
-                            )}
-                          </div>
-                          
-                          {/* Role Title */}
-                          <h3 className="font-extrabold text-blue-900 text-base">{v.job_title}</h3>
-                        </div>
-
-                        {/* Fit Score Badge */}
-                        <div className="shrink-0 flex items-center gap-2 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-2xl shadow-2xs">
-                          <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                          <div className="text-right">
-                            <div className="text-xs font-black text-emerald-800">{v.ats_fit_score}% ATS Fit</div>
-                            <div className="text-[9px] font-bold text-emerald-600 uppercase tracking-tight">Verified CV Match</div>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Compensation Estimate */}
-                      {v.salary_range && (
-                        <div className="inline-flex items-center gap-1.5 bg-amber-50 text-amber-900 border border-amber-200 px-3 py-1 rounded-xl text-xs font-bold">
-                          <span>💰</span>
-                          <span>Est: {v.salary_range}</span>
-                        </div>
-                      )}
-
-                      {/* Job Description Snippet */}
-                      <p className="text-xs text-gray-600 leading-relaxed font-sans line-clamp-2">
-                        {v.description_snippet}
-                      </p>
-
-                      {/* Skills & Candidate Match */}
-                      <div className="space-y-2 pt-1 border-t border-gray-100">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider mr-1">Required:</span>
-                          {v.required_skills.map((skill) => (
-                            <span
-                              key={skill}
-                              className="text-[10px] font-semibold bg-gray-100 text-gray-700 px-2.5 py-0.5 rounded-lg border border-gray-200"
-                            >
-                              ✓ {skill}
-                            </span>
-                          ))}
-                        </div>
-
-                        {v.transferable_strengths && v.transferable_strengths.length > 0 && (
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-[10px] font-bold text-indigo-500 uppercase tracking-wider mr-1">Candidate Strengths:</span>
-                            {v.transferable_strengths.map((str) => (
-                              <span
-                                key={str}
-                                className="text-[10px] font-bold bg-indigo-50 text-indigo-800 px-2.5 py-0.5 rounded-lg border border-indigo-100"
-                              >
-                                ★ {str}
+                    return (
+                      <div
+                        key={jobKey}
+                        className="bg-white p-6 rounded-3xl border border-gray-200 shadow-xs hover:border-blue-400 hover:shadow-md transition-all space-y-4"
+                      >
+                        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                          <div className="space-y-1">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${publisherBadge}`}>
+                                via {job.publisher || "Web"}
                               </span>
-                            ))}
+                              <span className="text-xs font-bold text-gray-600">
+                                🏢 {job.company_name}
+                              </span>
+                            </div>
+                            <h4 className="text-base font-extrabold text-gray-900 tracking-tight">
+                              {job.job_title}
+                            </h4>
                           </div>
-                        )}
 
-                        {v.hiring_manager_teaser && (
-                          <div className="flex items-center gap-2 text-[11px] text-purple-700 bg-purple-50/70 border border-purple-100 px-2.5 py-1 rounded-xl font-medium">
-                            <span>👤</span>
-                            <span>Target Line Manager: <strong>{v.hiring_manager_teaser}</strong> (Direct contact unlockable)</span>
-                          </div>
-                        )}
-                      </div>
-
-                      {/* Card Actions: Direct Apply on Platform + Direct Company Careers + 1-Click Prep Package */}
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-gray-100">
-                        <div className="flex items-center gap-4 flex-wrap">
-                          {/* Direct Vacancy Link */}
-                          <a
-                            href={v.source_url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1.5 text-xs font-bold text-blue-700 hover:text-blue-900 bg-blue-50 hover:bg-blue-100 border border-blue-200 px-3 py-1.5 rounded-xl transition-all cursor-pointer"
-                          >
-                            <span>👉 Apply Directly on {v.platform}</span>
-                            <span className="text-[10px]">↗</span>
-                          </a>
-
-                          {/* Direct Company Career Portal Link */}
-                          {v.company_careers_url && (
+                          {job.job_url && (
                             <a
-                              href={v.company_careers_url}
+                              href={job.job_url}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 text-xs font-semibold text-gray-600 hover:text-gray-900 transition-colors cursor-pointer"
+                              className="text-xs text-blue-600 hover:text-blue-800 font-bold inline-flex items-center gap-1 hover:underline shrink-0"
                             >
-                              <span>🏢 {v.company_name} Careers</span>
-                              <span className="text-[10px]">↗</span>
+                              <span>View Original Post</span>
+                              <span>↗</span>
                             </a>
                           )}
                         </div>
 
-                        {/* Bot 4 Prep Trigger */}
-                        <button
-                          type="button"
-                          disabled={isApplying || (!hasSub && vacancyCreditsLeft < 1)}
-                          onClick={() => handleOneClickApply(v)}
-                          className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:bg-blue-300 text-white rounded-xl text-xs font-bold shadow-md hover:scale-105 active:scale-95 transition-all flex items-center justify-center gap-2 cursor-pointer"
-                        >
-                          {isApplying ? (
-                            <>
-                              <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                              <span>Generating Tailored Package...</span>
-                            </>
-                          ) : (
-                            <>
-                              <span>⚡ 1-Click Match & Prep Package</span>
-                              <span className="text-[10px] opacity-80">({hasSub ? "Unlimited" : "1 Credit"})</span>
-                            </>
-                          )}
-                        </button>
+                        {job.job_description && (
+                          <p className="text-xs text-gray-600 leading-relaxed font-sans line-clamp-3">
+                            {job.job_description}
+                          </p>
+                        )}
+
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-gray-100">
+                          <div className="text-[11px] text-gray-500 font-medium">
+                            <span>Tailored ATS CV + STAR Cover Letter + Interview Pack + Line Manager Brief</span>
+                          </div>
+
+                          <button
+                            type="button"
+                            disabled={isGenerating}
+                            onClick={() => handleGenerateApplication(job)}
+                            className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:bg-blue-300 text-white rounded-xl text-xs font-bold shadow-xs hover:scale-105 active:scale-95 transition-all flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
+                          >
+                            {isGenerating ? (
+                              <>
+                                <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                                <span>Generating Application...</span>
+                              </>
+                            ) : (
+                              <>
+                                <span>⚡ Generate Application (5 AED)</span>
+                                <span className="text-[10px] opacity-80">({hasSub ? "Unlimited" : "1 Credit"})</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+                    );
+                  })}
+                </div>
+              )}
+            </section>
 
             {/* Application Cards List */}
             <section className="space-y-4">

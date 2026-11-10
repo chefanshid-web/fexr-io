@@ -396,3 +396,11 @@ class MatchedJobsResponse(BaseModel):
     candidate_headline: str
     total_matched: int
     vacancies: List[MatchedJobVacancy]
+
+
+class HunterJobItem(BaseModel):
+    job_title: str
+    company_name: str
+    job_url: str
+    job_description: str
+    publisher: str
