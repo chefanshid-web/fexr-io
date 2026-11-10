@@ -16,7 +16,7 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response, status
 from google import genai
 from sqlalchemy.orm import Session
 
@@ -42,6 +42,7 @@ from schemas import (
 )
 from services import credit_service
 from services.email_service import EmailService
+from services.pdf_service import generate_asset_pdf
 
 logger = logging.getLogger(__name__)
 
@@ -665,15 +666,16 @@ def simulate_interview_reply(
     )
 
 
-@router.post("/{application_id}/email", status_code=status.HTTP_200_OK)
-def email_application_package(
+@router.get("/{application_id}/download-pdf/{asset_type}")
+def download_asset_pdf_endpoint(
     application_id: UUID,
+    asset_type: str,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-) -> dict:
+):
     """
-    Emails the generated 4-asset application package to the candidate's verified email.
-    Triggers EmailService in mock/development mode.
+    Directly compiles and downloads a professional ATS-formatted PDF for the requested asset.
+    Supported asset_types: cv, cover_letter, prep_pack, brief.
     """
     is_admin = getattr(current_user, "is_admin", False) or getattr(current_user, "is_superuser", False)
     app_query = db.query(JobApplication).filter(JobApplication.id == application_id)
@@ -685,10 +687,107 @@ def email_application_package(
             status_code=status.HTTP_404_NOT_FOUND, detail="Application not found."
         )
 
+    asset_type_clean = asset_type.lower().strip()
+    target_asset = None
+    for a in application.assets:
+        a_type = a.asset_type.value if hasattr(a.asset_type, "value") else str(a.asset_type)
+        if a_type.lower() == asset_type_clean:
+            target_asset = a
+            break
+
+    if not target_asset or not target_asset.content_text:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Asset '{asset_type}' not found or not yet generated.",
+        )
+
+    job = application.job_posting
+    job_title = job.job_title if job else "Position"
+    company_name = job.company_name if job else "Company"
+
+    profile = db.query(Profile).filter(Profile.user_id == application.user_id).first()
+    candidate_name = f"{profile.first_name} {profile.last_name}".strip() if profile else current_user.email.split("@")[0]
+    ats_score = target_asset.ats_score or 92
+
+    pdf_bytes = generate_asset_pdf(
+        asset_type=asset_type_clean,
+        content_text=target_asset.content_text,
+        target_role=job_title,
+        target_company=company_name,
+        candidate_name=candidate_name,
+        ats_score=ats_score,
+    )
+
+    clean_role = "".join(c if c.isalnum() else "_" for c in job_title).strip("_")
+    clean_company = "".join(c if c.isalnum() else "_" for c in company_name).strip("_")
+    filename = f"{candidate_name.replace(' ', '_')}_{asset_type_clean}_{clean_role}_{clean_company}.pdf"
+
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Content-Length": str(len(pdf_bytes)),
+        },
+    )
+
+
+@router.post("/{application_id}/email", status_code=status.HTTP_200_OK)
+def email_application_package(
+    application_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    """
+    Emails the comprehensive application package (ATS CV, Cover Letter, Direct Job Link,
+    Executive Brief, Assessment Q&A, Hiring Manager Preview) with attached PDFs to candidate.
+    """
+    is_admin = getattr(current_user, "is_admin", False) or getattr(current_user, "is_superuser", False)
+    app_query = db.query(JobApplication).filter(JobApplication.id == application_id)
+    if not is_admin:
+        app_query = app_query.filter(JobApplication.user_id == current_user.id)
+    application = app_query.first()
+    if not application:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Application not found."
+        )
+
+    job = application.job_posting
+    company_name = job.company_name if job else "Target Employer"
+    job_title = job.job_title if job else "Target Position"
+    source_url = job.source_url if (job and job.source_url) else ""
+
+    # Ensure line manager info is populated or predicted
+    mgr_info = application.line_manager_info
+    if not mgr_info:
+        try:
+            network_bot = NetworkBot(db)
+            mgr_info = network_bot.find_line_manager(
+                company_name=company_name,
+                job_title=job_title,
+            )
+            application.line_manager_info = mgr_info
+            db.commit()
+            db.refresh(application)
+        except Exception as e:
+            logger.warning(f"Failed to auto-lookup line manager for email: {e}")
+            mgr_info = {"name": "Hiring Manager", "title": f"Head of {job_title}"}
+
+    profile = db.query(Profile).filter(Profile.user_id == current_user.id).first()
+    candidate_name = f"{profile.first_name} {profile.last_name}".strip() if profile else current_user.email.split("@")[0]
+
     EmailService.send_package_email(
         email=current_user.email,
         application_id=str(application.id),
         assets=application.assets,
+        job_info={
+            "job_title": job_title,
+            "company_name": company_name,
+            "source_url": source_url,
+        },
+        manager_info=mgr_info,
+        has_unlocked_manager=application.has_unlocked_manager,
+        candidate_name=candidate_name,
     )
 
     # Record delivery log in EmailDeliveryLog
@@ -708,7 +807,7 @@ def email_application_package(
 
     return {
         "status": "success",
-        "message": f"Application package successfully sent to {current_user.email}",
+        "message": f"Application package with attached PDFs dispatched to {current_user.email}",
         "application_id": str(application.id),
     }
 

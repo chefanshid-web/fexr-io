@@ -636,6 +636,35 @@ class ApiClient {
     );
   }
 
+  async downloadAssetPdf(
+    appId: string,
+    assetType: string,
+    filename?: string
+  ): Promise<void> {
+    const token = this.getToken();
+    const headers: Record<string, string> = {};
+    if (token) {
+      headers["Authorization"] = `Bearer ${token}`;
+    }
+    const response = await fetch(`${API_BASE_URL}/applications/${appId}/download-pdf/${assetType}`, {
+      method: "GET",
+      headers,
+    });
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({}));
+      throw new Error(errorData.detail || "Failed to download asset PDF.");
+    }
+    const blob = await response.blob();
+    const blobUrl = window.URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = blobUrl;
+    link.download = filename || `Fexr_${assetType.toUpperCase()}.pdf`;
+    document.body.appendChild(link);
+    link.click();
+    window.URL.revokeObjectURL(blobUrl);
+    document.body.removeChild(link);
+  }
+
   async resolveSupportTicket(ticketId: string, payload: SupportTicketResolve): Promise<SupportTicket> {
     return this.request<SupportTicket>(`/admin/support/tickets/${ticketId}/resolve`, {
       method: "POST",

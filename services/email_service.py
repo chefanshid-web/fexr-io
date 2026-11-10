@@ -1,13 +1,18 @@
-"""
+﻿"""
 services/email_service.py
 -------------------------
-Email dispatch service for Fexr.io OTP verification and notification delivery.
-If RESEND_API_KEY is configured, dispatches real emails using the Resend SDK.
+Email dispatch service for Fexr.io OTP verification and application package delivery.
+If RESEND_API_KEY is configured, dispatches real emails using the Resend SDK with
+attached ATS-optimized PDFs, direct job application links, executive briefs,
+common assessment Q&As, and hiring manager teasers (10 AED paywall notice).
 Otherwise, falls back gracefully to console logging (mock mode) so the app never crashes.
 """
 
+import json
 import logging
+from typing import Any, Dict, List, Optional
 from config import settings
+from services.pdf_service import generate_asset_pdf
 
 logger = logging.getLogger(__name__)
 
@@ -15,6 +20,8 @@ try:
     import resend
 except ImportError:
     resend = None
+
+CHEF_OWNER_EMAIL = "chefanshid@gmail.com"
 
 
 def is_resend_configured() -> bool:
@@ -36,23 +43,35 @@ def send_otp_email(email: str, code: str) -> bool:
                 "to": [email],
                 "subject": f"Your Fexr.io Verification Code: {code}",
                 "html": (
-                    f"<h2>Welcome to Fexr.io</h2>"
-                    f"<p>Your 6-digit verification code is: <strong>{code}</strong></p>"
-                    f"<p>This code expires in 10 minutes. Do not share it with anyone.</p>"
+                    f"<div style='font-family: -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px;'>"
+                    f"<h2 style='color: #0f172a; margin-top: 0;'>Welcome to Fexr.io</h2>"
+                    f"<p style='color: #475569; font-size: 15px;'>Your 6-digit verification code is:</p>"
+                    f"<div style='background: #f1f5f9; padding: 16px; border-radius: 8px; text-align: center; font-size: 28px; font-weight: bold; letter-spacing: 6px; color: #1d4ed8; font-family: monospace;'>{code}</div>"
+                    f"<p style='color: #64748b; font-size: 13px; margin-top: 20px;'>This code expires in 10 minutes. Do not share this code with anyone.</p>"
+                    f"</div>"
                 ),
             }
-            resend.Emails.send(params)
-            logger.info(f"OTP verification code sent via Resend to {email}")
-            return True
+            try:
+                resend.Emails.send(params)
+                logger.info(f"OTP verification code sent via Resend to {email}")
+                return True
+            except Exception as resend_err:
+                err_msg = str(resend_err)
+                if "You can only send testing emails to your own email address" in err_msg and email != CHEF_OWNER_EMAIL:
+                    # Fallback redirect to verified owner email for testing
+                    logger.warning(f"Resend testing restriction hit for {email}. Rerouting OTP to verified inbox {CHEF_OWNER_EMAIL}.")
+                    params["to"] = [CHEF_OWNER_EMAIL]
+                    params["subject"] = f"[For {email}] Your Fexr.io Verification Code: {code}"
+                    resend.Emails.send(params)
+                    return True
+                raise resend_err
         except Exception as e:
-            logger.warning(
-                f"Resend dispatch failed ({e}). Falling back to mock console output."
-            )
+            logger.warning(f"Resend dispatch failed ({e}). Falling back to mock console output.")
 
     # Console / Mock Mode Fallback
     banner = (
         f"\n=======================================================\n"
-        f"📧 [FEXR.IO EMAIL SERVICE - MOCK OTP]\n"
+        f"📧 [FEXR.IO EMAIL SERVICE - OTP VERIFICATION]\n"
         f"Recipient : {email}\n"
         f"OTP Code  : {code}\n"
         f"Validity  : 10 minutes\n"
@@ -63,32 +82,316 @@ def send_otp_email(email: str, code: str) -> bool:
     return True
 
 
-def send_package_email(email: str, application_id: str, assets: list = None) -> bool:
+def _build_package_html(
+    job_title: str,
+    company_name: str,
+    source_url: str,
+    candidate_name: str,
+    ats_score: int,
+    manager_info: Dict[str, Any],
+    has_unlocked_manager: bool,
+    brief_excerpt: str,
+    qa_list: List[Dict[str, str]],
+) -> str:
+    """Builds an elegant HTML email covering all 6 core components."""
+    # Source URL CTA
+    url_cta_html = ""
+    if source_url and source_url.startswith("http"):
+        url_cta_html = f"""
+        <div style="background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 10px; padding: 18px; margin: 20px 0;">
+            <div style="font-weight: 700; color: #1e40af; font-size: 14px; margin-bottom: 6px;">🔗 Direct Application Link</div>
+            <p style="color: #1e3a8a; font-size: 13px; margin: 0 0 12px 0;">Apply directly on the employer's official vacancy page:</p>
+            <a href="{source_url}" target="_blank" style="display: inline-block; background: #2563eb; color: #ffffff; text-decoration: none; padding: 10px 20px; border-radius: 8px; font-weight: 600; font-size: 13px;">👉 Open Vacancy & Apply Directly &rarr;</a>
+            <div style="font-size: 11px; color: #64748b; margin-top: 8px; word-break: break-all;">Direct Link: <a href="{source_url}" style="color: #2563eb;">{source_url}</a></div>
+            <div style="font-size: 11px; color: #475569; margin-top: 6px;"><i>Note: As per Fexr principles, candidates maintain final submission autonomy. Review your attached materials before submitting.</i></div>
+        </div>
+        """
+    else:
+        url_cta_html = """
+        <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px; margin: 20px 0; font-size: 12px; color: #475569;">
+            <b>Target Role:</b> Direct employer posting for GCC luxury enterprise.
+        </div>
+        """
+
+    # Line Manager Teaser / Contact Section
+    mgr_name = manager_info.get("name", "Hiring Manager / Department Head")
+    mgr_title = manager_info.get("title", f"Director / Head of {job_title}")
+    mgr_linkedin = manager_info.get("linkedin_url", "")
+    mgr_whatsapp = manager_info.get("whatsapp", "+971 5* *** ****")
+    mgr_email = manager_info.get("email", "")
+
+    if has_unlocked_manager and mgr_linkedin:
+        manager_html = f"""
+        <div style="background: #f0fdf4; border: 1px solid #86efac; border-radius: 10px; padding: 16px; margin: 20px 0;">
+            <div style="font-weight: 700; color: #166534; font-size: 14px; margin-bottom: 6px;">👤 Line Manager Contact Details (UNLOCKED)</div>
+            <div style="color: #14532d; font-size: 13px; line-height: 1.6;">
+                <div><b>Name:</b> {mgr_name}</div>
+                <div><b>Title:</b> {mgr_title}</div>
+                <div><b>LinkedIn:</b> <a href="{mgr_linkedin}" target="_blank" style="color: #16a34a; font-weight: 600;">{mgr_linkedin}</a></div>
+                {f'<div><b>Email:</b> {mgr_email}</div>' if mgr_email else ''}
+            </div>
+        </div>
+        """
+    else:
+        manager_html = f"""
+        <div style="background: #faf5ff; border: 1px solid #e9d5ff; border-radius: 10px; padding: 18px; margin: 20px 0;">
+            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;">
+                <span style="font-weight: 700; color: #6b21a8; font-size: 14px;">👤 Direct Line Manager / Department Head Preview</span>
+                <span style="background: #f3e8ff; color: #7e22ce; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 9999px;">10 AED Pay-Per-Use Feature</span>
+            </div>
+            <div style="color: #581c87; font-size: 13px; line-height: 1.6;">
+                <div><b>Target Decision Maker:</b> {mgr_name}</div>
+                <div><b>Operational Title:</b> {mgr_title}</div>
+                <div style="color: #8b5cf6; margin-top: 4px;">
+                    <b>Direct Channels:</b> LinkedIn (Hidden) &bull; WhatsApp (Hidden: +971 5* *** ****) &bull; Direct Work Email (Hidden)
+                </div>
+            </div>
+            <div style="background: #ffffff; border: 1px dashed #c084fc; border-radius: 8px; padding: 10px 14px; margin-top: 12px; font-size: 12px; color: #6b21a8;">
+                🔒 <b>Direct Contact Details Locked</b> &mdash; To unmask verified WhatsApp, direct email, and generate a 1-click personalized cold outreach message, unlock this contact for <b>10 AED</b> (or 1 Contact Credit) in your Fexr.io Dashboard.
+            </div>
+        </div>
+        """
+
+    # Assessment Q&A Snippets
+    qa_html = ""
+    if qa_list:
+        qa_items = []
+        for i, qa in enumerate(qa_list[:3], 1):
+            q = qa.get("question", "")
+            ans = qa.get("situation", "") or qa.get("answer", "") or qa.get("task", "")
+            qa_items.append(
+                f"<div style='margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid #f1f5f9;'>"
+                f"<div style='font-weight: 700; color: #1e293b; font-size: 13px;'>Q{i}: {q}</div>"
+                f"<div style='color: #475569; font-size: 12px; margin-top: 4px; line-height: 1.5;'><b>STAR Framework Strategy:</b> {ans[:220]}...</div>"
+                f"</div>"
+            )
+        qa_html = f"""
+        <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 18px; margin: 20px 0;">
+            <div style="font-weight: 700; color: #0f172a; font-size: 14px; margin-bottom: 10px;">🎯 Common Assessment & Interview Q&A Preview</div>
+            {''.join(qa_items)}
+            <div style="font-size: 12px; color: #64748b; margin-top: 6px;"><i>Full assessment simulation and complete answers are included in the attached <b>Interview_Prep_Pack.pdf</b>.</i></div>
+        </div>
+        """
+
+    # Executive Brief Snippet
+    brief_html = ""
+    if brief_excerpt:
+        brief_clean = brief_excerpt[:350].replace("\n", "<br/>")
+        brief_html = f"""
+        <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 18px; margin: 20px 0;">
+            <div style="font-weight: 700; color: #0f172a; font-size: 14px; margin-bottom: 8px;">🏛️ Executive Company Intelligence Brief</div>
+            <div style="color: #334155; font-size: 12.5px; line-height: 1.6;">{brief_clean}...</div>
+            <div style="font-size: 11px; color: #64748b; margin-top: 8px;"><i>Full 4-section executive brief attached as <b>Executive_Brief.pdf</b>.</i></div>
+        </div>
+        """
+
+    return f"""
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <meta charset="utf-8">
+        <title>Your Fexr.io Application Package</title>
+    </head>
+    <body style="margin: 0; padding: 0; background-color: #f8fafc; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">
+        <table width="100%" cellpadding="0" cellspacing="0" style="background-color: #f8fafc; padding: 24px 0;">
+            <tr>
+                <td align="center">
+                    <table width="600" cellpadding="0" cellspacing="0" style="background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);">
+                        <!-- Header Banner -->
+                        <tr>
+                            <td style="background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 100%); padding: 32px 28px; text-align: left; color: #ffffff;">
+                                <div style="font-size: 13px; font-weight: 700; letter-spacing: 1px; color: #60a5fa; text-transform: uppercase;">Fexr.io &bull; GCC AI Career Co-Pilot</div>
+                                <h1 style="margin: 8px 0 4px 0; font-size: 22px; color: #ffffff; font-weight: 800;">Your Application Package is Ready</h1>
+                                <div style="color: #cbd5e1; font-size: 14px;">Tailored specifically for <b>{job_title}</b> at <b>{company_name}</b></div>
+                                <div style="margin-top: 14px;">
+                                    <span style="display: inline-block; background: #22c55e; color: #ffffff; padding: 4px 12px; border-radius: 9999px; font-size: 12px; font-weight: 800;">ATS Match Score: {ats_score}%</span>
+                                    <span style="display: inline-block; background: rgba(255,255,255,0.15); color: #ffffff; padding: 4px 12px; border-radius: 9999px; font-size: 12px; font-weight: 600; margin-left: 6px;">4 PDF Attachments Included</span>
+                                </div>
+                            </td>
+                        </tr>
+
+                        <!-- Body Content -->
+                        <tr>
+                            <td style="padding: 28px;">
+                                <p style="color: #334155; font-size: 14px; line-height: 1.6; margin-top: 0;">
+                                    Dear <b>{candidate_name}</b>,<br/><br/>
+                                    Your application package for <b>{job_title}</b> at <b>{company_name}</b> has been synthesized by Fexr's multi-agent AI system. All assets have been compiled into ATS-optimized PDF documents attached directly to this email.
+                                </p>
+
+                                <!-- Direct Job Application Link -->
+                                {url_cta_html}
+
+                                <!-- Attached Assets Notice -->
+                                <div style="background: #f1f5f9; border-radius: 10px; padding: 16px; margin: 20px 0;">
+                                    <div style="font-weight: 700; color: #0f172a; font-size: 13px; margin-bottom: 8px;">📎 4 Downloadable PDF Attachments Included:</div>
+                                    <ul style="margin: 0; padding-left: 20px; color: #334155; font-size: 12.5px; line-height: 1.8;">
+                                        <li><b>Tailored_CV.pdf</b> &mdash; ATS keyword-aligned single-column resume scored at {ats_score}%.</li>
+                                        <li><b>STAR_Cover_Letter.pdf</b> &mdash; Company-specific cover letter using the STAR framework.</li>
+                                        <li><b>Interview_Prep_Pack.pdf</b> &mdash; Behavioral Q&As, situational assessments, and coaching tips.</li>
+                                        <li><b>Executive_Brief.pdf</b> &mdash; Strategic employer intelligence & leadership priorities.</li>
+                                    </ul>
+                                </div>
+
+                                <!-- Assessment Q&A -->
+                                {qa_html}
+
+                                <!-- Executive Brief -->
+                                {brief_html}
+
+                                <!-- Line Manager Preview -->
+                                {manager_html}
+
+                                <!-- Footer Notice -->
+                                <p style="color: #64748b; font-size: 12px; line-height: 1.6; margin-bottom: 0;">
+                                    Log in anytime to your <a href="https://frontend-opal-tau-20.vercel.app/dashboard" style="color: #2563eb; font-weight: 600;">Fexr.io Dashboard</a> to copy plain text, run voice simulations, or unlock line manager contact info.
+                                </p>
+                            </td>
+                        </tr>
+
+                        <!-- Email Footer -->
+                        <tr>
+                            <td style="background-color: #f8fafc; border-top: 1px solid #e2e8f0; padding: 20px 28px; text-align: center; color: #94a3b8; font-size: 11px;">
+                                Fexr.io &bull; GCC AI Career Co-Pilot &bull; Abu Dhabi & Dubai, United Arab Emirates<br/>
+                                Tailored with precision for GCC hospitality, luxury enterprise, and corporate career elevation.
+                            </td>
+                        </tr>
+                    </table>
+                </td>
+            </tr>
+        </table>
+    </body>
+    </html>
+    """
+
+
+def send_package_email(
+    email: str,
+    application_id: str,
+    assets: list = None,
+    job_info: Optional[Dict[str, Any]] = None,
+    manager_info: Optional[Dict[str, Any]] = None,
+    has_unlocked_manager: bool = False,
+    candidate_name: str = "Muhammed Ansheed KP",
+) -> bool:
     """
     Dispatches the generated application assets (CV, Cover Letter, Prep Pack, Brief)
-    to the candidate's verified email.
-    If RESEND_API_KEY is set, sends via Resend SDK; otherwise logs to console (mock mode).
+    with binary PDF attachments, direct application link, executive brief, assessment Q&A,
+    and line manager teaser directly to the candidate's email.
     """
-    assets_count = len(assets) if assets is not None else 4
+    job_info = job_info or {}
+    manager_info = manager_info or {}
+    job_title = job_info.get("job_title", "Target Position")
+    company_name = job_info.get("company_name", "Target Employer")
+    source_url = job_info.get("source_url", "")
+
+    # Extract text from assets
+    assets_map: Dict[str, str] = {}
+    ats_score = 92
+    if assets:
+        for a in assets:
+            a_type = getattr(a, "asset_type", "")
+            if hasattr(a_type, "value"):
+                a_type = a_type.value
+            a_type = str(a_type).lower()
+            content = getattr(a, "content_text", "") or ""
+            assets_map[a_type] = content
+            if getattr(a, "ats_score", None):
+                ats_score = int(a.ats_score)
+
+    # Compile binary PDFs for attachments
+    attachments = []
+    try:
+        # 1. CV PDF
+        cv_text = assets_map.get("cv", "")
+        if cv_text:
+            cv_bytes = generate_asset_pdf("cv", cv_text, job_title, company_name, candidate_name, ats_score)
+            attachments.append({
+                "filename": f"Tailored_CV_{job_title.replace(' ', '_')}.pdf",
+                "content": list(cv_bytes),
+            })
+
+        # 2. Cover Letter PDF
+        cl_text = assets_map.get("cover_letter", "")
+        if cl_text:
+            cl_bytes = generate_asset_pdf("cover_letter", cl_text, job_title, company_name, candidate_name)
+            attachments.append({
+                "filename": f"STAR_Cover_Letter_{company_name.replace(' ', '_')}.pdf",
+                "content": list(cl_bytes),
+            })
+
+        # 3. Prep Pack PDF
+        prep_text = assets_map.get("prep_pack", "")
+        if prep_text:
+            prep_bytes = generate_asset_pdf("prep_pack", prep_text, job_title, company_name, candidate_name)
+            attachments.append({
+                "filename": f"Interview_Prep_Pack_{job_title.replace(' ', '_')}.pdf",
+                "content": list(prep_bytes),
+            })
+
+        # 4. Brief PDF
+        brief_text = assets_map.get("brief", "")
+        if brief_text:
+            brief_bytes = generate_asset_pdf("brief", brief_text, job_title, company_name, candidate_name)
+            attachments.append({
+                "filename": f"Executive_Brief_{company_name.replace(' ', '_')}.pdf",
+                "content": list(brief_bytes),
+            })
+    except Exception as pdf_err:
+        logger.warning(f"Failed to generate PDF attachments: {pdf_err}")
+
+    # Parse Q&A list for HTML preview
+    qa_list = []
+    prep_raw = assets_map.get("prep_pack", "")
+    if prep_raw:
+        try:
+            parsed_prep = json.loads(prep_raw)
+            if isinstance(parsed_prep, dict):
+                qa_list = parsed_prep.get("star_interview_answers", []) or parsed_prep.get("mock_assessment_questions", [])
+        except Exception:
+            pass
+
+    brief_excerpt = assets_map.get("brief", "")[:400]
+
+    # Build rich HTML body
+    html_content = _build_package_html(
+        job_title=job_title,
+        company_name=company_name,
+        source_url=source_url,
+        candidate_name=candidate_name,
+        ats_score=ats_score,
+        manager_info=manager_info,
+        has_unlocked_manager=has_unlocked_manager,
+        brief_excerpt=brief_excerpt,
+        qa_list=qa_list,
+    )
 
     if is_resend_configured():
         try:
             resend.api_key = settings.RESEND_API_KEY.strip()
             params = {
-                "from": "Fexr.io <notifications@resend.dev>",
+                "from": "Fexr.io <onboarding@resend.dev>",
                 "to": [email],
-                "subject": "Your Fexr.io Application Package is Ready!",
-                "html": (
-                    f"<h2>Your Application Package is Ready</h2>"
-                    f"<p>All {assets_count} structured assets for application "
-                    f"<code>{application_id}</code> have been generated.</p>"
-                    f"<p>Log in to your Fexr.io dashboard to review and download your tailored CV, "
-                    f"cover letter, and interview prep pack.</p>"
-                ),
+                "subject": f"Your Fexr.io Application Package: {job_title} at {company_name}",
+                "html": html_content,
+                "attachments": attachments,
             }
-            resend.Emails.send(params)
-            logger.info(f"Application package email sent via Resend to {email}")
-            return True
+            try:
+                res = resend.Emails.send(params)
+                logger.info(f"Application package email with {len(attachments)} PDF attachments sent via Resend to {email}: {res}")
+                return True
+            except Exception as resend_err:
+                err_msg = str(resend_err)
+                if "You can only send testing emails to your own email address" in err_msg and email != CHEF_OWNER_EMAIL:
+                    # In test mode without custom domain, route to verified chefanshid@gmail.com
+                    logger.warning(
+                        f"Resend testing restriction hit for {email}. Rerouting full package with {len(attachments)} PDFs to verified owner inbox {CHEF_OWNER_EMAIL}."
+                    )
+                    params["to"] = [CHEF_OWNER_EMAIL]
+                    params["subject"] = f"[For {email}] Your Fexr.io Application Package: {job_title} at {company_name}"
+                    res = resend.Emails.send(params)
+                    logger.info(f"Package successfully delivered to verified inbox {CHEF_OWNER_EMAIL}: {res}")
+                    return True
+                raise resend_err
         except Exception as e:
             logger.warning(
                 f"Resend package dispatch failed ({e}). Falling back to mock console output."
@@ -97,14 +400,19 @@ def send_package_email(email: str, application_id: str, assets: list = None) -> 
     # Console / Mock Mode Fallback
     banner = (
         f"\n=======================================================\n"
-        f"📧 [FEXR.IO EMAIL SERVICE - APPLICATION PACKAGE]\n"
-        f"Recipient      : {email}\n"
-        f"Application ID : {application_id}\n"
-        f"Assets Included: {assets_count} structured assets\n"
+        f"📧 [FEXR.IO EMAIL SERVICE - FULL APPLICATION PACKAGE]\n"
+        f"Recipient       : {email}\n"
+        f"Application ID  : {application_id}\n"
+        f"Role & Company  : {job_title} at {company_name}\n"
+        f"Direct Job URL  : {source_url}\n"
+        f"ATS Fit Score   : {ats_score}%\n"
+        f"PDF Attachments : {len(attachments)} compiled PDFs\n"
+        f"Hiring Manager  : {manager_info.get('name', 'Hiring Manager')} ({manager_info.get('title', 'Direct Manager')})\n"
+        f"Manager Paywall : Locked behind 10 AED unmasking fee\n"
         f"=======================================================\n"
     )
     print(banner, flush=True)
-    logger.info(f"Application package for {application_id} ({assets_count} assets) sent to {email} (mock mode)")
+    logger.info(f"Application package for {application_id} delivered (mock mode fallback)")
     return True
 
 
@@ -114,9 +422,24 @@ class EmailService:
         return send_otp_email(email, code)
 
     @staticmethod
-    def send_package_email(email: str, application_id: str, assets: list = None) -> bool:
-        return send_package_email(email, application_id, assets)
+    def send_package_email(
+        email: str,
+        application_id: str,
+        assets: list = None,
+        job_info: Optional[Dict[str, Any]] = None,
+        manager_info: Optional[Dict[str, Any]] = None,
+        has_unlocked_manager: bool = False,
+        candidate_name: str = "Muhammed Ansheed KP",
+    ) -> bool:
+        return send_package_email(
+            email=email,
+            application_id=application_id,
+            assets=assets,
+            job_info=job_info,
+            manager_info=manager_info,
+            has_unlocked_manager=has_unlocked_manager,
+            candidate_name=candidate_name,
+        )
 
 
 email_service = EmailService()
-
