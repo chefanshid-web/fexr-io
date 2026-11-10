@@ -12,6 +12,9 @@ Concurrently generates 4 application package assets via ThreadPoolExecutor:
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+import re
+
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import logging
@@ -126,15 +129,37 @@ class PrepBot:
         )
         return self._call_llm(prompt)
 
+    def _clean_latex_formatting(self, text: str) -> str:
+        """Strips accidental LaTeX math mode delimiters and escaped symbols to guarantee clean PDF rendering."""
+        if not text:
+            return ""
+        # Strip \( ... \) and \[ ... \]
+        text = re.sub(r'\\\((.+?)\\\)', r'\1', text)
+        text = re.sub(r'\\\[(.+?)\\\]', r'\1', text)
+        # Strip escaped characters: \%, \$, \&, \#, \_
+        text = text.replace(r'\%', '%')
+        text = text.replace(r'\$', '$')
+        text = text.replace(r'\&', '&')
+        text = text.replace(r'\#', '#')
+        text = text.replace(r'\_', '_')
+        return text
+
     def _generate_cover_letter(self, profile: Profile, role: str, company: str, jd: str) -> str:
+        current_date_str = datetime.now(timezone.utc).strftime("%B %d, %Y")
         prompt = (
             f"Write a compelling 250-word STAR cover letter for candidate "
-            f"{profile.first_name} {profile.last_name} applying for the {role} position at {company}.\n"
+            f"{profile.first_name} {profile.last_name} applying for the {role} position at {company}.\n\n"
+            f"CRITICAL FORMATTING INSTRUCTIONS:\n"
+            f"- DO NOT use LaTeX formatting under any circumstances.\n"
+            f"- Do NOT use backslashes or math delimiters like \\(100\\%) or \\(400+\\).\n"
+            f"- Output plain text with standard symbols (e.g., 100%, 400+, $2.4M).\n"
+            f"- Use current date: {current_date_str}. Do NOT output outdated or hardcoded years like 2020.\n\n"
             f"Candidate Skills: {', '.join(profile.skills or [])}\n"
             f"Candidate Experience: {json.dumps(profile.experience or [])}\n"
             f"Job Description: {jd[:1500]}"
         )
-        return self._call_llm(prompt)
+        raw_output = self._call_llm(prompt)
+        return self._clean_latex_formatting(raw_output)
 
     def _run_prep(
         self,

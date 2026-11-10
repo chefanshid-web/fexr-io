@@ -72,6 +72,10 @@ def _sanitize_markdown_text(text: str) -> str:
     """Escapes HTML entities and converts bold/italic markdown into ReportLab XML."""
     if not text:
         return ""
+    # Strip any accidental LaTeX delimiters before escaping HTML
+    text = re.sub(r'\\\((.+?)\\\)', r'\1', text)
+    text = re.sub(r'\\\[(.+?)\\\]', r'\1', text)
+    text = text.replace(r'\%', '%').replace(r'\$', '$').replace(r'\&', '&')
     text = html.escape(text.strip())
     # Bold **text** -> <b>text</b>
     text = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", text)
