@@ -91,8 +91,14 @@ export default function DashboardPage() {
         const [me, apps] = await Promise.all([api.getMe(), api.listApplications()]);
         setUser(me);
         setApplications(apps);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Failed to load dashboard data.");
+      } catch (err: any) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg.includes("credentials") || msg.includes("token expired") || msg.includes("401")) {
+          api.clearToken();
+          router.replace("/login?expired=true");
+          return;
+        }
+        setError(msg || "Failed to load dashboard data.");
       } finally {
         setLoading(false);
       }

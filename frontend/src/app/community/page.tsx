@@ -40,8 +40,14 @@ export default function CommunityPage() {
         ]);
         setUser(me);
         setPosts(communityPosts);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Failed to load community job posts.");
+      } catch (err: any) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg.includes("credentials") || msg.includes("token expired") || msg.includes("401")) {
+          api.clearToken();
+          router.replace("/login?expired=true");
+          return;
+        }
+        setError(msg || "Failed to load community job posts.");
       } finally {
         setLoading(false);
       }

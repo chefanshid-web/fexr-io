@@ -32,8 +32,8 @@ class Settings(BaseSettings):
     # Auth
     SECRET_KEY: str = Field(..., description="Cryptographic secret key for signing JWT tokens")
     ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60  # Short-lived access token (60 minutes)
-    REFRESH_TOKEN_EXPIRE_DAYS: int = 7  # Long-lived refresh token (7 days)
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 10080  # Long-lived access token (7 days)
+    REFRESH_TOKEN_EXPIRE_DAYS: int = 30  # Persistent refresh token (30 days)
     GOOGLE_CLIENT_ID: str = ""
     OTP_COOLDOWN_SECONDS: int = 60
     OTP_MAX_PER_WINDOW: int = 5

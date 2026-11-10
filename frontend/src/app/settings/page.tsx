@@ -37,8 +37,14 @@ export default function SettingsPage() {
           setEmailOnReady(Boolean(prefs.generation_complete_email));
           setProductUpdates(Boolean(prefs.product_updates_email));
         }
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Failed to load user settings.");
+      } catch (err: any) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg.includes("credentials") || msg.includes("token expired") || msg.includes("401")) {
+          api.clearToken();
+          router.replace("/login?expired=true");
+          return;
+        }
+        setError(msg || "Failed to load user settings.");
       } finally {
         setLoading(false);
       }

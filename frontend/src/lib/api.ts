@@ -296,8 +296,44 @@ class ApiClient {
     }
   }
 
+  private refreshPromise: Promise<string | null> | null = null;
+
   public isAuthenticated(): boolean {
     return !!this.getToken();
+  }
+
+  public async refreshSession(): Promise<string | null> {
+    if (this.refreshPromise) {
+      return this.refreshPromise;
+    }
+
+    this.refreshPromise = (async () => {
+      const currentRefresh = this.getRefreshToken();
+      if (!currentRefresh) {
+        return null;
+      }
+
+      try {
+        const refreshRes = await fetch(`${API_BASE_URL}/auth/refresh`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ refresh_token: currentRefresh.trim() }),
+        });
+
+        if (refreshRes.ok) {
+          const data: AuthResponse = await refreshRes.json();
+          this.setToken(data.access_token, data.refresh_token);
+          return data.access_token;
+        }
+      } catch (err) {
+        console.error("Automatic session refresh failed:", err);
+      } finally {
+        this.refreshPromise = null;
+      }
+      return null;
+    })();
+
+    return this.refreshPromise;
   }
 
   private async request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
@@ -319,32 +355,32 @@ class ApiClient {
       headers,
     });
 
-    if (response.status === 401 && !cleanEndpoint.startsWith("/auth/")) {
-      const currentRefresh = this.getRefreshToken();
-      if (currentRefresh) {
-        try {
-          const refreshRes = await fetch(`${API_BASE_URL}/auth/refresh`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ refresh_token: currentRefresh }),
-          });
-          if (refreshRes.ok) {
-            const data: AuthResponse = await refreshRes.json();
-            this.setToken(data.access_token, data.refresh_token);
-            headers["Authorization"] = `Bearer ${data.access_token}`;
-            const retryRes = await fetch(targetUrl, { ...options, headers });
-            if (retryRes.ok) {
-              if (retryRes.status === 204) return {} as T;
-              return retryRes.json();
-            }
-          }
-        } catch {
-          // Fall through to logout
+    const isPublicAuthRoute = [
+      "/auth/login",
+      "/auth/login/json",
+      "/auth/register",
+      "/auth/refresh",
+      "/auth/request-otp",
+      "/auth/verify-otp",
+      "/auth/google",
+    ].includes(cleanEndpoint);
+
+    if (response.status === 401 && !isPublicAuthRoute) {
+      const newAccessToken = await this.refreshSession();
+      if (newAccessToken) {
+        headers["Authorization"] = `Bearer ${newAccessToken}`;
+        const retryRes = await fetch(targetUrl, { ...options, headers });
+        if (retryRes.ok) {
+          if (retryRes.status === 204) return {} as T;
+          return retryRes.json();
         }
       }
+
+      // If refresh failed or refresh token is expired, cleanly redirect to login
       this.clearToken();
       if (typeof window !== "undefined" && !window.location.pathname.includes("/login")) {
         window.location.href = "/login?expired=true";
+        return new Promise<never>(() => {});
       }
     }
 
