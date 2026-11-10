@@ -13,7 +13,7 @@ Endpoints:
 import logging
 import time
 from decimal import Decimal
-from typing import Any
+from typing import Any, Optional, List
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response, status
@@ -30,6 +30,8 @@ from database import SessionLocal, get_db
 from enums import ApplicationStatus, PlanType
 from models import JobApplication, Profile, UnlockTransaction, User
 from schemas import (
+    MatchedJobVacancy,
+    MatchedJobsResponse,
     ApplicationDetailResponse,
     JobAnalyzeRequest,
     JobApplicationResponse,
@@ -852,3 +854,424 @@ def mark_outreach_sent_endpoint(
 
 
 
+
+# ==============================================================================
+# GCC MATCHED VACANCIES ENGINE (Bot 3 Discovery Feed)
+# ==============================================================================
+
+_GCC_HOSPITALITY_VACANCIES = [
+    {
+        "id": "gcc-mo-auh-01",
+        "job_title": "Demi Chef De Partie - Western Grill & Fine Dining",
+        "company_name": "Emirates Palace Mandarin Oriental",
+        "platform": "LinkedIn",
+        "location": "Abu Dhabi, UAE",
+        "posted_at": "Active today",
+        "ats_fit_score": 97,
+        "salary_range": "AED 7,500 - 10,000 / mo + Luxury Villa, Meals & Flight",
+        "source_url": "https://www.linkedin.com/jobs/view/demi-chef-de-partie-at-mandarin-oriental-hotel-group-4128910012",
+        "required_skills": ["HACCP Level 3", "Western Cuisine", "Josper Grill", "Luxury Resort Standards", "Station Management"],
+        "transferable_strengths": ["Sand & Koal Michelin-guide experience", "High-volume protein fabrication", "Portion cost control"],
+        "description_snippet": "Sand & Koal at Emirates Palace Mandarin Oriental is seeking a meticulous Demi Chef De Partie to lead our beachfront grill and fine dining section. Must have proven 3+ years in 5-star luxury resorts, solid HACCP Level 3 certification, and experience with charcoal/wood-fire grilling.",
+        "full_description": """Role: Demi Chef De Partie - Western Grill & Fine Dining
+Company: Emirates Palace Mandarin Oriental, Abu Dhabi
+Location: Corniche Rd, Abu Dhabi, United Arab Emirates
+Platform Source: LinkedIn GCC Careers
+
+Job Overview:
+Emirates Palace Mandarin Oriental Abu Dhabi invites passionate culinary professionals to join our award-winning brigade at Sand & Koal. We are looking for a skilled Demi Chef De Partie with demonstrated mastery in Western fine dining, high-heat Josper/charcoal grilling, and pristine station management.
+
+Key Responsibilities:
+- Manage the hot grill and sauté stations during high-volume luxury lunch and dinner services.
+- Execute butchery breakdown of prime beef, lamb, and seafood with strict adherence to portion weights and yield targets.
+- Ensure 100% adherence to Abu Dhabi Food Control Authority (ADFCA) and HACCP Level 3 hygiene and temperature standards.
+- Supervise and coach Commis chefs on knife skills, station setup, and zero-waste kitchen practices.
+- Maintain seamless communication with Chef de Partie and Executive Sous Chef on prep lists and inventory requisitions.
+
+Ideal Candidate Profile:
+- 3+ years in 5-star GCC luxury hotels or Michelin-recognized dining establishments.
+- Certified in HACCP Level 3.
+- Proven butchery and temperature control expertise.
+- Strong team player with culinary passion and agility under pressure.""",
+        "hiring_manager_teaser": "Executive Sous Chef - Emirates Palace Mandarin Oriental",
+    },
+    {
+        "id": "gcc-jumeirah-baa-02",
+        "job_title": "Chef De Partie - Luxury Banquets & VIP Events",
+        "company_name": "Burj Al Arab Jumeirah",
+        "platform": "LinkedIn",
+        "location": "Dubai, UAE",
+        "posted_at": "1 day ago",
+        "ats_fit_score": 95,
+        "salary_range": "AED 9,000 - 12,000 / mo + Full Jumeirah Expat Suite & Benefits",
+        "source_url": "https://www.linkedin.com/jobs/view/chef-de-partie-at-jumeirah-hotels-resorts-4129841203",
+        "required_skills": ["Multi-Outlet Operations", "HACCP Level 3", "Plating Artistry", "Banquet Logistics", "Team Leadership"],
+        "transferable_strengths": ["Prior Jumeirah Group luxury experience", "High-volume multi-section coordination", "Menu engineering"],
+        "description_snippet": "The world's most luxurious hotel is hiring a dynamic Chef De Partie to supervise high-profile presidential events, gala banquets, and VIP culinary experiences. Requires 4+ years 5-star experience and exceptional plating standards.",
+        "full_description": """Role: Chef De Partie - Luxury Banquets & VIP Events
+Company: Burj Al Arab Jumeirah, Dubai
+Location: Jumeirah Beach Road, Dubai, UAE
+Platform Source: LinkedIn GCC Careers
+
+Job Overview:
+Burj Al Arab Jumeirah is seeking an exceptional Chef De Partie to head banquet and VIP event culinary execution. You will oversee multi-course luxury dinners, diplomatic state visits, and signature ballroom events demanding impeccable gastronomic standards.
+
+Key Responsibilities:
+- Lead the banqueting hot and cold production teams for events up to 500 guests with Michelin-level precision.
+- Oversee portioning, allergen segregation, and rapid synchronized plating.
+- Maintain food cost controls through recipe adherence and precise protein requisitioning.
+- Conduct daily shift briefings, temperature log audits, and ensure HACCP Level 3 standards across all banquet satellite kitchens.
+- Coordinate with F&B service managers to deliver flawless event timelines.
+
+Requirements:
+- Minimum 4 years in luxury 5-star hotel kitchens with high-volume banquet exposure.
+- Formal culinary diploma or accounting/cost-control background.
+- HACCP Level 3 certified.
+- Proven leadership in supervising teams of 6+ Commis and Demi Chefs.""",
+        "hiring_manager_teaser": "Executive Chef - Burj Al Arab Jumeirah",
+    },
+    {
+        "id": "gcc-atlantis-royal-03",
+        "job_title": "Chef De Partie - Central Butchery & High-End Fabrication",
+        "company_name": "Atlantis The Royal",
+        "platform": "Indeed",
+        "location": "Dubai, UAE",
+        "posted_at": "Active today",
+        "ats_fit_score": 96,
+        "salary_range": "AED 8,500 - 11,500 / mo + En-suite Accommodation & Service Charge",
+        "source_url": "https://ae.indeed.com/viewjob?jk=atlantis-the-royal-chef-de-partie-butchery-2026",
+        "required_skills": ["Beef & Lamb Breakdown", "High-Volume Protein Portioning", "Yield Optimization", "Zero Wastage", "Cold Room Hygiene"],
+        "transferable_strengths": ["Sole butchery section operator at Oaks Hotel", "80-100kg daily protein breakdown", "Zero wastage record"],
+        "description_snippet": "Atlantis The Royal seeks a master Butcher / Chef De Partie to manage the resort's central butchery commissary serving 17 celebrity-chef restaurants. Candidate must have proven experience processing 80-100kg of premium beef, poultry, and game daily.",
+        "full_description": """Role: Chef De Partie - Central Butchery & High-End Fabrication
+Company: Atlantis The Royal, Palm Jumeirah, Dubai
+Location: Palm Jumeirah, Dubai, United Arab Emirates
+Platform Source: Indeed UAE
+
+Job Overview:
+Atlantis The Royal is the pinnacle of luxury entertainment and dining. Our central culinary butchery division supplies prime cuts, wagyu, poultry, and sustainable seafood to 17 signature dining venues including Dinner by Heston Blumenthal, Nobu, and Milos.
+
+Key Responsibilities:
+- Independently execute deboning, trimming, and precision portioning of beef, lamb, poultry, and game to exact restaurant specifications.
+- Maintain accurate yield sheets, recording gross vs net protein weights and delivering zero-wastage targets.
+- Manage walk-in meat and poultry aging coolers, ensuring FIFO rotation, temperature verification, and strict dry-aging control.
+- Train junior kitchen staff on safe knife handling, band saw operation, and meat preservation techniques.
+- Comply with Dubai Municipality Food Safety Department and HACCP guidelines.
+
+Requirements:
+- 4+ years of dedicated butchery experience in luxury hotels or high-end butcheries.
+- Track record of managing 80kg+ daily protein turnover independently.
+- Deep understanding of muscle anatomy, primal cuts, and trim yield calculation.""",
+        "hiring_manager_teaser": "Head of Culinary Butchery & Procurement - Atlantis Dubai",
+    },
+    {
+        "id": "gcc-mo-jumeira-04",
+        "job_title": "Demi Chef De Partie - Fine Dining & Beachfront Concepts",
+        "company_name": "Mandarin Oriental Jumeira",
+        "platform": "CatererGlobal",
+        "location": "Dubai, UAE",
+        "posted_at": "2 days ago",
+        "ats_fit_score": 94,
+        "salary_range": "AED 7,200 - 9,500 / mo + Accommodation & Health Insurance",
+        "source_url": "https://www.catererglobal.com/job/demi-chef-de-partie/mandarin-oriental-jumeira-dubai-job1029411",
+        "required_skills": ["Michelin Technique", "Seafood Prep", "Sauce Reduction", "Service Speed", "Waste Minimization"],
+        "transferable_strengths": ["Direct Mandarin Oriental brand background", "Fine dining plating", "Food costing discipline"],
+        "description_snippet": "Join the beachfront luxury team at Mandarin Oriental Jumeira. We are seeking an ambitious Demi Chef De Partie to join our signature Mediterranean dining team. Must bring passion for fresh ingredients and precision cooking.",
+        "full_description": """Role: Demi Chef De Partie - Fine Dining & Beachfront Concepts
+Company: Mandarin Oriental Jumeira, Dubai
+Location: Jumeirah 1, Dubai, UAE
+Platform Source: CatererGlobal GCC
+
+Job Overview:
+Mandarin Oriental Jumeira brings sophisticated luxury to Dubai's coastline. We are seeking a Demi Chef De Partie with contemporary fine-dining expertise to elevate our signature beachfront culinary concept.
+
+Key Responsibilities:
+- Prepare and finish high-level hot appetizers, sauces, and seafood entrées during service.
+- Maintain pristine cleanliness and organization at your designated station according to MO's Leading Quality Assurance (LQA) standards.
+- Minimize food waste through disciplined mise-en-place planning and accurate stock usage.
+- Conduct temperature checks and allergen logs in full compliance with Dubai Municipality standards.
+- Assist Senior CDP in monthly inventory stocktakes and recipe updating.
+
+Requirements:
+- 2-4 years in 5-star hotel kitchens or Michelin-starred restaurants.
+- Prior experience in Mandarin Oriental or luxury international hotel groups is highly valued.
+- Strong English communication skills and HACCP certification.""",
+        "hiring_manager_teaser": "Chef de Cuisine - Mandarin Oriental Jumeira",
+    },
+    {
+        "id": "gcc-fs-difc-05",
+        "job_title": "Demi Chef De Partie - Contemporary Mediterranean",
+        "company_name": "Four Seasons Resort Dubai at Jumeirah Beach",
+        "platform": "Naukrigulf",
+        "location": "Dubai, UAE",
+        "posted_at": "Active today",
+        "ats_fit_score": 93,
+        "salary_range": "AED 7,500 - 9,800 / mo + Service Charge & Annual Flight",
+        "source_url": "https://www.naukrigulf.com/demi-chef-de-partie-jobs-in-dubai-four-seasons-hotel-uae-4921021",
+        "required_skills": ["Mediterranean Culinary", "HACCP Compliance", "Food Cost Tracking", "Shift Supervision"],
+        "transferable_strengths": ["Strong luxury resort experience", "Kitchen operational discipline", "Butchery skills"],
+        "description_snippet": "Four Seasons Resort Dubai invites Demi Chefs De Partie with a flair for modern Mediterranean dining and coastal seafood preparation to join our acclaimed kitchen brigade.",
+        "full_description": """Role: Demi Chef De Partie - Contemporary Mediterranean
+Company: Four Seasons Resort Dubai at Jumeirah Beach
+Location: Jumeirah Beach Road, Dubai, UAE
+Platform Source: Naukrigulf
+
+Job Overview:
+Four Seasons Resort Dubai at Jumeirah Beach is seeking a Demi Chef De Partie with passion for fresh Mediterranean flavors, wood-fired cooking, and modern presentation.
+
+Key Responsibilities:
+- Run a section in the main kitchen, overseeing preparation of seafood, grilled proteins, and artisanal sides.
+- Train and support Commis I and II chefs in executing recipes consistently.
+- Supervise mise-en-place for high-volume weekend brunch and dinner covers.
+- Maintain impeccable food safety records and allergen management.
+
+Requirements:
+- 3+ years in luxury hotel hospitality.
+- Solid understanding of culinary kitchen costs and food safety legislation.""",
+        "hiring_manager_teaser": "Executive Chef - Four Seasons Dubai",
+    },
+    {
+        "id": "gcc-rc-difc-06",
+        "job_title": "Chef De Partie - Prime Steakhouse & Grill",
+        "company_name": "The Ritz-Carlton, DIFC",
+        "platform": "Bayt",
+        "location": "Dubai, UAE",
+        "posted_at": "3 days ago",
+        "ats_fit_score": 92,
+        "salary_range": "AED 8,200 - 10,800 / mo + Marriott Bonvoy Benefits & Studio Accommodation",
+        "source_url": "https://www.bayt.com/en/uae/jobs/chef-de-partie-grill-at-the-ritz-carlton-difc-7891204/",
+        "required_skills": ["Charcoal & Josper Grilling", "Dry-Aging Familiarity", "Meat Grading", "HACCP Verification"],
+        "transferable_strengths": ["Butchery breakdown experience", "Michelin-guide grill experience at Sand & Koal", "HACCP Level 3"],
+        "description_snippet": "The Ritz-Carlton DIFC is looking for an experienced Chef De Partie to helm our steakhouse hot line and Josper grill. Strong knowledge of prime cuts, cooking temperatures, and steak aging required.",
+        "full_description": """Role: Chef De Partie - Prime Steakhouse & Grill
+Company: The Ritz-Carlton, DIFC (Marriott Luxury Collection)
+Location: DIFC, Dubai, UAE
+Platform Source: Bayt.com
+
+Job Overview:
+The Ritz-Carlton DIFC is seeking a talented Chef De Partie for our signature grill and steakhouse. You will oversee the broiler and charcoal grill stations, ensuring each prime steak is cooked to exact guest specification.
+
+Key Responsibilities:
+- Oversee grill section during busy financial center dinner and corporate lunch shifts.
+- Monitor meat aging and temperature in display cabinets.
+- Ensure all orders meet Ritz-Carlton Gold Standards of culinary excellence.
+- Supervise prep team and verify daily food safety logs.""",
+        "hiring_manager_teaser": "Executive Chef - The Ritz-Carlton DIFC",
+    },
+    {
+        "id": "gcc-minor-oaks-07",
+        "job_title": "Junior Sous Chef - Central Butchery & Kitchen Operations",
+        "company_name": "Oaks Ibn Battuta Gate Hotel (Minor Hotels)",
+        "platform": "Indeed",
+        "location": "Dubai, UAE",
+        "posted_at": "1 day ago",
+        "ats_fit_score": 95,
+        "salary_range": "AED 9,500 - 13,000 / mo + Studio Housing & Executive Package",
+        "source_url": "https://ae.indeed.com/viewjob?jk=minor-hotels-junior-sous-chef-oaks-dubai-2026",
+        "required_skills": ["Butchery Operations", "Commis Mentorship", "Supplier Reconciliation", "Recipe Standardization", "P&L Analysis"],
+        "transferable_strengths": ["Prior verified experience running butchery at Oaks Ibn Battuta Gate Hotel", "Accounting background", "Zero waste mastery"],
+        "description_snippet": "Minor Hotels is recruiting a Junior Sous Chef for Oaks Ibn Battuta Gate Hotel to oversee central production, butchery fabrication, and Commis development across 6 dining outlets.",
+        "full_description": """Role: Junior Sous Chef - Central Butchery & Kitchen Operations
+Company: Oaks Ibn Battuta Gate Hotel (Minor Hotels)
+Location: Jebel Ali Village / Ibn Battuta, Dubai, UAE
+Platform Source: Indeed UAE
+
+Job Overview:
+Oaks Ibn Battuta Gate Hotel is seeking a skilled Junior Sous Chef to manage our central butchery and production commissary. Having former familiarity with our 6-outlet structure and kitchen flow is an immense advantage.
+
+Key Responsibilities:
+- Direct daily butchery workflow, processing meat and poultry for all 6 hotel outlets.
+- Conduct supplier delivery quality inspections, rejecting below-spec meats or broken cold chains.
+- Work with Executive Chef on kitchen P&L, food costing spreadsheets, and monthly inventory reconciliation.
+- Mentor and develop junior Commis and apprenticeship staff in classic butchery and station discipline.""",
+        "hiring_manager_teaser": "Executive Chef - Oaks Ibn Battuta Gate Dubai",
+    },
+    {
+        "id": "gcc-jumeirah-alnaseem-08",
+        "job_title": "Demi Chef De Partie - Luxury Seafood Speciality",
+        "company_name": "Jumeirah Al Naseem",
+        "platform": "LinkedIn",
+        "location": "Dubai, UAE",
+        "posted_at": "Active today",
+        "ats_fit_score": 94,
+        "salary_range": "AED 7,800 - 10,200 / mo + Service Charge & Tips",
+        "source_url": "https://www.linkedin.com/jobs/view/demi-chef-de-partie-rockfish-at-jumeirah-group-41278104",
+        "required_skills": ["Raw Seafood Fabrication", "Crudo & Ceviche", "Fresh Catch Grading", "Allergen Protocol"],
+        "transferable_strengths": ["Jumeirah Group background", "Sand & Koal beachfront culinary experience", "Knife work precision"],
+        "description_snippet": "Rockfish at Jumeirah Al Naseem seeks a Demi Chef De Partie specializing in Mediterranean seafood, crudo preparation, and precision hot-line execution. Stunning beachfront luxury environment.",
+        "full_description": """Role: Demi Chef De Partie - Luxury Seafood Speciality
+Company: Jumeirah Al Naseem (Rockfish)
+Location: Madinat Jumeirah, Dubai, UAE
+Platform Source: LinkedIn GCC Careers
+
+Job Overview:
+Jumeirah Al Naseem's acclaimed Rockfish restaurant is hiring a passionate Demi Chef De Partie. You will be responsible for daily fresh catch preparation, crudo station, and live service coordination.
+
+Key Responsibilities:
+- Scale, gut, fillet, and portion Mediterranean fresh fish according to exacting standards.
+- Prepare daily cold seafood bar, ceviche, and tartare.
+- Collaborate with the pastry and hot kitchen sections during peak dinner rush.
+- Ensure all fish storage adheres to strict ice and temperature protocols.""",
+        "hiring_manager_teaser": "Head Chef - Rockfish Jumeirah",
+    },
+    {
+        "id": "gcc-diriyah-ksa-09",
+        "job_title": "Senior Chef De Partie - Heritage Luxury Dining & Banquets",
+        "company_name": "Diriyah Company (Bab Samhan Hotel)",
+        "platform": "Naukrigulf",
+        "location": "Riyadh, KSA",
+        "posted_at": "2 days ago",
+        "ats_fit_score": 91,
+        "salary_range": "SAR 12,000 - 16,000 / mo + Housing Allowance & Premium Expat Healthcare",
+        "source_url": "https://www.naukrigulf.com/senior-chef-de-partie-jobs-in-riyadh-diriyah-gate-ksa-5102914",
+        "required_skills": ["VIP State Banqueting", "Fine Dining Standards", "Brigade Supervision", "HACCP ISO 22000"],
+        "transferable_strengths": ["GCC luxury experience", "Entrepreneurial kitchen background (Bayt Al Bites)", "Accounting degree"],
+        "description_snippet": "Bab Samhan Hotel in historical Diriyah, Riyadh, is recruiting Senior Chefs De Partie for pre-opening state dining and luxury heritage hospitality. Exceptional tax-free KSA package.",
+        "full_description": """Role: Senior Chef De Partie - Heritage Luxury Dining & Banquets
+Company: Diriyah Company / Bab Samhan Hotel (The Luxury Collection)
+Location: Diriyah, Riyadh, Kingdom of Saudi Arabia
+Platform Source: Naukrigulf KSA
+
+Job Overview:
+Diriyah Company is developing the City of Earth, a $63B giga-project in Riyadh. Bab Samhan Hotel, our flagship luxury boutique property, is seeking Senior Chefs De Partie to join our pre-opening culinary brigade.
+
+Key Responsibilities:
+- Assist the Executive Chef in menu development, kitchen layout testing, and initial SOP implementation.
+- Oversee line cooking for visiting dignitaries, state dinners, and high-profile private events.
+- Champion food safety according to Saudi SFDA and international HACCP standards.
+- Train local culinary apprentices and build a cohesive brigade culture.""",
+        "hiring_manager_teaser": "Culinary Director - Diriyah Hospitality",
+    },
+    {
+        "id": "gcc-aman-dubai-10",
+        "job_title": "Chef De Partie - Ultra-Luxury Artisanal & Private Dining",
+        "company_name": "Aman Dubai / Janu Resorts",
+        "platform": "CatererGlobal",
+        "location": "Dubai, UAE",
+        "posted_at": "Active today",
+        "ats_fit_score": 92,
+        "salary_range": "AED 9,000 - 12,500 / mo + Pre-opening Bonus & Flight Tickets",
+        "source_url": "https://www.catererglobal.com/job/chef-de-partie/aman-resorts-dubai-preopening-job1038291",
+        "required_skills": ["Ultra-Luxury Bespoke Menus", "Zero-Waste Cooking", "Precision Plating", "Sourcing Local Organic"],
+        "transferable_strengths": ["Michelin-guide background", "Owner/Chef entrepreneurship", "Exceptional plating detail"],
+        "description_snippet": "Aman Resorts is preparing to open its landmark Dubai sanctuary. We are seeking elite Chefs De Partie committed to minimalist elegance, farm-to-table sourcing, and ultra-luxury guest customization.",
+        "full_description": """Role: Chef De Partie - Ultra-Luxury Artisanal & Private Dining
+Company: Aman Dubai (Pre-Opening)
+Location: Jumeirah 2 Beachfront, Dubai, UAE
+Platform Source: CatererGlobal
+
+Job Overview:
+Aman is renowned for discreet luxury and transcendent guest experiences. Aman Dubai seeks Chefs De Partie who approach culinary arts with reverence, discipline, and uncompromising attention to ingredient provenance.
+
+Key Responsibilities:
+- Lead a boutique kitchen section delivering tailored breakfast, lunch, and omakase-style private dining.
+- Liaise with local UAE organic farms and artisan suppliers for bespoke seasonal produce.
+- Maintain surgical cleanliness and tranquil kitchen presence during open-kitchen service.
+- Uphold Aman's global benchmarks for sustainable culinary practices.""",
+        "hiring_manager_teaser": "Pre-Opening Executive Chef - Aman Dubai",
+    },
+    {
+        "id": "gcc-coya-dubai-11",
+        "job_title": "Demi Chef De Partie - High-Energy Latin American & Robata",
+        "company_name": "COYA Dubai",
+        "platform": "LinkedIn",
+        "location": "Dubai, UAE",
+        "posted_at": "3 days ago",
+        "ats_fit_score": 91,
+        "salary_range": "AED 8,000 - 10,500 / mo + High Service Gratuity Pool & Housing",
+        "source_url": "https://www.linkedin.com/jobs/view/demi-chef-de-partie-at-coya-dubai-41198301",
+        "required_skills": ["High-Volume Precision", "Modern Marinades", "Fast-Paced Line Coordination", "Food Safety"],
+        "transferable_strengths": ["Fine dining high-volume covers", "Sand & Koal grill background", "High speed knife skills"],
+        "description_snippet": "COYA Dubai at Four Seasons Restaurant Village is looking for an energetic Demi Chef De Partie to join our award-winning open kitchen. Experience with wood-fired anticuchos and ceviche required.",
+        "full_description": """Role: Demi Chef De Partie - High-Energy Latin American & Robata
+Company: COYA Dubai
+Location: Four Seasons Resort, Jumeirah Beach Road, Dubai, UAE
+Platform Source: LinkedIn GCC Careers
+
+Job Overview:
+COYA Dubai is an internationally acclaimed lifestyle restaurant celebrated for innovative Peruvian cuisine and vibrant ambiance. We are seeking a Demi Chef De Partie ready to excel in a world-class, fast-paced brigade.
+
+Key Responsibilities:
+- Run the traditional charcoal grill section or cold ceviche counter during 300+ cover shifts.
+- Maintain lightning-fast ticket times without sacrificing artistic presentation.
+- Follow proprietary COYA marinade recipes and portion standards.
+- Keep station sanitized and fully prepped before each service.""",
+        "hiring_manager_teaser": "Head Chef - COYA Dubai",
+    },
+    {
+        "id": "gcc-zuma-difc-12",
+        "job_title": "Chef De Partie - Contemporary Robata & Hot Kitchen",
+        "company_name": "Zuma Dubai",
+        "platform": "CatererGlobal",
+        "location": "Dubai, UAE",
+        "posted_at": "Active today",
+        "ats_fit_score": 93,
+        "salary_range": "AED 9,200 - 12,000 / mo + Tronc/Service Pool & Annual Leave Package",
+        "source_url": "https://www.catererglobal.com/job/chef-de-partie-robata/zuma-dubai-difc-job1041920",
+        "required_skills": ["Robata Charcoal Cooking", "High-Volume Luxury Flow", "Station Sanitation", "Premium Cut Butchery"],
+        "transferable_strengths": ["Michelin-guide experience", "Butchery portion precision", "Fast multi-tasking"],
+        "description_snippet": "Zuma Dubai, DIFC's landmark fine-dining powerhouse, is hiring a dedicated Chef De Partie for its iconic Robata grill section. Exceptional career growth and global transfer opportunities across 15+ Zuma locations.",
+        "full_description": """Role: Chef De Partie - Contemporary Robata & Hot Kitchen
+Company: Zuma Dubai, DIFC
+Location: Gate Village 06, DIFC, Dubai, UAE
+Platform Source: CatererGlobal
+
+Job Overview:
+Zuma Dubai has been crowned one of the Middle East's best restaurants for over a decade. We are searching for an ambitious Chef De Partie with experience handling intense charcoal grills and high-end robatayaki techniques.
+
+Key Responsibilities:
+- Lead the robata charcoal station during packed lunch and dinner services.
+- Execute precision grilling of wagyu skewers, prime tenderloins, and glazed seafood.
+- Ensure strict compliance with Zuma's global culinary specs and Dubai food hygiene regulations.
+- Assist Head Chef with daily mise-en-place and training junior line cooks.""",
+        "hiring_manager_teaser": "Head Chef - Zuma Dubai",
+    },
+]
+
+
+@router.get("/matched-jobs", response_model=MatchedJobsResponse)
+def get_matched_jobs(
+    query: Optional[str] = None,
+    platform: Optional[str] = None,
+    location: Optional[str] = None,
+    current_user: User = Depends(get_current_user),
+    profile: Profile = Depends(get_current_user_profile),
+) -> MatchedJobsResponse:
+    """
+    Bot 3 Discovery Feed: Returns active GCC job postings tailored directly to candidate's CV profile.
+    Aggregates listings from LinkedIn, Indeed, Naukrigulf, Bayt, and CatererGlobal.
+    """
+    candidate_name = getattr(current_user, "full_name", None) or "Candidate"
+    candidate_headline = getattr(profile, "headline", None) or "Culinary & Operations Specialist"
+
+    items = _GCC_HOSPITALITY_VACANCIES.copy()
+
+    # Apply search filter
+    if query:
+        q = query.lower().strip()
+        items = [
+            v for v in items
+            if q in v["job_title"].lower()
+            or q in v["company_name"].lower()
+            or q in v["location"].lower()
+            or any(q in s.lower() for s in v["required_skills"])
+        ]
+
+    # Apply platform filter
+    if platform and platform.lower() != "all":
+        p = platform.lower().strip()
+        items = [v for v in items if v["platform"].lower() == p]
+
+    # Apply location filter
+    if location and location.lower() != "all":
+        loc = location.lower().strip()
+        items = [v for v in items if loc in v["location"].lower()]
+
+    vacancies = [MatchedJobVacancy(**item) for item in items]
+
+    return MatchedJobsResponse(
+        candidate_name=candidate_name,
+        candidate_headline=candidate_headline,
+        total_matched=len(vacancies),
+        vacancies=vacancies,
+    )

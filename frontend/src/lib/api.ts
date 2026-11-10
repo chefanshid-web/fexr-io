@@ -17,6 +17,7 @@ export type PaymentProvider = "stripe" | "tap";
 export interface UserResponse {
   id: string;
   email: string;
+  full_name?: string;
   credits: number;
   vacancy_credits?: number;
   contact_credits?: number;
@@ -227,6 +228,7 @@ export interface CheckoutResponse {
 export interface AdminUserItem {
   id: string;
   email: string;
+  full_name?: string;
   credits: number;
   is_admin: boolean;
   subscription_tier: string;
@@ -245,6 +247,31 @@ export interface AuthResponse {
   token_type?: string;
   expires_in_minutes?: number;
   is_admin?: boolean;
+}
+
+
+export interface MatchedJobVacancy {
+  id: string;
+  job_title: string;
+  company_name: string;
+  platform: string;
+  location: string;
+  posted_at: string;
+  ats_fit_score: number;
+  salary_range?: string;
+  source_url: string;
+  required_skills: string[];
+  transferable_strengths: string[];
+  description_snippet: string;
+  full_description: string;
+  hiring_manager_teaser?: string;
+}
+
+export interface MatchedJobsResponse {
+  candidate_name: string;
+  candidate_headline: string;
+  total_matched: number;
+  vacancies: MatchedJobVacancy[];
 }
 
 class ApiClient {
@@ -726,6 +753,19 @@ class ApiClient {
         body: JSON.stringify(payload),
       }
     );
+  }
+
+  async getMatchedJobs(params?: {
+    query?: string;
+    platform?: string;
+    location?: string;
+  }): Promise<MatchedJobsResponse> {
+    const searchParams = new URLSearchParams();
+    if (params?.query) searchParams.set("query", params.query);
+    if (params?.platform) searchParams.set("platform", params.platform);
+    if (params?.location) searchParams.set("location", params.location);
+    const qs = searchParams.toString();
+    return this.request<MatchedJobsResponse>(`/applications/matched-jobs${qs ? `?${qs}` : ""}`);
   }
 }
 

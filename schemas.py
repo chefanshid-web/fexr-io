@@ -367,3 +367,31 @@ class SimulationReplyResponse(BaseModel):
     application_id: str
 
 
+
+
+# ==============================================================================
+# GCC MATCHED VACANCIES DISCOVERY SCHEMAS (Bot 3 CV-Aligned Feed)
+# ==============================================================================
+
+class MatchedJobVacancy(BaseModel):
+    id: str
+    job_title: str
+    company_name: str
+    platform: str  # LinkedIn | Indeed | Naukrigulf | Bayt | CatererGlobal
+    location: str
+    posted_at: str
+    ats_fit_score: int
+    salary_range: Optional[str] = None
+    source_url: str
+    required_skills: List[str] = Field(default_factory=list)
+    transferable_strengths: List[str] = Field(default_factory=list)
+    description_snippet: str
+    full_description: str
+    hiring_manager_teaser: Optional[str] = None
+
+
+class MatchedJobsResponse(BaseModel):
+    candidate_name: str
+    candidate_headline: str
+    total_matched: int
+    vacancies: List[MatchedJobVacancy]
