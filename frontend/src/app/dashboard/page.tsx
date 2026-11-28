@@ -11,6 +11,7 @@ import Logo from "@/components/Logo";
 import {
   api,
   ApplicationDetail,
+  DiscoveryGenerateResponse,
   HunterJob,
   JobApplication,
   MatchedJobVacancy,
@@ -72,6 +73,7 @@ export default function DashboardPage() {
 
   // Modals
   const [showPaymentModal, setShowPaymentModal] = useState(false);
+  const [paymentModalTier, setPaymentModalTier] = useState<string>("tier_single_unlock_10");
   const [showSupportModal, setShowSupportModal] = useState(false);
 
   // Job Form state
@@ -81,6 +83,7 @@ export default function DashboardPage() {
   const [hunterJobs, setHunterJobs] = useState<HunterJob[]>([]);
   const [searchingJobs, setSearchingJobs] = useState(false);
   const [generatingJobId, setGeneratingJobId] = useState<string | null>(null);
+  const [unlockedHunterApps, setUnlockedHunterApps] = useState<Record<string, DiscoveryGenerateResponse>>({});
 
   const [jdText, setJdText] = useState("");
   const [jobTitle, setJobTitle] = useState("");
@@ -251,46 +254,57 @@ export default function DashboardPage() {
     }
   };
 
-  const handleGenerateApplication = async (job: HunterJob) => {
+  const handleGenerateApplication = async (job: HunterJob, cardIndex?: number) => {
     setError("");
-    if (!hasSub && vacancyCreditsLeft < 1) {
+    const isFirstFree = !isAdmin && (user?.free_unlocks_used ?? 0) === 0;
+    if (!isAdmin && !hasSub && !isFirstFree && vacancyCreditsLeft < 10) {
+      setPaymentModalTier("tier_single_unlock_10");
       setShowPaymentModal(true);
-      setError("You need at least 1 Vacancy Credit (5 AED) to generate an application package. Please top up below.");
+      setError("Your 1st free application has been used. Unlock this package for 10 AED (+ 1.50 AED fee) or top up your wallet.");
       return;
     }
 
-    const jobKey = job.job_url || `${job.company_name}-${job.job_title}`;
+    const jobKey = `${job.company_name}-${job.job_title}-${cardIndex ?? 0}`;
     setGeneratingJobId(jobKey);
 
     try {
-      const newApp = await api.analyzeJob({
+      const res = await api.generateApplicationFromDiscovery({
         job_title: job.job_title,
-        company: job.company_name,
-        jd_text: job.job_description,
-        source_url: job.job_url || "",
+        company_name: job.company_name,
+        job_description: job.job_description || "",
+        source_url: job.job_url || job.apply_url || null,
+        publisher: job.publisher || null,
+        location: job.location || null,
+        add_manager: false,
       });
 
-      setApplications((prev) => [newApp, ...prev]);
-
-      try {
-        await api.prepareApplication(newApp.id);
-        setApplications((prev) =>
-          prev.map((a) => (a.id === newApp.id ? { ...a, status: "preparing" } : a))
-        );
-      } catch (prepErr) {
-        console.warn("Auto-prep error:", prepErr);
+      if (res.payment_required) {
+        setPaymentModalTier("tier_single_unlock_10");
+        setShowPaymentModal(true);
+        setError(res.message || "Unlock payment required (10 AED + 1.50 AED gateway fee).");
+        return;
       }
 
-      setAppliedJobToast(
-        `⚡ Application package initiated for ${job.job_title} at ${job.company_name}! Bot 3 analyzed match and Bot 4 is synthesizing your tailored ATS CV, STAR cover letter & interview pack.`
-      );
-      setTimeout(() => setAppliedJobToast(null), 8000);
+      setUnlockedHunterApps((prev) => ({
+        ...prev,
+        [jobKey]: res,
+      }));
 
-      const me = await api.getMe();
-      setUser(me);
+      setAppliedJobToast(
+        res.message ||
+          `Tailored application package ready for ${job.job_title} at ${job.company_name}! Your ATS CV, STAR Cover Letter, and Prep Pack have been generated and emailed.`
+      );
+      setTimeout(() => setAppliedJobToast(null), 9000);
+
+      const [updatedApps, me] = await Promise.all([
+        api.listApplications().catch(() => null),
+        api.getMe().catch(() => null),
+      ]);
+      if (updatedApps) setApplications(updatedApps);
+      if (me) setUser(me);
       triggerWalletPulse();
     } catch (err: any) {
-      let msg = "Failed to generate application. Please check your credit balance or try again.";
+      let msg = "Failed to generate application package. Please try again.";
       if (err instanceof Error) msg = err.message;
       else if (typeof err === "string") msg = err;
       else if (err && typeof err === "object") msg = err.message || err.detail || JSON.stringify(err);
@@ -548,7 +562,9 @@ export default function DashboardPage() {
   };
 
   const isAdmin = Boolean(
-    user?.is_admin || (user?.email && (user.email.startsWith("admin") || user.email.endsWith("@fexr.io")))
+    user?.is_admin ||
+      user?.role === "admin" ||
+      (user?.email && (user.email.startsWith("admin") || user.email.endsWith("@fexr.io")))
   );
 
   const vacancyCreditsLeft = user?.vacancy_credits ?? user?.credits ?? 0;
@@ -828,8 +844,29 @@ export default function DashboardPage() {
               ) : (
                 <div className="grid grid-cols-1 gap-4">
                   {hunterJobs.map((job, idx) => {
-                    const jobKey = job.job_url || `${job.company_name}-${job.job_title}-${idx}`;
+                    const jobKey = `${job.company_name}-${job.job_title}-${idx}`;
                     const isGenerating = generatingJobId === jobKey;
+                    const sessionUnlocked = unlockedHunterApps[jobKey];
+                    const existingUnlockedApp = applications.find(
+                      (a) =>
+                        a.is_unlocked &&
+                        a.job_posting?.company_name?.toLowerCase() === job.company_name.toLowerCase() &&
+                        a.job_posting?.job_title?.toLowerCase() === job.job_title.toLowerCase()
+                    );
+                    const activeAppId = sessionUnlocked?.application_id || existingUnlockedApp?.id;
+                    const resolvedApplyUrl =
+                      sessionUnlocked?.apply_url ||
+                      existingUnlockedApp?.apply_url ||
+                      existingUnlockedApp?.job_posting?.source_url ||
+                      job.apply_url ||
+                      job.job_url ||
+                      `https://www.linkedin.com/jobs/search/?keywords=${encodeURIComponent(`${job.job_title} ${job.company_name}`)}`;
+                    const isCardUnlocked = Boolean(sessionUnlocked?.is_unlocked || existingUnlockedApp?.is_unlocked);
+                    const cardFitScore = sessionUnlocked?.fit_score || existingUnlockedApp?.fit_score || 90;
+                    const hasMgrUnlocked = Boolean(
+                      sessionUnlocked?.has_manager_addon || existingUnlockedApp?.has_unlocked_manager
+                    );
+
                     const publisherLower = (job.publisher || "").toLowerCase();
                     const publisherBadge =
                       publisherLower.includes("linkedin")
@@ -843,7 +880,11 @@ export default function DashboardPage() {
                     return (
                       <div
                         key={jobKey}
-                        className="bg-white p-6 rounded-3xl border border-gray-200 shadow-xs hover:border-blue-400 hover:shadow-md transition-all space-y-4"
+                        className={`bg-white p-6 rounded-3xl border shadow-xs hover:shadow-md transition-all space-y-4 ${
+                          isCardUnlocked
+                            ? "border-emerald-300 ring-1 ring-emerald-100"
+                            : "border-gray-200 hover:border-blue-400"
+                        }`}
                       >
                         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                           <div className="space-y-1">
@@ -852,22 +893,32 @@ export default function DashboardPage() {
                                 via {job.publisher || "Web"}
                               </span>
                               <span className="text-xs font-bold text-gray-600">
-                                🏢 {job.company_name}
+                                {job.company_name}
                               </span>
+                              {job.posted_date && (
+                                <span className="text-[11px] text-gray-400 font-medium">
+                                  • {job.posted_date}
+                                </span>
+                              )}
+                              {isCardUnlocked && (
+                                <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                  Unlocked • {cardFitScore}% ATS Match
+                                </span>
+                              )}
                             </div>
                             <h4 className="text-base font-extrabold text-gray-900 tracking-tight">
                               {job.job_title}
                             </h4>
                           </div>
 
-                          {job.job_url && (
+                          {isCardUnlocked && resolvedApplyUrl && (
                             <a
-                              href={job.job_url}
+                              href={resolvedApplyUrl}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="text-xs text-blue-600 hover:text-blue-800 font-bold inline-flex items-center gap-1 hover:underline shrink-0"
+                              className="text-xs bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 rounded-xl font-bold inline-flex items-center gap-1.5 shadow-xs shrink-0 transition-all"
                             >
-                              <span>View Original Post</span>
+                              <span>Apply on Company Portal</span>
                               <span>↗</span>
                             </a>
                           )}
@@ -879,30 +930,74 @@ export default function DashboardPage() {
                           </p>
                         )}
 
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-gray-100">
-                          <div className="text-[11px] text-gray-500 font-medium">
-                            <span>Tailored ATS CV + STAR Cover Letter + Interview Pack + Line Manager Brief</span>
-                          </div>
+                        {isCardUnlocked && activeAppId ? (
+                          <div className="pt-3 border-t border-emerald-100 space-y-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => handleDownloadPdf(activeAppId, "cv")}
+                                  disabled={Boolean(downloadingPdf)}
+                                  className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-800 rounded-xl text-xs font-bold transition-all cursor-pointer"
+                                >
+                                  {downloadingPdf === "cv" ? "Downloading CV..." : "Download ATS CV (PDF)"}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDownloadPdf(activeAppId, "cover_letter")}
+                                  disabled={Boolean(downloadingPdf)}
+                                  className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-800 rounded-xl text-xs font-bold transition-all cursor-pointer"
+                                >
+                                  {downloadingPdf === "cover_letter" ? "Downloading..." : "Download Cover Letter (PDF)"}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => viewDetail(activeAppId)}
+                                  className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all cursor-pointer"
+                                >
+                                  View Full Package
+                                </button>
+                              </div>
 
-                          <button
-                            type="button"
-                            disabled={isGenerating}
-                            onClick={() => handleGenerateApplication(job)}
-                            className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:bg-blue-300 text-white rounded-xl text-xs font-bold shadow-xs hover:scale-105 active:scale-95 transition-all flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
-                          >
-                            {isGenerating ? (
-                              <>
-                                <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                                <span>Generating Application...</span>
-                              </>
-                            ) : (
-                              <>
-                                <span>⚡ Generate Application (5 AED)</span>
-                                <span className="text-[10px] opacity-80">({hasSub ? "Unlimited" : "1 Credit"})</span>
-                              </>
-                            )}
-                          </button>
-                        </div>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await viewDetail(activeAppId);
+                                  setActiveAssetTab("direct_contact");
+                                }}
+                                className="px-3.5 py-1.5 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-bold transition-all cursor-pointer"
+                              >
+                                {hasMgrUnlocked
+                                  ? "View Line Manager"
+                                  : isAdmin
+                                  ? "Unlock Line Manager (Free for Admin)"
+                                  : "Unlock Line Manager (10 AED)"}
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-gray-100">
+                            <div className="text-[11px] text-gray-500 font-medium">
+                              <span>Tailored ATS CV + STAR Cover Letter + Interview Pack + Direct Apply Link</span>
+                            </div>
+
+                            <button
+                              type="button"
+                              disabled={isGenerating}
+                              onClick={() => handleGenerateApplication(job, idx)}
+                              className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:bg-blue-300 text-white rounded-xl text-xs font-bold shadow-xs hover:scale-105 active:scale-95 transition-all flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
+                            >
+                              {isGenerating ? (
+                                <>
+                                  <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                                  <span>Generating Tailored Application...</span>
+                                </>
+                              ) : (
+                                <span>Generate Application</span>
+                              )}
+                            </button>
+                          </div>
+                        )}
                       </div>
                     );
                   })}
@@ -1170,7 +1265,7 @@ export default function DashboardPage() {
                   <span>👔</span> Line Manager
                   {!selectedApp.has_unlocked_manager && !managerUnlocked && (
                     <span className="text-[10px] bg-purple-100 text-purple-700 px-1.5 py-0.5 rounded font-bold uppercase ml-1">
-                      {contactCreditsLeft > 0 ? "1 Contact" : "5 AED"}
+                      {isAdmin ? "Free" : contactCreditsLeft > 0 ? "1 Contact" : "10 AED"}
                     </span>
                   )}
                 </button>
@@ -1376,7 +1471,7 @@ export default function DashboardPage() {
                             </>
                           ) : (
                             <span>
-                              🔒 Unlock Details ({contactCreditsLeft > 0 ? "1 Contact Credit" : "5 AED"})
+                              Unlock Details ({isAdmin ? "Free for Admin" : contactCreditsLeft > 0 ? "1 Contact Credit" : "10 AED"})
                             </span>
                           )}
                         </button>
@@ -1847,7 +1942,8 @@ ${user?.email || "Candidate"}`;
       <PaymentModal
         isOpen={showPaymentModal}
         onClose={() => setShowPaymentModal(false)}
-        title="Add Funds to Fexr.io Wallet"
+        defaultTier={paymentModalTier}
+        title="Unlock Application or Add Funds"
         onSuccess={() => {
           api.getMe().then((u) => {
             setUser(u);

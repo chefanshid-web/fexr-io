@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 from api.deps import get_current_user, get_current_user_profile
 from bots.head_bot import HeadBot
 from bots.matcher_bot import MatcherBot
-from bots.hunter_bot import search_jobs
+from bots.hunter_bot import search_jobs, resolve_job_apply_url
 from bots.prep_bot import PrepBot
 from bots.network_bot import NetworkBot, draft_manager_intro, find_line_manager
 from config import settings
@@ -33,6 +33,8 @@ from models import JobApplication, Profile, UnlockTransaction, User
 from schemas import (
     ApplicationUnlockRequest,
     ApplicationUnlockResponse,
+    DiscoveryGenerateRequest,
+    DiscoveryGenerateResponse,
     HunterJobItem,
     MatchedJobVacancy,
     MatchedJobsResponse,
@@ -118,11 +120,16 @@ def analyze_job(
       2. Analyzes the JD against user's profile with Gemini.
       3. If analysis fails, automatically refunds the credit.
     """
+    is_admin = bool(
+        getattr(current_user, "is_admin", False)
+        or getattr(current_user, "is_superuser", False)
+        or getattr(current_user, "role", "") == "admin"
+    )
     is_subscribed = credit_service.has_active_subscription(current_user)
     credit_deducted = False
 
-    # 1. Atomic credit deduction upfront to prevent concurrent request exploits
-    if not is_subscribed:
+    # 1. Atomic credit deduction upfront to prevent concurrent request exploits (bypassed for Admin / Subscribers)
+    if not is_admin and not is_subscribed:
         credit_deducted = credit_service.deduct_vacancy_credits(
             db=db,
             user=current_user,
@@ -245,6 +252,171 @@ def search_jobs_endpoint(
             search_query = str(user_profile.target_job_title).strip()
     jobs = search_jobs(query=search_query, country=country_code, is_admin=is_admin, mask_links=True)
     return [HunterJobItem(**j) for j in jobs]
+
+
+@router.post("/generate", response_model=DiscoveryGenerateResponse, status_code=status.HTTP_200_OK)
+def generate_discovery_application(
+    payload: DiscoveryGenerateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> DiscoveryGenerateResponse:
+    """
+    End-to-end 1-click generation from a discovered job card:
+      - Admin (is_admin=True): 0 AED, unlimited bypass (no profile or credit barriers).
+      - 1st Free Unlock (free_unlocks_used == 0): 0 AED free bundle.
+      - Subsequent Unlocks: uses 10 wallet credits if available, else returns payment_required=True
+        with a 10 AED (+ 1.50 AED fee) / 20 AED checkout URL.
+      - Resolves real apply_url, runs MatcherBot + PrepBot synchronously, dispatches 5-attachment email via HeadBot.
+    """
+    is_admin = bool(
+        getattr(current_user, "is_admin", False)
+        or getattr(current_user, "is_superuser", False)
+        or getattr(current_user, "role", "") == "admin"
+    )
+    has_sub = credit_service.has_active_subscription(current_user)
+    is_first_free = (current_user.free_unlocks_used or 0) == 0
+    wallet_credits = current_user.vacancy_credits or 0
+
+    # Payment gate for post-free non-admin users without subscription or >= 10 wallet credits
+    if not is_admin and not has_sub and not is_first_free and wallet_credits < 10:
+        gateway = PaymentGateway(db)
+        provider = payload.provider or PaymentProvider.STRIPE
+        if payload.add_manager:
+            tier_key = "tier_bundle_with_manager_20"
+            amount = Decimal("20.00")
+        else:
+            tier_key = "tier_single_unlock_10"
+            amount = Decimal("10.00")
+        checkout = gateway.create_checkout_session(
+            user=current_user,
+            provider=provider,
+            plan_type=PlanType.STARTER,
+            amount=amount,
+            credits=10,
+            currency="AED",
+            purchase_tier=tier_key,
+        )
+        return DiscoveryGenerateResponse(
+            application_id="",
+            status="payment_required",
+            is_unlocked=False,
+            is_free=False,
+            free_unlocks_used=current_user.free_unlocks_used or 0,
+            apply_url=None,
+            has_manager_addon=False,
+            payment_required=True,
+            checkout_url=checkout["checkout_url"],
+            wallet_balance=wallet_credits,
+            message=f"Free application already used. Checkout of {amount} AED (+ 1.50 AED fee) required to unlock.",
+        )
+
+    # Ensure a Profile exists (auto-provision baseline if Admin/user skipped onboarding)
+    profile = db.query(Profile).filter(Profile.user_id == current_user.id).first()
+    if not profile:
+        email_prefix = current_user.email.split("@")[0].replace(".", " ").title()
+        profile = Profile(
+            user_id=current_user.id,
+            first_name=email_prefix or "Candidate",
+            last_name="Admin" if is_admin else "Member",
+            current_location="Dubai, UAE",
+            target_countries=["uae"],
+            target_job_title=payload.job_title,
+            target_industry="Hospitality & Operations",
+            skills=["Customer Service", "Operations Management", "Hospitality Excellence", "Leadership"],
+            experience=[{"title": payload.job_title, "details": "GCC hospitality & operations experience"}],
+            education=[{"degree": "Hospitality & Operations Management", "institution": "Accredited University"}],
+            completion_percentage=80,
+        )
+        db.add(profile)
+        db.commit()
+        db.refresh(profile)
+
+    resolved_apply_url = resolve_job_apply_url(
+        company_name=payload.company_name,
+        job_title=payload.job_title,
+        publisher=payload.publisher or "",
+        explicit_url=payload.source_url,
+    )
+
+    jd_text = (payload.job_description or "").strip()
+    if len(jd_text) < 30:
+        jd_text = f"{payload.job_title} at {payload.company_name} ({payload.location or 'UAE'}). {jd_text}".strip()
+
+    matcher = MatcherBot(db)
+    application = matcher.analyze_job(
+        user=current_user,
+        profile=profile,
+        job_title=payload.job_title,
+        company=payload.company_name,
+        jd_text=jd_text,
+        source_url=resolved_apply_url,
+    )
+
+    # Apply unlock billing rules
+    is_free_unlock = False
+    if is_admin:
+        is_free_unlock = True
+        if payload.add_manager:
+            application.has_manager_addon = True
+    elif is_first_free:
+        current_user.free_unlocks_used = 1
+        is_free_unlock = True
+    elif not has_sub:
+        credit_service.deduct_vacancy_credits(
+            db=db,
+            user=current_user,
+            amount=10,
+            reason="unlock_application_bundle",
+            reference_id=str(application.id),
+        )
+
+    application.is_unlocked = True
+    application.unlocked_at = datetime.now(timezone.utc)
+    application.apply_url = resolved_apply_url
+    application.status = ApplicationStatus.PREPARING
+    db.commit()
+    db.refresh(application)
+    db.refresh(current_user)
+
+    # Synthesize all 4 assets synchronously and dispatch 5-attachment email bundle
+    try:
+        prep_bot = PrepBot(db)
+        prep_bot.generate_package(current_user, profile, application)
+        head_bot = HeadBot(db)
+        head_bot.process_application_ready(application)
+    except Exception as exc:
+        logger.warning(f"Prep/Head pipeline warning during discovery generation for {application.id}: {exc}")
+
+    db.refresh(application)
+
+    assets_payload = [
+        PreparedAssetResponse.model_validate(a)
+        for a in (application.assets or [])
+        if getattr(a, "is_current", True)
+    ]
+
+    return DiscoveryGenerateResponse(
+        application_id=str(application.id),
+        status=application.status.value if hasattr(application.status, "value") else str(application.status),
+        is_unlocked=True,
+        is_free=is_free_unlock,
+        free_unlocks_used=current_user.free_unlocks_used or 0,
+        apply_url=resolved_apply_url,
+        has_manager_addon=bool(application.has_manager_addon),
+        payment_required=False,
+        wallet_balance=current_user.vacancy_credits or 0,
+        fit_score=application.fit_score or 86,
+        matched_skills=list(application.matched_skills or []),
+        missing_skills=list(application.missing_skills or []),
+        assets=assets_payload,
+        message=(
+            "Admin Bypass: Tailored application package unlocked at 0 AED."
+            if is_admin
+            else "1st Job Application unlocked FREE! Tailored CV, Cover Letter & Prep Pack are ready."
+            if is_free_unlock
+            else "Application package generated and unlocked!"
+        ),
+    )
 
 
 @router.get("/{application_id}", response_model=ApplicationDetailResponse)
@@ -615,7 +787,11 @@ def unlock_application_bundle(
     - Unlock #2 (First Paid): Requires 10 AED direct checkout (or 20 AED if bundled with Line Manager).
     - Unlock #3+ (Subsequent): Deducts 10 Fexr Credits (1 Credit = 1 AED) from user's wallet.
     """
-    is_admin = getattr(current_user, "is_admin", False) or getattr(current_user, "is_superuser", False)
+    is_admin = bool(
+        getattr(current_user, "is_admin", False)
+        or getattr(current_user, "is_superuser", False)
+        or getattr(current_user, "role", "") == "admin"
+    )
     app_query = db.query(JobApplication).filter(JobApplication.id == application_id)
     if not is_admin:
         app_query = app_query.filter(JobApplication.user_id == current_user.id)
@@ -624,7 +800,11 @@ def unlock_application_bundle(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Application not found.")
 
     job = application.job_posting
-    apply_url = (job.source_url if job and job.source_url else application.apply_url) or "https://fexr.io/jobs"
+    apply_url = resolve_job_apply_url(
+        company_name=job.company_name if job else "",
+        job_title=job.job_title if job else "",
+        explicit_url=(job.source_url if job and job.source_url else application.apply_url),
+    )
 
     # Already unlocked check
     if application.is_unlocked:

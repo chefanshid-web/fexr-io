@@ -9,6 +9,7 @@ using the JSearch API (via RapidAPI).
 import logging
 import time
 from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import quote_plus
 import httpx
 
 from config import settings
@@ -22,12 +23,54 @@ GCC_COUNTRIES = ["ae", "sa", "qa", "kw", "bh", "om"]
 
 # 24-Hour Cache for JSearch results: (normalized_query, country_code) -> (timestamp, List[raw_job_dict])
 _JSEARCH_CACHE: Dict[Tuple[str, str], Tuple[float, List[Dict[str, Any]]]] = {}
+# Server-side URL registry so masked search cards can resolve their real portal URL upon unlock
+_JOB_URL_REGISTRY: Dict[Tuple[str, str], str] = {}
 CACHE_TTL_SECONDS = 24 * 3600  # 24 hours
 
 
 def clear_jsearch_cache() -> None:
     """Helper to invalidate or reset in-memory cache for testing or maintenance."""
     _JSEARCH_CACHE.clear()
+    _JOB_URL_REGISTRY.clear()
+
+
+def _register_job_url(company_name: str, job_title: str, real_url: str) -> None:
+    if company_name and job_title and real_url:
+        _JOB_URL_REGISTRY[(company_name.strip().lower(), job_title.strip().lower())] = real_url.strip()
+
+
+def resolve_job_apply_url(
+    company_name: str,
+    job_title: str,
+    publisher: str = "",
+    explicit_url: Optional[str] = None,
+) -> str:
+    """
+    Resolves the direct apply_url for a discovered job.
+    Uses explicit_url if valid, otherwise server-side _JOB_URL_REGISTRY,
+    otherwise generates a valid publisher portal job search URL.
+    """
+    if explicit_url and explicit_url.strip().startswith("http"):
+        return explicit_url.strip()
+
+    key = (company_name.strip().lower(), job_title.strip().lower())
+    if key in _JOB_URL_REGISTRY:
+        return _JOB_URL_REGISTRY[key]
+
+    # Partial company/title match in cached registry
+    for (c_name, j_title), url in _JOB_URL_REGISTRY.items():
+        if company_name.strip().lower() in c_name or job_title.strip().lower() in j_title:
+            return url
+
+    q = quote_plus(f"{job_title} {company_name}".strip())
+    pub_lower = (publisher or "").lower()
+    if "indeed" in pub_lower:
+        return f"https://ae.indeed.com/jobs?q={q}"
+    if "bayt" in pub_lower:
+        return f"https://www.bayt.com/en/uae/jobs/?keyword={q}"
+    if "catererglobal" in pub_lower:
+        return f"https://www.catererglobal.com/jobs/{quote_plus(job_title.strip())}"
+    return f"https://www.linkedin.com/jobs/search/?keywords={q}&location=United%20Arab%20Emirates"
 
 
 def _generate_fallback_jobs(query: str, country: str, mask_links: bool = True) -> List[Dict[str, Any]]:
@@ -107,6 +150,7 @@ def _generate_fallback_jobs(query: str, country: str, mask_links: bool = True) -
 
     for item in raw_list:
         real_url = item["job_url"]
+        _register_job_url(item["company_name"], item["job_title"], real_url)
         item["apply_url"] = None if mask_links else real_url
         item["job_url"] = None if mask_links else real_url
         item["is_unlocked"] = not mask_links
@@ -194,7 +238,8 @@ def search_jobs(
                 posted_at = item.get("job_posted_at_datetime_utc") or "Recently Posted"
                 loc = f"{item.get('job_city', '')}, {item.get('job_country', '')}".strip(", ") or "UAE"
 
-                # Store raw item for cache
+                # Store raw item for cache and register URL for post-unlock resolution
+                _register_job_url(company, title, real_url)
                 raw_cache_items.append({
                     "job_title": title,
                     "company_name": company,

@@ -267,6 +267,9 @@ class JobApplicationResponse(BaseModel):
     predicted_assessments: List[dict[str, Any]]
     line_manager_info: Optional[dict[str, Any]] = None
     has_unlocked_manager: bool = False
+    is_unlocked: bool = False
+    has_manager_addon: bool = False
+    apply_url: Optional[str] = None
     job_posting: Optional[JobPostingSummary] = None
     created_at: datetime
 
@@ -484,4 +487,33 @@ class ApplicationUnlockResponse(BaseModel):
 class TopUpRequest(BaseModel):
     tier: str = Field(..., description="topup_25, topup_50, tier_wallet_topup_25, tier_wallet_topup_50")
     provider: Optional[PaymentProvider] = PaymentProvider.STRIPE
+
+
+class DiscoveryGenerateRequest(BaseModel):
+    job_title: str = Field(..., min_length=1, max_length=255)
+    company_name: str = Field(..., min_length=1, max_length=255)
+    job_description: str = Field(default="", description="Job description snippet or full text")
+    source_url: Optional[str] = None
+    publisher: Optional[str] = None
+    location: Optional[str] = None
+    add_manager: bool = False
+    provider: Optional[PaymentProvider] = PaymentProvider.STRIPE
+
+
+class DiscoveryGenerateResponse(BaseModel):
+    application_id: str
+    status: str
+    is_unlocked: bool
+    is_free: bool = False
+    free_unlocks_used: int = 0
+    apply_url: Optional[str] = None
+    has_manager_addon: bool = False
+    payment_required: bool = False
+    checkout_url: Optional[str] = None
+    wallet_balance: int = 0
+    fit_score: int = 0
+    matched_skills: List[str] = Field(default_factory=list)
+    missing_skills: List[str] = Field(default_factory=list)
+    assets: List[PreparedAssetResponse] = Field(default_factory=list)
+    message: str
 

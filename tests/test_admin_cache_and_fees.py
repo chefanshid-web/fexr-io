@@ -144,3 +144,93 @@ def test_gateway_fee_passthrough_on_paid_checkouts(db_session, test_user):
         assert base_item["price_data"]["unit_amount"] == 1000  # 10.00 AED
         assert fee_item["price_data"]["unit_amount"] == 150   # 1.50 AED
         assert "Processing Fee" in fee_item["price_data"]["product_data"]["name"]
+
+
+def test_discovery_generate_for_admin_and_normal_user(client, db_session):
+    """
+    Verifies POST /api/v1/applications/generate:
+      - Admin (chefanshid@gmail.com) generates & unlocks at 0 AED even without onboarding profile
+      - Normal user's 1st unlock is 0 AED free with unlocked apply_url + all 4 assets
+      - Normal user's 2nd unlock with < 10 credits triggers payment_required checkout (10 AED + 1.50 fee)
+    """
+    from services.auth_service import create_access_token
+
+    # 1. Admin without prior onboarding profile
+    admin_user = User(
+        email="chefanshid@gmail.com",
+        role="admin",
+        free_unlocks_used=5,
+        vacancy_credits=0,
+        contact_credits=0,
+        is_active=True,
+    )
+    db_session.add(admin_user)
+    db_session.commit()
+    admin_headers = {"Authorization": f"Bearer {create_access_token(subject=str(admin_user.id))}"}
+
+    res_admin = client.post(
+        "/api/v1/applications/generate",
+        headers=admin_headers,
+        json={
+            "job_title": "Demi Chef De Partie",
+            "company_name": "Emirates Palace Mandarin Oriental",
+            "job_description": "Luxury grill and fine dining operations in Abu Dhabi.",
+            "publisher": "LinkedIn",
+        },
+    )
+    assert res_admin.status_code == 200, res_admin.text
+    d_admin = res_admin.json()
+    assert d_admin["is_unlocked"] is True
+    assert d_admin["is_free"] is True
+    assert d_admin["payment_required"] is False
+    assert d_admin["apply_url"] and d_admin["apply_url"].startswith("http")
+    assert d_admin["status"] == "package_ready"
+    assert len(d_admin["assets"]) == 4
+
+    # 2. Normal user: 1st unlock is FREE (0 AED), 2nd unlock triggers payment_required
+    normal_user = User(
+        email="joanne.test@gmail.com",
+        role="user",
+        free_unlocks_used=0,
+        vacancy_credits=0,
+        contact_credits=0,
+        is_active=True,
+    )
+    db_session.add(normal_user)
+    db_session.commit()
+    user_headers = {"Authorization": f"Bearer {create_access_token(subject=str(normal_user.id))}"}
+
+    res_u1 = client.post(
+        "/api/v1/applications/generate",
+        headers=user_headers,
+        json={
+            "job_title": "Barista / Hostess",
+            "company_name": "Emirates Palace Mandarin Oriental",
+            "job_description": "Front of house luxury guest service.",
+            "publisher": "LinkedIn",
+        },
+    )
+    assert res_u1.status_code == 200, res_u1.text
+    d_u1 = res_u1.json()
+    assert d_u1["is_unlocked"] is True
+    assert d_u1["is_free"] is True
+    assert d_u1["free_unlocks_used"] == 1
+    assert d_u1["apply_url"] and d_u1["apply_url"].startswith("http")
+    assert len(d_u1["assets"]) == 4
+
+    # 2nd attempt with 0 credits should require 10 AED checkout
+    res_u2 = client.post(
+        "/api/v1/applications/generate",
+        headers=user_headers,
+        json={
+            "job_title": "Hostess",
+            "company_name": "Burj Al Arab",
+            "job_description": "VIP guest greeting.",
+            "publisher": "Bayt",
+        },
+    )
+    assert res_u2.status_code == 200, res_u2.text
+    d_u2 = res_u2.json()
+    assert d_u2["payment_required"] is True
+    assert d_u2["is_unlocked"] is False
+    assert d_u2["checkout_url"]

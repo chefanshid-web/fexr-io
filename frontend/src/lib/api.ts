@@ -138,6 +138,7 @@ export interface JobApplication {
   } | null;
   has_unlocked_manager?: boolean;
   is_unlocked?: boolean;
+  has_manager_addon?: boolean;
   apply_url?: string | null;
   job_posting?: {
     job_title: string;
@@ -305,6 +306,35 @@ export interface MatchedJobsResponse {
   candidate_headline: string;
   total_matched: number;
   vacancies: MatchedJobVacancy[];
+}
+
+export interface DiscoveryGeneratePayload {
+  job_title: string;
+  company_name: string;
+  job_description?: string;
+  source_url?: string | null;
+  publisher?: string | null;
+  location?: string | null;
+  add_manager?: boolean;
+  provider?: "stripe" | "tap";
+}
+
+export interface DiscoveryGenerateResponse {
+  application_id: string;
+  status: string;
+  is_unlocked: boolean;
+  is_free: boolean;
+  free_unlocks_used: number;
+  apply_url?: string | null;
+  has_manager_addon: boolean;
+  payment_required: boolean;
+  checkout_url?: string | null;
+  wallet_balance: number;
+  fit_score: number;
+  matched_skills: string[];
+  missing_skills: string[];
+  assets: PreparedAsset[];
+  message: string;
 }
 
 export interface HunterJob {
@@ -821,6 +851,15 @@ class ApiClient {
         body: JSON.stringify(payload),
       }
     );
+  }
+
+  async generateApplicationFromDiscovery(
+    payload: DiscoveryGeneratePayload
+  ): Promise<DiscoveryGenerateResponse> {
+    return this.request<DiscoveryGenerateResponse>("/applications/generate", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
   }
 
   async searchJobs(query: string, country: string = "ae"): Promise<HunterJob[]> {

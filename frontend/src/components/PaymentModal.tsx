@@ -1,7 +1,7 @@
 // frontend/src/components/PaymentModal.tsx
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { api, PaymentProvider, PlanType } from "@/lib/api";
 
 export interface PricingTierConfig {
@@ -16,7 +16,29 @@ export interface PricingTierConfig {
   description: string;
 }
 
+export const GATEWAY_FEE_AED = 1.5;
+
 export const PRICING_TIERS_CLIENT: Record<string, PricingTierConfig> = {
+  tier_single_unlock_10: {
+    id: "tier_single_unlock_10",
+    name: "Single Job Unlock",
+    priceAed: 10,
+    plan_type: "starter",
+    vacancy_credits: 10,
+    contact_credits: 0,
+    description: "1 full application bundle (Tailored ATS CV, Cover Letter, Prep Pack & Direct Apply Link)",
+  },
+  tier_bundle_with_manager_20: {
+    id: "tier_bundle_with_manager_20",
+    name: "Job Unlock + UAE Line Manager Add-On",
+    priceAed: 20,
+    plan_type: "starter",
+    vacancy_credits: 10,
+    contact_credits: 1,
+    badge: "Best Value Bundle",
+    highlight: true,
+    description: "10 AED Job Unlock + 10 AED UAE Department Head LinkedIn, Email & Outreach Script",
+  },
   topup_25: {
     id: "topup_25",
     name: "Wallet Top-up (25 Credits)",
@@ -24,8 +46,8 @@ export const PRICING_TIERS_CLIENT: Record<string, PricingTierConfig> = {
     plan_type: "starter",
     vacancy_credits: 25,
     contact_credits: 0,
-    badge: "⚡ Zero Fee",
-    description: "25 AED (25 Credits) - Smooth spending with zero micro-swipe fees",
+    badge: "Save Processing Fees",
+    description: "25 AED (25 Credits) - Pay gateway fee once and unlock jobs smoothly",
   },
   topup_50: {
     id: "topup_50",
@@ -34,56 +56,8 @@ export const PRICING_TIERS_CLIENT: Record<string, PricingTierConfig> = {
     plan_type: "starter",
     vacancy_credits: 55,
     contact_credits: 0,
-    badge: "🎁 +5 Bonus Credits",
-    highlight: true,
-    description: "50 AED for 55 Credits (Save 10% on subsequent applications)",
-  },
-  tier_single_unlock_10: {
-    id: "tier_single_unlock_10",
-    name: "Single Job Unlock",
-    priceAed: 10,
-    plan_type: "starter",
-    vacancy_credits: 10,
-    contact_credits: 0,
-    description: "1 full application bundle (Tailored ATS CV, Cover Letter, Prep Pack & Direct Link)",
-  },
-  tier_bundle_with_manager_20: {
-    id: "tier_bundle_with_manager_20",
-    name: "Application + UAE Line Manager",
-    priceAed: 20,
-    plan_type: "starter",
-    vacancy_credits: 10,
-    contact_credits: 1,
-    badge: "🔥 Most Popular",
-    description: "Full application bundle + UAE Department Head LinkedIn & Cold Outreach script",
-  },
-  tier_vacancy_1: {
-    id: "tier_vacancy_1",
-    name: "1 Vacancy",
-    priceAed: 10,
-    plan_type: "starter",
-    vacancy_credits: 1,
-    contact_credits: 0,
-    description: "1 full AI application package (CV, Cover Letter, Prep Pack)",
-  },
-  tier_vacancy_5: {
-    id: "tier_vacancy_5",
-    name: "5 Vacancies",
-    priceAed: 25,
-    plan_type: "starter",
-    vacancy_credits: 5,
-    contact_credits: 0,
-    description: "5 AED / job application. Tailored for active job searches",
-  },
-  tier_vacancy_10: {
-    id: "tier_vacancy_10",
-    name: "10 Vacancies + Bonus",
-    priceAed: 49,
-    plan_type: "starter",
-    vacancy_credits: 10,
-    contact_credits: 10,
-    badge: "🎁 +10 Free Contacts",
-    description: "10 Vacancies + 10 Free Line Manager Unlocks (Save 50 AED)",
+    badge: "+5 Bonus Credits",
+    description: "50 AED for 55 Credits (Save 10% across subsequent applications)",
   },
   tier_unlimited: {
     id: "tier_unlimited",
@@ -92,17 +66,17 @@ export const PRICING_TIERS_CLIENT: Record<string, PricingTierConfig> = {
     plan_type: "pro_monthly",
     vacancy_credits: 0,
     contact_credits: 20,
-    badge: "⚡ Best Value",
-    description: "Unlimited job applications + 20 Manager Unlocks every month",
+    badge: "Pro Unlimited",
+    description: "Unlimited job applications + 20 Line Manager Unlocks every month",
   },
   tier_contact_1: {
     id: "tier_contact_1",
-    name: "1 Contact Unlock",
-    priceAed: 5,
+    name: "UAE Line Manager Add-On",
+    priceAed: 10,
     plan_type: "starter",
     vacancy_credits: 0,
     contact_credits: 1,
-    description: "Instant access to direct manager WhatsApp, Email & LinkedIn",
+    description: "Direct access to UAE Hiring Manager LinkedIn, Work Email & Outreach Script",
   },
 };
 
@@ -117,17 +91,24 @@ interface PaymentModalProps {
 export default function PaymentModal({
   isOpen,
   onClose,
-  defaultTier = "tier_vacancy_10",
-  title = "Top Up Your Career Co-Pilot",
+  defaultTier = "tier_single_unlock_10",
+  title = "Unlock Application or Add Wallet Credits",
   onSuccess,
 }: PaymentModalProps) {
   const [selectedTier, setSelectedTier] = useState<string>(defaultTier);
   const [loadingProvider, setLoadingProvider] = useState<PaymentProvider | null>(null);
   const [error, setError] = useState("");
 
+  useEffect(() => {
+    if (isOpen && defaultTier && PRICING_TIERS_CLIENT[defaultTier]) {
+      setSelectedTier(defaultTier);
+    }
+  }, [isOpen, defaultTier]);
+
   if (!isOpen) return null;
 
-  const currentTier = PRICING_TIERS_CLIENT[selectedTier] || PRICING_TIERS_CLIENT.tier_vacancy_10;
+  const currentTier = PRICING_TIERS_CLIENT[selectedTier] || PRICING_TIERS_CLIENT.tier_single_unlock_10;
+  const totalWithFee = (currentTier.priceAed + GATEWAY_FEE_AED).toFixed(2);
 
   const handleCheckout = async (provider: PaymentProvider) => {
     setError("");
@@ -217,7 +198,7 @@ export default function PaymentModal({
               })}
           </div>
 
-          {/* Quick Contact Unlock Single Option */}
+          {/* Quick Line Manager Add-On Option */}
           <div
             onClick={() => setSelectedTier("tier_contact_1")}
             className={`p-3 rounded-xl border-2 cursor-pointer transition-all flex items-center justify-between ${
@@ -228,31 +209,41 @@ export default function PaymentModal({
           >
             <div>
               <div className="text-xs font-bold text-gray-900 flex items-center gap-1.5">
-                <span>📇</span> 1 Line Manager Unlock Only
+                <span>UAE Line Manager Add-On Only</span>
               </div>
-              <p className="text-[10px] text-gray-500 mt-0.5">Single unlock for WhatsApp, Email & LinkedIn</p>
+              <p className="text-[10px] text-gray-500 mt-0.5">Direct unlock for Department Head LinkedIn, Email &amp; Outreach Script</p>
             </div>
-            <div className="text-sm font-black text-purple-600">5 AED</div>
+            <div className="text-sm font-black text-purple-600">+10 AED</div>
           </div>
         </div>
 
-        {/* Selected Tier Summary */}
-        <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 flex items-center justify-between text-xs">
-          <div>
-            <span className="text-gray-500">Total Due:</span>{" "}
-            <span className="font-extrabold text-gray-900 text-sm">{currentTier.priceAed} AED</span>
+        {/* Selected Tier Summary with 1.50 AED Gateway Fee */}
+        <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-1.5 text-xs">
+          <div className="flex items-center justify-between text-gray-600">
+            <span>Selected Package ({currentTier.name}):</span>
+            <span className="font-bold text-gray-900">{currentTier.priceAed.toFixed(2)} AED</span>
           </div>
-          <div className="text-gray-600 font-medium">
-            {currentTier.id === "tier_unlimited" ? (
-              <span>Unlimited Vacancies + 20 Contacts/mo</span>
-            ) : currentTier.id === "tier_contact_1" ? (
-              <span>1 Contact Credit</span>
-            ) : (
-              <span>
-                {currentTier.vacancy_credits} Vacancy Credits
-                {currentTier.contact_credits > 0 && ` + ${currentTier.contact_credits} Contacts`}
-              </span>
-            )}
+          <div className="flex items-center justify-between text-gray-500 text-[11px]">
+            <span>Payment Processing Fee:</span>
+            <span className="font-semibold">+{GATEWAY_FEE_AED.toFixed(2)} AED</span>
+          </div>
+          <div className="border-t border-slate-200 pt-1.5 flex items-center justify-between">
+            <div>
+              <span className="text-gray-700 font-bold">Total Due:</span>{" "}
+              <span className="font-extrabold text-gray-900 text-sm">{totalWithFee} AED</span>
+            </div>
+            <div className="text-gray-600 font-medium text-[11px]">
+              {currentTier.id === "tier_unlimited" ? (
+                <span>Unlimited Vacancies + 20 Contacts/mo</span>
+              ) : currentTier.id === "tier_contact_1" ? (
+                <span>1 Contact Credit</span>
+              ) : (
+                <span>
+                  {currentTier.vacancy_credits} Credits
+                  {currentTier.contact_credits > 0 && ` + ${currentTier.contact_credits} Line Manager`}
+                </span>
+              )}
+            </div>
           </div>
         </div>
 
@@ -265,13 +256,11 @@ export default function PaymentModal({
           >
             {loadingProvider === "stripe" ? (
               <>
-                <span className="inline-block animate-spin">⏳</span>
-                Connecting to Stripe...
+                <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                <span>Connecting to Stripe...</span>
               </>
             ) : (
-              <>
-                <span>💳</span> Pay {currentTier.priceAed} AED with Card (Visa / Mastercard)
-              </>
+              <span>Pay {totalWithFee} AED with Card (Visa / Mastercard)</span>
             )}
           </button>
 
@@ -282,13 +271,11 @@ export default function PaymentModal({
           >
             {loadingProvider === "tap" ? (
               <>
-                <span className="inline-block animate-spin">⏳</span>
-                Connecting to Tap Payments...
+                <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                <span>Connecting to Tap Payments...</span>
               </>
             ) : (
-              <>
-                <span>🇸🇦</span> Pay {currentTier.priceAed} AED via Tap (Apple Pay, Mada, KNET)
-              </>
+              <span>Pay {totalWithFee} AED via Tap (Apple Pay, Mada, KNET)</span>
             )}
           </button>
         </div>
