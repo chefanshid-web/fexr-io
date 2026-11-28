@@ -1,3 +1,10 @@
+databases:
+  - name: fexr-db
+    plan: free
+    region: oregon
+    databaseName: fexr_db
+    user: fexr_user
+
 services:
   - type: web
     name: fexr-api
@@ -19,7 +26,9 @@ services:
       - key: FRONTEND_URL
         sync: false
       - key: DATABASE_URL
-        sync: false
+        fromDatabase:
+          name: fexr-db
+          property: connectionString
       - key: REDIS_URL
         sync: false
       - key: SECRET_KEY
