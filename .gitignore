@@ -7,6 +7,12 @@ production_keys.env
 !.env.example
 !.env.production.example
 
+# Databases & Local Storage
+*.db
+*.db-*
+fexr_local.db
+*.sqlite*
+
 # Python
 __pycache__/
 *.py[cod]
