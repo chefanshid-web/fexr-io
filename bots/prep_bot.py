@@ -117,8 +117,9 @@ class PrepBot:
 
         prompt = (
             f"You are an expert ATS (Applicant Tracking System) resume writer and executive career strategist.\n"
-            f"Create a professional, highly ATS-optimized CV in clean Markdown format for candidate "
-            f"{profile.first_name} {profile.last_name} applying for the target role: {target_role}.\n\n"
+            f"Create a strictly text-only, single-column ATS-optimized CV in clean Markdown format for candidate "
+            f"{profile.first_name} {profile.last_name} applying for the target role: {target_role}.\n"
+            f"CRITICAL ATS RULE: Never include photos, image placeholders, icons, or complex tables. Use clean bullet points and standard section headers to guarantee 90%+ ATS parsing.\n\n"
             f"Target Job Title: {target_role}\n"
             f"Target Industry: {profile.target_industry or 'General'}\n"
             f"Target Company Type: {profile.target_company_type or 'Corporate'}\n"

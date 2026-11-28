@@ -318,6 +318,7 @@ def generate_cover_letter_pdf(
     candidate_name: str = "Candidate",
     target_role: str = "",
     target_company: str = "",
+    photo_data: Optional[str] = None,
 ) -> bytes:
     """Compiles the tailored STAR Cover Letter into a professional business letter PDF."""
     buf = io.BytesIO()
@@ -333,11 +334,36 @@ def generate_cover_letter_pdf(
     flowables = []
     styles = _get_styles()
 
-    # Letter Header
+    # Letter Header (with photo if available)
     header_title = Paragraph(f"<b>APPLICATION FOR {target_role.upper()}</b>", styles["CVName"])
     sub_title = Paragraph(f"Target Employer: <b>{target_company}</b>  |  Confidential Submission", styles["CVSubTitle"])
-    flowables.append(header_title)
-    flowables.append(sub_title)
+
+    photo_img = None
+    if photo_data:
+        try:
+            import base64
+            from reportlab.platypus import Image as RLImage
+            raw_b64 = photo_data.split(",")[-1] if "," in photo_data else photo_data
+            img_bytes = base64.b64decode(raw_b64)
+            img_io = io.BytesIO(img_bytes)
+            photo_img = RLImage(img_io, width=60, height=75)
+        except Exception as e:
+            logger.debug(f"Could not render photo in cover letter PDF: {e}")
+
+    if photo_img:
+        text_cell = [header_title, Spacer(1, 2), sub_title]
+        header_table = Table([[text_cell, photo_img]], colWidths=[letter[0] - 88 - 70, 70])
+        header_table.setStyle(TableStyle([
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("ALIGN", (1, 0), (1, 0), "RIGHT"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 0),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ]))
+        flowables.append(header_table)
+    else:
+        flowables.append(header_title)
+        flowables.append(sub_title)
     flowables.append(
         HRFlowable(
             width="100%",
@@ -506,6 +532,7 @@ def generate_asset_pdf(
     target_company: str = "Target Employer",
     candidate_name: str = "Candidate",
     ats_score: Optional[int] = 92,
+    photo_data: Optional[str] = None,
 ) -> bytes:
     """Universal dispatcher for generating a PDF from an asset type."""
     asset_lower = (asset_type or "").lower().strip()
@@ -523,6 +550,7 @@ def generate_asset_pdf(
             candidate_name=candidate_name,
             target_role=target_role,
             target_company=target_company,
+            photo_data=photo_data,
         )
     elif asset_lower in ("prep_pack", "preppack"):
         return generate_prep_pack_pdf(
