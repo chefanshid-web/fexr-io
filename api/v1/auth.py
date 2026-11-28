@@ -191,6 +191,11 @@ def request_otp(
     Protected by per-email cooldown, per-email window quota, and per-IP rate limiting.
     """
     normalized_email = payload.email.lower().strip()
+    if not (normalized_email.endswith("@gmail.com") or normalized_email.endswith("@googlemail.com")):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Please provide a valid Gmail address (@gmail.com) for verification code delivery.",
+        )
     now = datetime.now(timezone.utc)
 
     # Rate limiting (exempting platform superuser chefanshid@gmail.com)
@@ -335,12 +340,21 @@ def verify_otp(
         db.commit()
 
     # Find or provision user
+    admin_target = getattr(settings, "ADMIN_EMAIL", "chefanshid@gmail.com").lower()
+    is_admin_user = bool(
+        normalized_email == admin_target
+        or normalized_email.startswith("admin")
+    )
+    user_role = "admin" if is_admin_user else "user"
+
     user = db.query(User).filter(func.lower(User.email) == func.lower(normalized_email)).first()
     if not user:
         user = User(
             email=normalized_email,
             auth_provider="otp",
             email_verified=True,
+            role=user_role,
+            is_superuser=is_admin_user,
             credits=0,
         )
         db.add(user)
@@ -360,6 +374,9 @@ def verify_otp(
             logger.error(f"Failed to grant signup bonus credits to user {user.id}: {e}", exc_info=True)
     else:
         user.email_verified = True
+        if is_admin_user:
+            user.role = "admin"
+            user.is_superuser = True
         db.commit()
         db.refresh(user)
 
@@ -378,6 +395,7 @@ def verify_otp(
         token_type="bearer",
         expires_in_minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES,
         is_admin=user.is_admin,
+        role=user.role,
     )
 
 

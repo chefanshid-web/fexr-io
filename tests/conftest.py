@@ -18,11 +18,6 @@ from sqlalchemy.pool import StaticPool
 
 from sqlalchemy.dialects.sqlite.base import SQLiteTypeCompiler
 SQLiteTypeCompiler.visit_JSONB = lambda self, type_, **kw: "JSON"
-from database import get_db
-from main import app
-from models import Base, Profile, User
-from services.auth_service import create_access_token, get_password_hash
-
 # Use in-memory SQLite for tests (fast, isolated)
 SQLALCHEMY_DATABASE_URL = "sqlite:///:memory:"
 
@@ -31,7 +26,17 @@ engine = create_engine(
     connect_args={"check_same_thread": False},
     poolclass=StaticPool,
 )
+engine.dispose = lambda: None  # Keep in-memory SQLite alive across TestClient lifespan
 TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+
+import database
+database.engine = engine
+database.SessionLocal = TestingSessionLocal
+
+from database import get_db
+from main import app
+from models import Base, Profile, User
+from services.auth_service import create_access_token, get_password_hash
 
 
 @pytest.fixture(scope="function")

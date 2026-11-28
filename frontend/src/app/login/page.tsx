@@ -96,10 +96,10 @@ function LoginContent() {
     try {
       const res = await api.verifyOtp(cleanEmail, code);
       setVerifySuccess(true);
-      if (res?.is_admin) {
+      if (res?.is_admin || res?.role === "admin") {
         router.push("/admin");
       } else {
-        router.push("/dashboard");
+        router.push("/onboarding");
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Invalid or expired OTP code.");
