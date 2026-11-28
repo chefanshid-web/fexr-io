@@ -11,6 +11,17 @@ from pathlib import Path
 
 from alembic import context
 from sqlalchemy import engine_from_config, pool
+from sqlalchemy.dialects.sqlite.base import SQLiteTypeCompiler
+from sqlalchemy.ext.compiler import compiles
+from sqlalchemy.sql import functions
+
+# Enable SQLite dialect compatibility for UUID, JSONB, and now()
+@compiles(functions.now, "sqlite")
+def _sqlite_now(element, compiler, **kw):
+    return "CURRENT_TIMESTAMP"
+
+SQLiteTypeCompiler.visit_UUID = lambda self, type_, **kw: "CHAR(36)"
+SQLiteTypeCompiler.visit_JSONB = lambda self, type_, **kw: "JSON"
 
 # Ensure root directory is on Python path
 sys.path.append(str(Path(__file__).resolve().parents[1]))
@@ -60,6 +71,7 @@ def run_migrations_online() -> None:
             connection=connection,
             target_metadata=target_metadata,
             compare_type=True,  # Critical for autogenerate column type diffs
+            render_as_batch=True,  # Enables batch mode for SQLite table alterations
         )
 
         with context.begin_transaction():

@@ -26,7 +26,7 @@ def upgrade() -> None:
     sa.Column('generation_complete_email', sa.Boolean(), nullable=False),
     sa.Column('product_updates_email', sa.Boolean(), nullable=False),
     sa.Column('gcc_market_alerts', sa.Boolean(), nullable=False),
-    sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
+    sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
     sa.ForeignKeyConstraint(['user_id'], ['users.id'], ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('id'),
     sa.UniqueConstraint('user_id')

@@ -24,6 +24,9 @@ from sqlalchemy import (
     func,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.dialects.sqlite.base import SQLiteTypeCompiler
+# Enable SQLite compatibility for JSONB in local development
+SQLiteTypeCompiler.visit_JSONB = lambda self, type_, **kw: "JSON"
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, synonym
 
 from enums import (
