@@ -8,6 +8,7 @@ Endpoints for Bot 2 (QuestionnaireBot):
 """
 
 import logging
+from typing import Optional
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from sqlalchemy.orm import Session
 
@@ -24,12 +25,14 @@ router = APIRouter(prefix="/intake", tags=["Intake (Bot 2)"])
 
 @router.get("/questions", response_model=list[QuestionItem])
 def get_intake_questions(
+    target_role: Optional[str] = None,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[QuestionItem]:
-    """Returns the dynamic intake questionnaire for the frontend to render."""
+    """Returns the 5 dynamic skill & achievement intake questions."""
     bot = QuestionnaireBot(db)
-    raw_questions = bot.get_intake_questions()
+    role = target_role or (getattr(current_user, "profile", None) and getattr(current_user.profile, "target_job_title", "")) or ""
+    raw_questions = bot.get_intake_questions(target_role=role)
     return [QuestionItem(**q) for q in raw_questions]
 
 
@@ -82,6 +85,8 @@ def submit_intake(
     answers["target_company_type"] = payload.target_company_type
     answers["target_industry"] = payload.target_industry
     answers["transferable_skills"] = payload.transferable_skills or []
+    if payload.photo_data:
+        answers["photo_data"] = payload.photo_data
     if payload.target_countries:
         answers["target_countries"] = payload.target_countries
     elif payload.target_country is not None:

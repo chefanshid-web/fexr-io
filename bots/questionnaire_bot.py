@@ -321,18 +321,35 @@ class QuestionnaireBot:
 
         return mock_fallback
 
-    def get_intake_questions(self) -> list[dict[str, Any]]:
-        """Returns the dynamic intake questions for the frontend."""
+    def get_intake_questions(self, target_role: str = "", skills: list[str] = None) -> list[dict[str, Any]]:
+        """Returns 5 dynamic skill & achievement questions tailored to the candidate's target role."""
+        role_label = f" for '{target_role}'" if target_role else ""
         return [
-            {"id": "first_name", "text": "What is your first name?", "type": "text"},
-            {"id": "last_name", "text": "What is your last name?", "type": "text"},
-            {"id": "phone", "text": "What is your contact phone number?", "type": "text"},
-            {"id": "current_location", "text": "Where are you currently located?", "type": "text"},
-            {"id": "is_fresher", "text": "Are you a fresh graduate or entry-level candidate?", "type": "boolean"},
-            {"id": "education", "text": "List your degrees and universities:", "type": "textarea"},
-            {"id": "experience", "text": "Describe your work history or academic projects:", "type": "textarea"},
-            {"id": "skills", "text": "List your core technical and soft skills (comma-separated):", "type": "textarea"},
-            {"id": "notice_period_days", "text": "What is your notice period in days?", "type": "number"},
+            {
+                "id": "q1_key_achievement",
+                "text": f"What is your standout career achievement or measurable cost/revenue/efficiency metric{role_label}?",
+                "type": "textarea",
+            },
+            {
+                "id": "q2_technical_skills",
+                "text": f"What core technical tools, specialized certifications, or high-standard operating systems{role_label} do you master?",
+                "type": "textarea",
+            },
+            {
+                "id": "q3_leadership_scale",
+                "text": "What is the largest team size, project budget, or multi-station operation you have led or coordinated?",
+                "type": "textarea",
+            },
+            {
+                "id": "q4_gcc_market_fit",
+                "text": "Which GCC corporate or luxury tier (e.g. Forbes 5-Star, MNC, Semi-Gov) matches your ideal career move?",
+                "type": "textarea",
+            },
+            {
+                "id": "q5_mobility_timeline",
+                "text": "What is your current visa status, notice period (days), and timeline to start in the UAE/GCC?",
+                "type": "textarea",
+            },
         ]
 
     def process_answers(self, user: User, answers: dict[str, Any]) -> Profile:
@@ -358,6 +375,8 @@ class QuestionnaireBot:
         profile.target_job_title = answers.get("target_job_title", profile.target_job_title)
         profile.target_company_type = answers.get("target_company_type", profile.target_company_type)
         profile.target_industry = answers.get("target_industry", profile.target_industry)
+        if "photo_data" in answers and answers["photo_data"]:
+            profile.photo_data = answers["photo_data"]
         if "transferable_skills" in answers and isinstance(answers["transferable_skills"], list):
             profile.transferable_skills = answers["transferable_skills"]
 

@@ -69,6 +69,7 @@ export interface ProfileIntakePayload {
   target_company_type?: string;
   target_industry?: string;
   transferable_skills?: string[];
+  photo_data?: string;
   skills_raw: string;
   experience_raw: string;
   education_raw: string;
@@ -82,6 +83,7 @@ export interface ProfileResponse {
   portfolio_url?: string;
   target_countries?: string[];
   target_country?: string;
+  photo_data?: string;
   completion_percentage: number;
   skills: string[];
   experience: Record<string, any>[];
