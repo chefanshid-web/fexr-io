@@ -17,7 +17,10 @@ logger = logging.getLogger(__name__)
 JSEARCH_API_URL = "https://jsearch.p.rapidapi.com/search"
 
 
-def _generate_fallback_jobs(query: str, country: str) -> List[Dict[str, Any]]:
+GCC_COUNTRIES = ["ae", "sa", "qa", "kw", "bh", "om"]
+
+
+def _generate_fallback_jobs(query: str, country: str, mask_links: bool = True) -> List[Dict[str, Any]]:
     """
     Fallback generator when RapidAPI key is not subscribed or encounters network/rate limits.
     Returns realistic luxury hospitality & executive GCC job postings aligned with the query.
@@ -26,7 +29,7 @@ def _generate_fallback_jobs(query: str, country: str) -> List[Dict[str, Any]]:
     location_label = "Dubai, UAE" if country.lower() == "ae" else f"{country_upper} Region"
     
     q = query.strip()
-    return [
+    raw_list = [
         {
             "job_title": f"{q} - Western Grill & Fine Dining" if q else "Demi Chef De Partie - Western Grill",
             "company_name": "Emirates Palace Mandarin Oriental",
@@ -37,6 +40,8 @@ def _generate_fallback_jobs(query: str, country: str) -> List[Dict[str, Any]]:
                 "and execute wood-fired and specialty grill techniques for VIP and state dining delegations."
             ),
             "publisher": "LinkedIn",
+            "location": location_label,
+            "posted_date": "2 days ago",
         },
         {
             "job_title": f"{q} - Fine Dining & Central Kitchen" if q else "Chef De Partie - Butchery & Operations",
@@ -48,6 +53,8 @@ def _generate_fallback_jobs(query: str, country: str) -> List[Dict[str, Any]]:
                 "and maintaining Michelin-level presentation standards across seven award-winning restaurants."
             ),
             "publisher": "Bayt",
+            "location": location_label,
+            "posted_date": "1 day ago",
         },
         {
             "job_title": f"Senior {q} - Specialty Restaurant" if q else "Junior Sous Chef - Western Kitchen",
@@ -58,6 +65,8 @@ def _generate_fallback_jobs(query: str, country: str) -> List[Dict[str, Any]]:
                 "Must possess deep expertise in premium meats, seafood fabrication, station inventory, line coaching, and guest satisfaction."
             ),
             "publisher": "Indeed",
+            "location": location_label,
+            "posted_date": "3 days ago",
         },
         {
             "job_title": f"{q} - Contemporary Luxury" if q else "Chef De Partie - Robata & Hot Kitchen",
@@ -68,6 +77,8 @@ def _generate_fallback_jobs(query: str, country: str) -> List[Dict[str, Any]]:
                 "Experience with high-volume covers, precision marination, charcoal robata grill, and fast-paced brigade communication required."
             ),
             "publisher": "CatererGlobal",
+            "location": location_label,
+            "posted_date": "Just now",
         },
         {
             "job_title": f"Lead {q} - Pre-Opening Brigade" if q else "Demi Chef De Partie - Luxury Resort",
@@ -79,32 +90,40 @@ def _generate_fallback_jobs(query: str, country: str) -> List[Dict[str, Any]]:
                 "and deliver bespoke culinary experiences for international clientele."
             ),
             "publisher": "LinkedIn",
+            "location": location_label,
+            "posted_date": "4 days ago",
         },
     ]
 
+    for item in raw_list:
+        real_url = item["job_url"]
+        item["apply_url"] = None if mask_links else real_url
+        item["job_url"] = None if mask_links else real_url
+        item["is_unlocked"] = not mask_links
+    return raw_list
 
-def search_jobs(query: str, country: str = "ae") -> List[Dict[str, Any]]:
+
+def search_jobs(
+    query: str,
+    country: str = "ae",
+    is_admin: bool = False,
+    mask_links: bool = True,
+) -> List[Dict[str, Any]]:
     """
     Search for live jobs across LinkedIn, Bayt, Indeed, etc. via JSearch API (RapidAPI).
-    
-    Args:
-        query: Target job title or query (e.g., 'Demi Chef in UAE').
-        country: 2-letter country code (e.g., 'ae', 'sa', 'qa').
-        
-    Returns:
-        Clean JSON list of jobs with:
-        - job_title
-        - company_name
-        - job_url
-        - job_description
-        - publisher
+    Geo-fenced to GCC countries (AE, SA, QA, KW, BH, OM, prioritizing UAE) for users; worldwide for admin.
+    Direct application links masked until unlocked.
     """
     country_code = (country or "ae").strip().lower()
+    if not is_admin:
+        if country_code not in GCC_COUNTRIES:
+            country_code = "ae"
+
     search_query = (query or "").strip()
     if not search_query:
         search_query = "Chef in UAE"
 
-    api_key = getattr(settings, "JSEARCH_API_KEY", "") or "765a446c98msh0511177d6ef58b9p1a550bjsn16f7e620472b"
+    api_key = getattr(settings, "JSEARCH_API_KEY", "")
 
     headers = {
         "X-RapidAPI-Key": api_key,
@@ -129,21 +148,26 @@ def search_jobs(query: str, country: str = "ae") -> List[Dict[str, Any]]:
             for item in raw_jobs:
                 title = item.get("job_title") or "Target Position"
                 company = item.get("employer_name") or "Confidential Employer"
-                url = (
+                real_url = (
                     item.get("job_apply_link")
                     or item.get("job_google_link")
-                    or item.get("job_offer_expiration_datetime_utc")
                     or ""
                 )
                 desc = item.get("job_description") or ""
                 pub = item.get("job_publisher") or "Web"
+                posted_at = item.get("job_posted_at_datetime_utc") or "Recently Posted"
+                loc = f"{item.get('job_city', '')}, {item.get('job_country', '')}".strip(", ") or "UAE"
 
                 cleaned_jobs.append({
                     "job_title": title,
                     "company_name": company,
-                    "job_url": url,
+                    "job_url": None if mask_links else real_url,
+                    "apply_url": None if mask_links else real_url,
                     "job_description": desc,
                     "publisher": pub,
+                    "posted_date": str(posted_at)[:10] if str(posted_at).startswith("20") else "Recently Posted",
+                    "location": loc,
+                    "is_unlocked": not mask_links,
                 })
 
             if cleaned_jobs:
@@ -156,4 +180,4 @@ def search_jobs(query: str, country: str = "ae") -> List[Dict[str, Any]]:
     except Exception as exc:
         logger.warning(f"JSearch API request exception: {exc}. Using fallback opportunities.")
 
-    return _generate_fallback_jobs(search_query, country_code)
+    return _generate_fallback_jobs(search_query, country_code, mask_links=mask_links)

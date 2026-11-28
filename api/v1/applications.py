@@ -223,12 +223,16 @@ def list_applications(
 def search_jobs_endpoint(
     query: str,
     country: Optional[str] = "ae",
+    current_user: User = Depends(get_current_user),
 ) -> List[HunterJobItem]:
     """
     Bot 6 (Hunter): Searches live vacancies across LinkedIn, Bayt, Indeed, etc. via JSearch API.
+    Geo-fenced to GCC for regular users (prioritizing UAE); worldwide for admins.
+    Apply links masked until unlocked.
     """
+    is_admin = getattr(current_user, "is_admin", False) or getattr(current_user, "role", "") == "admin"
     country_code = country or "ae"
-    jobs = search_jobs(query=query, country=country_code)
+    jobs = search_jobs(query=query, country=country_code, is_admin=is_admin, mask_links=True)
     return [HunterJobItem(**j) for j in jobs]
 
 

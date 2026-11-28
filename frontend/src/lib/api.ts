@@ -280,9 +280,13 @@ export interface MatchedJobsResponse {
 export interface HunterJob {
   job_title: string;
   company_name: string;
-  job_url: string;
+  job_url?: string;
+  apply_url?: string;
   job_description: string;
   publisher: string;
+  posted_date?: string;
+  location?: string;
+  is_unlocked?: boolean;
 }
 
 class ApiClient {

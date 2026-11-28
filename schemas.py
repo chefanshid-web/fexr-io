@@ -406,6 +406,10 @@ class MatchedJobsResponse(BaseModel):
 class HunterJobItem(BaseModel):
     job_title: str
     company_name: str
-    job_url: str
+    job_url: Optional[str] = None
+    apply_url: Optional[str] = None
     job_description: str
     publisher: str
+    posted_date: Optional[str] = "Recently Posted"
+    location: Optional[str] = "United Arab Emirates"
+    is_unlocked: bool = False
