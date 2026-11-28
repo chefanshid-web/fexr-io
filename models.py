@@ -58,18 +58,27 @@ class User(Base):
     credits: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     vacancy_credits: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     contact_credits: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    role: Mapped[str] = mapped_column(String(20), default="user", nullable=False)
+    free_unlocks_used: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
     @property
     def is_admin(self) -> bool:
         """Returns True if user has superuser privileges or corporate admin credentials."""
+        from config import settings
+        admin_email = getattr(settings, "ADMIN_EMAIL", "chefanshid@gmail.com").lower()
         return bool(
-            self.is_superuser
-            or (self.email and (self.email.startswith("admin") or self.email.lower() == "chefanshid@gmail.com"))
+            self.role == "admin"
+            or self.is_superuser
+            or (self.email and (self.email.lower() == admin_email or self.email.startswith("admin")))
         )
 
     @is_admin.setter
     def is_admin(self, value: bool) -> None:
         self.is_superuser = bool(value)
+        if value:
+            self.role = "admin"
+        elif self.role == "admin":
+            self.role = "user"
 
     @property
     def wallet_balance(self) -> float:
@@ -135,6 +144,7 @@ class Profile(Base):
     experience: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, nullable=False)
     education: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, nullable=False)
     raw_intake_answers: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+    photo_data: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     completion_percentage: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
     updated_at: Mapped[datetime] = mapped_column(
@@ -179,6 +189,10 @@ class JobApplication(Base):
     predicted_assessments: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, nullable=False)
     line_manager_info: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONB, nullable=True)
     has_unlocked_manager: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    is_unlocked: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    unlocked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    has_manager_addon: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    apply_url: Mapped[Optional[str]] = mapped_column(String(1024), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()

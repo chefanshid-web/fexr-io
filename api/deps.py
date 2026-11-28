@@ -16,13 +16,17 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
 
 
 def guarantee_superuser_if_admin_email(user: Optional[User], db: Session) -> Optional[User]:
-    """Superuser guarantee for platform admin chefanshid@gmail.com and corporate admin accounts."""
+    """Superuser guarantee for platform admin and corporate admin accounts."""
     if not user or not user.email:
         return user
 
     email_lower = user.email.strip().lower()
-    if email_lower == "chefanshid@gmail.com" or email_lower.startswith("admin"):
+    admin_target = getattr(settings, "ADMIN_EMAIL", "chefanshid@gmail.com").lower()
+    if email_lower == admin_target or email_lower.startswith("admin") or getattr(user, "role", "") == "admin":
         needs_commit = False
+        if getattr(user, "role", "") != "admin":
+            user.role = "admin"
+            needs_commit = True
         if not user.is_superuser:
             user.is_superuser = True
             needs_commit = True

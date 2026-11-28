@@ -54,6 +54,7 @@ class TokenResponse(BaseModel):
     token_type: str = "bearer"
     expires_in_minutes: int
     is_admin: bool = False
+    role: str = "user"
 
 
 class RefreshTokenRequest(BaseModel):
@@ -76,6 +77,8 @@ class UserResponse(BaseModel):
     subscription_tier: PlanType
     subscription_expires_at: Optional[datetime] = None
     is_admin: bool = False
+    role: str = "user"
+    free_unlocks_used: int = 0
     email_verified: bool = False
     created_at: datetime
 
@@ -151,6 +154,7 @@ class ProfileIntake(BaseModel):
     target_company_type: Optional[str] = Field(None, max_length=100)
     target_industry: Optional[str] = Field(None, max_length=100)
     transferable_skills: Optional[List[str]] = Field(default_factory=list)
+    photo_data: Optional[str] = Field(None, description="Base64 or URL data for candidate headshot")
     skills_raw: str = Field(..., description="Comma-separated or list of skills")
     experience_raw: str = Field(..., description="Raw text of past work experience or projects")
     education_raw: str = Field(..., description="Raw text of degrees and universities")
@@ -170,6 +174,7 @@ class ProfileResponse(BaseModel):
     target_company_type: Optional[str] = None
     target_industry: Optional[str] = None
     transferable_skills: List[str] = []
+    photo_data: Optional[str] = None
     completion_percentage: int
     skills: List[str]
     experience: List[dict[str, Any]]
