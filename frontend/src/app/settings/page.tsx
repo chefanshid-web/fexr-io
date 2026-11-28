@@ -141,7 +141,7 @@ export default function SettingsPage() {
           <div className="flex items-center justify-between p-4 bg-gray-50 rounded-2xl border border-gray-200">
             <div>
               <span className="text-[11px] font-medium text-gray-500 block">Verified Email Address</span>
-              <span className="text-sm font-bold text-gray-900">{user?.email || "candidate@fexr.io"}</span>
+              <span className="text-sm font-bold text-gray-900">{user?.email || "candidate@flexir.ai"}</span>
             </div>
             <div className="flex items-center gap-1.5 px-3 py-1 bg-emerald-50 border border-emerald-200 rounded-full">
               <span className="text-xs text-emerald-700 font-bold">✓ Verified</span>
@@ -154,7 +154,7 @@ export default function SettingsPage() {
           <div className="space-y-1">
             <h2 className="text-base font-bold text-gray-900">Notification Preferences</h2>
             <p className="text-xs text-gray-500">
-              Select which emails you would like to receive from Fexr.io.
+              Select which emails you would like to receive from FLEXIR.AI.
             </p>
           </div>
 

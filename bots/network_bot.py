@@ -264,7 +264,7 @@ class NetworkBot:
             skills_str = str(candidate_skills)[:200]
 
         prompt = (
-            f"You are an expert executive networking coach for Fexr.io.\n"
+            f"You are an expert executive networking coach for FLEXIR.AI.\n"
             f"Write a high-converting, professional 3-sentence direct LinkedIn/Email outreach message.\n"
             f"Recipient: {manager_name}, {manager_title} at {company}.\n"
             f"Sender: {candidate_name}, applying for the {job_title} role.\n"

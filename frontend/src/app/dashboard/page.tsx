@@ -48,7 +48,7 @@ export default function DashboardPage() {
       const comp = selectedApp?.job_posting?.company_name || "Company";
       const cleanRole = role.replace(/[^a-zA-Z0-9]/g, "_");
       const cleanComp = comp.replace(/[^a-zA-Z0-9]/g, "_");
-      const filename = `Fexr_${assetType.toUpperCase()}_${cleanRole}_${cleanComp}.pdf`;
+      const filename = `FLEXIR_${assetType.toUpperCase()}_${cleanRole}_${cleanComp}.pdf`;
       await api.downloadAssetPdf(appId, assetType, filename);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to download PDF.");
@@ -564,7 +564,7 @@ export default function DashboardPage() {
   const isAdmin = Boolean(
     user?.is_admin ||
       user?.role === "admin" ||
-      (user?.email && (user.email.startsWith("admin") || user.email.endsWith("@fexr.io")))
+      (user?.email && (user.email.startsWith("admin") || user.email.endsWith("@fexr.io") || user.email.endsWith("@flexir.ai")))
   );
 
   const vacancyCreditsLeft = user?.vacancy_credits ?? user?.credits ?? 0;
@@ -574,7 +574,7 @@ export default function DashboardPage() {
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gray-50 text-xs text-gray-500">
-        Initializing Fexr.io workspace...
+        Initializing FLEXIR.AI workspace...
       </div>
     );
   }

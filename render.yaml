@@ -20,7 +20,7 @@ services:
       - key: ENVIRONMENT
         value: production
       - key: PROJECT_NAME
-        value: Fexr.io API
+        value: FLEXIR.AI API
       - key: API_URL
         sync: false
       - key: FRONTEND_URL

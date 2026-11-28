@@ -218,7 +218,7 @@ class PaymentGateway:
         """Generates Stripe Checkout Session with gateway fee pass-through line item."""
         try:
             tier_name = PRICING_TIERS.get(tx.purchase_tier, {}).get("name") if tx.purchase_tier else None
-            product_name = tier_name or f"Fexr.io Plan - {tx.plan_type.value}"
+            product_name = tier_name or f"FLEXIR.AI Plan - {tx.plan_type.value}"
 
             line_items = [
                 {

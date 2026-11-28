@@ -3,6 +3,7 @@
 
 import React, { useEffect, useState } from "react";
 import { api, PaymentProvider, PlanType } from "@/lib/api";
+import { LogoIcon } from "@/components/Logo";
 
 export interface PricingTierConfig {
   id: string;
@@ -143,9 +144,12 @@ export default function PaymentModal({
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-in fade-in duration-200">
       <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-gray-100 space-y-5 animate-in slide-in-from-bottom-4 duration-300 max-h-[90vh] overflow-y-auto">
         <div className="flex items-center justify-between border-b border-gray-100 pb-3">
-          <div>
-            <h3 className="text-base font-bold text-gray-900">{title}</h3>
-            <p className="text-xs text-gray-500 mt-0.5">GCC Localized Pricing (AED) · Instant Activation</p>
+          <div className="flex items-center gap-2.5">
+            <LogoIcon size={24} />
+            <div>
+              <h3 className="text-base font-bold text-gray-900">{title}</h3>
+              <p className="text-xs text-gray-500 mt-0.5">FLEXIR.AI · GCC Localized Pricing (AED) · Instant Activation</p>
+            </div>
           </div>
           <button
             onClick={onClose}

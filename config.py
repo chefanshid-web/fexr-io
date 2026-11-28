@@ -12,7 +12,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
     # App
-    PROJECT_NAME: str = "Fexr.io API"
+    PROJECT_NAME: str = "FLEXIR.AI API"
     API_URL: str = "http://localhost:8000"
     FRONTEND_URL: str = "http://localhost:3000"
 

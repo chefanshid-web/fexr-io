@@ -4,6 +4,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, ProfileIntakePayload } from "@/lib/api";
+import Logo from "@/components/Logo";
 
 const GCC_COUNTRIES = [
   { id: "uae", label: "United Arab Emirates 🇦🇪" },
@@ -261,7 +262,10 @@ export default function OnboardingPage() {
       <div className="w-full max-w-2xl space-y-6">
         {/* Header Branding & Step Indicator */}
         <div className="text-center space-y-2">
-          <h1 className="text-3xl font-black text-gray-900 tracking-tight">Fexr.io Onboarding</h1>
+          <div className="flex justify-center mb-1">
+            <Logo size="md" />
+          </div>
+          <h1 className="text-3xl font-black text-gray-900 tracking-tight">FLEXIR.AI Onboarding</h1>
           <p className="text-xs text-gray-500">
             Step {step} of 2: {step === 1 ? "Choose your setup path" : "Profile & Career Credentials"}
           </p>
@@ -369,7 +373,7 @@ export default function OnboardingPage() {
                     Target Career Pivot & Role Positioning
                   </h3>
                   <p className="text-[11px] text-blue-700">
-                    Adjust the target role and industry you want Fexr.io to optimize for. Bot 3 & Bot 4 will infer transferable skills to match.
+                    Adjust the target role and industry you want FLEXIR.AI to optimize for. Bot 3 & Bot 4 will infer transferable skills to match.
                   </p>
                 </div>
               </div>

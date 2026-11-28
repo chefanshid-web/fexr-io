@@ -43,12 +43,12 @@ def _strip_white_label_artifacts(text: str) -> str:
     """Removes branding, watermark strings, internal role tags, and CV section artifacts."""
     if not text:
         return ""
-    # Strip branding / watermark lines or phrases
-    cleaned = re.sub(r"(?im)^.*fexr\.io.*$\n?", "", text)
+    # Strip branding / watermark lines or phrases (Fexr.io + FLEXIR.AI)
+    cleaned = re.sub(r"(?im)^.*(?:fexr\.io|flexir\.ai).*$\n?", "", text)
     cleaned = re.sub(r"(?im)^.*ats fit rating.*$\n?", "", cleaned)
     cleaned = re.sub(r"(?im)^.*confidential\s*[-\u2013|].*$\n?", "", cleaned)
     cleaned = re.sub(r"(?im)^.*career intelligence.*$\n?", "", cleaned)
-    cleaned = re.sub(r"(?i)\bfexr\.io\b", "", cleaned)
+    cleaned = re.sub(r"(?i)\b(?:fexr\.io|fexr|flexir\.ai|flexir)\b", "", cleaned)
     cleaned = re.sub(r"(?i)\bconfidential submission\b", "", cleaned)
     # Strip internal admin role labels from candidate names / lines
     cleaned = re.sub(r"(?im)\b(?:super[\s\-]?admin|admin(?:istrator)?)\b(?=\s*(?:$|\||,|\n))", "", cleaned)

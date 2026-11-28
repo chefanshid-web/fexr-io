@@ -2,7 +2,7 @@ import "./globals.css";
 import GoogleAuthProvider from "@/components/GoogleAuthProvider";
 
 export const metadata = {
-  title: "Fexr.io - AI Career Co-Pilot for GCC Candidates",
+  title: "FLEXIR.AI - AI Career Co-Pilot for GCC Candidates",
   description: "ATS optimization, hiring manager intelligence, and tough interview simulation for the GCC market.",
   icons: {
     icon: [

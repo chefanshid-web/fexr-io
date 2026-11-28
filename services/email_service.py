@@ -62,7 +62,7 @@ def send_smtp_email(
     smtp_pass = getattr(settings, "SMTP_APP_PASSWORD", "").strip()
 
     msg = MIMEMultipart("mixed")
-    msg["From"] = f"Fexr.io <{smtp_user}>"
+    msg["From"] = f"FLEXIR.AI <{smtp_user}>"
     msg["To"] = to_email
     msg["Subject"] = subject
 
@@ -130,7 +130,7 @@ def send_otp_email(email: str, code: str) -> bool:
     """
     otp_html = (
         f"<div style='font-family: -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px;'>"
-        f"<h2 style='color: #0f172a; margin-top: 0;'>Welcome to Fexr.io</h2>"
+        f"<h2 style='color: #0f172a; margin-top: 0;'>Welcome to FLEXIR.AI</h2>"
         f"<p style='color: #475569; font-size: 15px;'>Your 6-digit verification code is:</p>"
         f"<div style='background: #f1f5f9; padding: 16px; border-radius: 8px; text-align: center; font-size: 28px; font-weight: bold; letter-spacing: 6px; color: #1d4ed8; font-family: monospace;'>{code}</div>"
         f"<p style='color: #64748b; font-size: 13px; margin-top: 20px;'>This code expires in 10 minutes. Do not share this code with anyone.</p>"
@@ -141,9 +141,9 @@ def send_otp_email(email: str, code: str) -> bool:
         try:
             resend.api_key = settings.RESEND_API_KEY.strip()
             params = {
-                "from": "Fexr.io <onboarding@resend.dev>",
+                "from": "FLEXIR.AI <onboarding@resend.dev>",
                 "to": [email],
-                "subject": f"Your Fexr.io Verification Code: {code}",
+                "subject": f"Your FLEXIR.AI Verification Code: {code}",
                 "html": otp_html,
             }
             try:
@@ -156,7 +156,7 @@ def send_otp_email(email: str, code: str) -> bool:
                     # Fallback redirect to verified owner email for testing
                     logger.warning(f"Resend testing restriction hit for {email}. Rerouting OTP to verified inbox {CHEF_OWNER_EMAIL}.")
                     params["to"] = [CHEF_OWNER_EMAIL]
-                    params["subject"] = f"[For {email}] Your Fexr.io Verification Code: {code}"
+                    params["subject"] = f"[For {email}] Your FLEXIR.AI Verification Code: {code}"
                     resend.Emails.send(params)
                     return True
                 raise resend_err
@@ -167,7 +167,7 @@ def send_otp_email(email: str, code: str) -> bool:
     if is_smtp_configured():
         if send_smtp_email(
             to_email=email,
-            subject=f"Your Fexr.io Verification Code: {code}",
+            subject=f"Your FLEXIR.AI Verification Code: {code}",
             html_content=otp_html,
         ):
             return True
@@ -175,7 +175,7 @@ def send_otp_email(email: str, code: str) -> bool:
     # Console / Mock Mode Fallback
     banner = (
         f"\n=======================================================\n"
-        f"[FEXR.IO EMAIL SERVICE - OTP VERIFICATION]\n"
+        f"[FLEXIR.AI EMAIL SERVICE - OTP VERIFICATION]\n"
         f"Recipient : {email}\n"
         f"OTP Code  : {code}\n"
         f"Validity  : 10 minutes\n"
@@ -207,7 +207,7 @@ def _build_package_html(
             <p style="color: #1e3a8a; font-size: 13px; margin: 0 0 12px 0;">Apply directly on the employer's official vacancy page:</p>
             <a href="{source_url}" target="_blank" style="display: inline-block; background: #2563eb; color: #ffffff; text-decoration: none; padding: 10px 20px; border-radius: 8px; font-weight: 600; font-size: 13px;">👉 Open Vacancy & Apply Directly &rarr;</a>
             <div style="font-size: 11px; color: #64748b; margin-top: 8px; word-break: break-all;">Direct Link: <a href="{source_url}" style="color: #2563eb;">{source_url}</a></div>
-            <div style="font-size: 11px; color: #475569; margin-top: 6px;"><i>Note: As per Fexr principles, candidates maintain final submission autonomy. Review your attached materials before submitting.</i></div>
+            <div style="font-size: 11px; color: #475569; margin-top: 6px;"><i>Note: As per FLEXIR.AI principles, candidates maintain final submission autonomy. Review your attached materials before submitting.</i></div>
         </div>
         """
     else:
@@ -291,7 +291,7 @@ def _build_package_html(
     <html>
     <head>
         <meta charset="utf-8">
-        <title>Your Fexr.io Application Package</title>
+        <title>Your FLEXIR.AI Application Package</title>
     </head>
     <body style="margin: 0; padding: 0; background-color: #f8fafc; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">
         <table width="100%" cellpadding="0" cellspacing="0" style="background-color: #f8fafc; padding: 24px 0;">
@@ -301,7 +301,7 @@ def _build_package_html(
                         <!-- Header Banner -->
                         <tr>
                             <td style="background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 100%); padding: 32px 28px; text-align: left; color: #ffffff;">
-                                <div style="font-size: 13px; font-weight: 700; letter-spacing: 1px; color: #60a5fa; text-transform: uppercase;">Fexr.io &bull; GCC AI Career Co-Pilot</div>
+                                <div style="font-size: 13px; font-weight: 700; letter-spacing: 1px; color: #34d399; text-transform: uppercase;">&radic; FLEXIR.AI &bull; GCC AI Career Co-Pilot</div>
                                 <h1 style="margin: 8px 0 4px 0; font-size: 22px; color: #ffffff; font-weight: 800;">Your Application Package is Ready</h1>
                                 <div style="color: #cbd5e1; font-size: 14px;">Tailored specifically for <b>{job_title}</b> at <b>{company_name}</b></div>
                                 <div style="margin-top: 14px;">
@@ -316,7 +316,7 @@ def _build_package_html(
                             <td style="padding: 28px;">
                                 <p style="color: #334155; font-size: 14px; line-height: 1.6; margin-top: 0;">
                                     Dear <b>{candidate_name}</b>,<br/><br/>
-                                    Your application package for <b>{job_title}</b> at <b>{company_name}</b> has been synthesized by Fexr's multi-agent AI system. All assets have been compiled into ATS-optimized PDF documents attached directly to this email.
+                                    Your application package for <b>{job_title}</b> at <b>{company_name}</b> has been synthesized by FLEXIR.AI's multi-agent AI system. All assets have been compiled into ATS-optimized PDF documents attached directly to this email.
                                 </p>
 
                                 <!-- Direct Job Application Link -->
@@ -344,7 +344,7 @@ def _build_package_html(
 
                                 <!-- Footer Notice -->
                                 <p style="color: #64748b; font-size: 12px; line-height: 1.6; margin-bottom: 0;">
-                                    Log in anytime to your <a href="https://frontend-opal-tau-20.vercel.app/dashboard" style="color: #2563eb; font-weight: 600;">Fexr.io Dashboard</a> to copy plain text, run voice simulations, or unlock line manager contact info.
+                                    Log in anytime to your <a href="https://frontend-opal-tau-20.vercel.app/dashboard" style="color: #2563eb; font-weight: 600;">FLEXIR.AI Dashboard</a> to copy plain text, run voice simulations, or unlock line manager contact info.
                                 </p>
                             </td>
                         </tr>
@@ -352,7 +352,7 @@ def _build_package_html(
                         <!-- Email Footer -->
                         <tr>
                             <td style="background-color: #f8fafc; border-top: 1px solid #e2e8f0; padding: 20px 28px; text-align: center; color: #94a3b8; font-size: 11px;">
-                                Fexr.io &bull; GCC AI Career Co-Pilot &bull; Abu Dhabi & Dubai, United Arab Emirates<br/>
+                                FLEXIR.AI &bull; GCC AI Career Co-Pilot &bull; Abu Dhabi & Dubai, United Arab Emirates<br/>
                                 Tailored with precision for GCC hospitality, luxury enterprise, and corporate career elevation.
                             </td>
                         </tr>
@@ -513,7 +513,7 @@ def send_package_email(
         try:
             resend.api_key = settings.RESEND_API_KEY.strip()
             params = {
-                "from": "Fexr.io <onboarding@resend.dev>",
+                "from": "FLEXIR.AI <onboarding@resend.dev>",
                 "to": [email],
                 "subject": f"🔥 Your Application Package for {job_title} at {company_name} is Ready",
                 "html": html_content,
@@ -554,7 +554,7 @@ def send_package_email(
     # Console / Mock Mode Fallback
     banner = (
         f"\n=======================================================\n"
-        f"[FEXR.IO EMAIL SERVICE - FULL APPLICATION PACKAGE]\n"
+        f"[FLEXIR.AI EMAIL SERVICE - FULL APPLICATION PACKAGE]\n"
         f"Recipient       : {email}\n"
         f"Application ID  : {application_id}\n"
         f"Role & Company  : {job_title} at {company_name}\n"

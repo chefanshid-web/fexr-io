@@ -1,7 +1,7 @@
 /**
  * frontend/src/lib/api.ts
  * -----------------------
- * Strongly-typed Fexr.io API Client for Next.js.
+ * Strongly-typed FLEXIR.AI API Client for Next.js.
  * Handles automatic token hydration, 401 expiration handling, and full type safety.
  */
 
@@ -820,7 +820,7 @@ class ApiClient {
     const blobUrl = window.URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = blobUrl;
-    link.download = filename || `Fexr_${assetType.toUpperCase()}.pdf`;
+    link.download = filename || `FLEXIR_${assetType.toUpperCase()}.pdf`;
     document.body.appendChild(link);
     link.click();
     window.URL.revokeObjectURL(blobUrl);

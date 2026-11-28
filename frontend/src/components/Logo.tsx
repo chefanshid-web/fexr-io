@@ -3,7 +3,7 @@ import React from "react";
 export interface LogoProps {
   /** Size preset or pixel number for the logo mark (default: "md") */
   size?: "sm" | "md" | "lg" | "xl" | number;
-  /** Whether to show the text label "Fexr.io" (default: true) */
+  /** Whether to show the text label "FLEXIR.AI" (default: true) */
   showText?: boolean;
   /** Layout direction: "horizontal" (default) or "vertical" */
   layout?: "horizontal" | "vertical";
@@ -23,9 +23,9 @@ const SIZE_MAP = {
 };
 
 /**
- * Pure SVG mark for Fexr.io:
- * A geometric, forward-tilted checkmark that subtly forms the letter "F"
- * with a high-tech gradient from Blue (#2563eb) to Emerald Green (#10b981).
+ * Pure SVG mark for FLEXIR.AI:
+ * A sleek geometric square-root (√) emblem rendered with an emerald (#10b981)
+ * to blue (#2563eb) gradient.
  */
 export function LogoIcon({
   size = 30,
@@ -35,7 +35,7 @@ export function LogoIcon({
   className?: string;
 }) {
   const uniqueId = React.useId ? React.useId().replace(/:/g, "") : "main";
-  const gradId = `fexr-grad-${uniqueId}`;
+  const gradId = `flexir-grad-${uniqueId}`;
 
   return (
     <svg
@@ -55,33 +55,25 @@ export function LogoIcon({
           x2="100%"
           y2="0%"
         >
-          <stop offset="0%" stopColor="#2563eb" />
-          <stop offset="100%" stopColor="#10b981" />
+          <stop offset="0%" stopColor="#10b981" />
+          <stop offset="100%" stopColor="#2563eb" />
         </linearGradient>
       </defs>
 
-      {/* Forward-tilted checkmark hook, spine, and top arm forming the letter "F" */}
+      {/* Square-root (√) emblem path */}
       <path
-        d="M8.5 22L14.5 30L24.5 8H33.5"
+        d="M7.5 23L13.5 31L22.5 9H34"
         stroke={`url(#${gradId})`}
         strokeWidth="4.2"
         strokeLinecap="round"
         strokeLinejoin="round"
-      />
-
-      {/* Middle arm forming the crossbar of "F" */}
-      <path
-        d="M19.5 19H28.5"
-        stroke={`url(#${gradId})`}
-        strokeWidth="4.2"
-        strokeLinecap="round"
       />
     </svg>
   );
 }
 
 /**
- * Full Fexr.io Logo component with icon and styled wordmark.
+ * Full FLEXIR.AI Logo component with square-root (√) emblem and styled wordmark.
  */
 export default function Logo({
   size = "md",
@@ -109,11 +101,11 @@ export default function Logo({
 
       {showText && (
         <span
-          className={`font-black tracking-tight leading-none ${textColor} ${config.text} ${textClassName}`}
+          className={`font-black tracking-tight leading-none whitespace-nowrap ${textColor} ${config.text} ${textClassName}`}
         >
-          Fexr
-          <span className="text-transparent bg-clip-text bg-gradient-to-r from-blue-600 to-emerald-500">
-            .io
+          FLEXIR
+          <span className="text-transparent bg-clip-text bg-gradient-to-r from-emerald-500 to-blue-600">
+            .AI
           </span>
         </span>
       )}

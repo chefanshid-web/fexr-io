@@ -34,7 +34,7 @@ if settings.SECRET_KEY == DEFAULT_DEV_SECRET:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Lifecycle events: verify database connectivity on startup."""
-    logger.info("Initializing Fexr.io API...")
+    logger.info("Initializing FLEXIR.AI API...")
     if settings.SECRET_KEY == DEFAULT_DEV_SECRET:
         logger.warning(
             "SECURITY WARNING: Server started with default development SECRET_KEY. "
@@ -47,7 +47,7 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"Database schema initialization deferred: {e}")
     yield
-    logger.info("Shutting down Fexr.io API...")
+    logger.info("Shutting down FLEXIR.AI API...")
     try:
         database.engine.dispose()
     except Exception:

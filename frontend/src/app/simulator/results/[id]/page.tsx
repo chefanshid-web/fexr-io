@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { api, ApplicationDetail, ManagerPreviewResponse, ManagerUnlockResponse } from "@/lib/api";
 import PaymentModal from "@/components/PaymentModal";
+import Logo from "@/components/Logo";
 
 export default function SimulatorResultsPage() {
   const params = useParams();
@@ -86,8 +87,8 @@ export default function SimulatorResultsPage() {
     <div className="min-h-screen bg-gray-50 text-gray-900 pb-16">
       <header className="bg-white border-b border-gray-200 px-6 py-4">
         <div className="max-w-4xl mx-auto flex items-center justify-between">
-          <Link href="/simulator" className="text-xl font-black text-gray-900 tracking-tight">
-            Fexr.io
+          <Link href="/simulator" className="inline-flex items-center">
+            <Logo size="sm" />
           </Link>
           <div className="flex items-center gap-3">
             <Link

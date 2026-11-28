@@ -36,10 +36,12 @@ def test_tap_webhook_missing_payload(client):
 
 
 def test_health_endpoint(client):
-    """Verifies system health check responds with 200 OK."""
+    """Verifies system health check responds with 200 OK and FLEXIR.AI service label."""
     response = client.get("/health")
     assert response.status_code == 200
-    assert response.json()["status"] == "healthy"
+    data = response.json()
+    assert data["status"] == "healthy"
+    assert data["service"] == "FLEXIR.AI API"
 
 
 def test_stripe_webhook_success_and_idempotency(client, db_session, test_user):

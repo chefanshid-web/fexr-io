@@ -235,7 +235,7 @@ export default function AdminDashboardPage() {
                   <h2 className="text-base font-extrabold tracking-tight">Manage Admins (God Mode)</h2>
                 </div>
                 <p className="text-xs text-slate-400 mt-1">
-                  Grant or revoke Admin privileges across Fexr.io. Secondary admins get unlimited free unlocks but cannot add or remove other admins.
+                  Grant or revoke Admin privileges across FLEXIR.AI. Secondary admins get unlimited free unlocks but cannot add or remove other admins.
                 </p>
               </div>
             </div>

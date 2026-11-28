@@ -186,10 +186,16 @@ def test_email_service_resend_and_mock_fallback():
         with patch.object(email_mod.settings, "RESEND_API_KEY", "re_live_test_api_key"):
             assert send_otp_email("test@example.com", "654321") is True
             assert mock_resend.Emails.send.called
+            otp_params = mock_resend.Emails.send.call_args[0][0]
+            assert "FLEXIR.AI" in otp_params["from"]
+            assert "FLEXIR.AI" in otp_params["subject"]
             mock_resend.Emails.send.reset_mock()
 
             assert send_package_email("test@example.com", "app-456") is True
             assert mock_resend.Emails.send.called
+            pkg_params = mock_resend.Emails.send.call_args[0][0]
+            assert "FLEXIR.AI" in pkg_params["from"]
+            assert "FLEXIR.AI" in pkg_params["html"]
     finally:
         patch.object(email_mod, "resend").stop()
 
