@@ -13,7 +13,8 @@ import re
 import logging
 from typing import Any, Dict, List, Optional
 from config import settings
-from services.pdf_service import generate_asset_pdf
+from services.pdf_service import generate_asset_pdf, generate_cover_letter_pdf, generate_cv_pdf, generate_prep_pack_pdf
+from services.docx_service import generate_cv_docx, generate_cover_letter_docx
 
 logger = logging.getLogger(__name__)
 
@@ -288,10 +289,11 @@ def send_package_email(
     manager_info: Optional[Dict[str, Any]] = None,
     has_unlocked_manager: bool = False,
     candidate_name: str = "Muhammed Ansheed KP",
+    photo_data: Optional[str] = None,
 ) -> bool:
     """
     Dispatches the generated application assets (CV, Cover Letter, Prep Pack, Brief)
-    with binary PDF attachments, direct application link, executive brief, assessment Q&A,
+    with binary PDF and DOCX attachments, direct application link, executive brief, assessment Q&A,
     and line manager teaser directly to the candidate's email.
     """
     job_info = job_info or {}
@@ -314,31 +316,49 @@ def send_package_email(
             if getattr(a, "ats_score", None):
                 ats_score = int(a.ats_score)
 
-    # Compile binary PDFs for attachments
+    # Compile binary PDFs and DOCX for attachments
     attachments = []
     try:
-        # 1. CV PDF
+        # 1. CV PDF (Strictly text-only, no photo)
         cv_text = assets_map.get("cv", "")
         if cv_text:
-            cv_bytes = generate_asset_pdf("cv", cv_text, job_title, company_name, candidate_name, ats_score)
+            cv_bytes = generate_cv_pdf(cv_text, job_title, company_name, candidate_name, ats_score)
             attachments.append({
                 "filename": f"Tailored_CV_{job_title.replace(' ', '_')}.pdf",
                 "content": list(cv_bytes),
             })
+            # CV DOCX (Strictly text-only, single column)
+            try:
+                cv_docx_bytes = generate_cv_docx(cv_text, job_title, company_name, candidate_name)
+                attachments.append({
+                    "filename": f"Tailored_CV_{job_title.replace(' ', '_')}.docx",
+                    "content": list(cv_docx_bytes),
+                })
+            except Exception as cv_docx_err:
+                logger.warning(f"Failed to generate CV DOCX attachment: {cv_docx_err}")
 
-        # 2. Cover Letter PDF
+        # 2. Cover Letter PDF (with candidate photo in header)
         cl_text = assets_map.get("cover_letter", "")
         if cl_text:
-            cl_bytes = generate_asset_pdf("cover_letter", cl_text, job_title, company_name, candidate_name)
+            cl_bytes = generate_cover_letter_pdf(cl_text, job_title, company_name, candidate_name, photo_data=photo_data)
             attachments.append({
                 "filename": f"STAR_Cover_Letter_{company_name.replace(' ', '_')}.pdf",
                 "content": list(cl_bytes),
             })
+            # Cover Letter DOCX (with candidate photo)
+            try:
+                cl_docx_bytes = generate_cover_letter_docx(cl_text, job_title, company_name, candidate_name, photo_data=photo_data)
+                attachments.append({
+                    "filename": f"STAR_Cover_Letter_{company_name.replace(' ', '_')}.docx",
+                    "content": list(cl_docx_bytes),
+                })
+            except Exception as cl_docx_err:
+                logger.warning(f"Failed to generate Cover Letter DOCX attachment: {cl_docx_err}")
 
         # 3. Prep Pack PDF
         prep_text = assets_map.get("prep_pack", "")
         if prep_text:
-            prep_bytes = generate_asset_pdf("prep_pack", prep_text, job_title, company_name, candidate_name)
+            prep_bytes = generate_prep_pack_pdf(prep_text, target_role=job_title, target_company=company_name)
             attachments.append({
                 "filename": f"Interview_Prep_Pack_{job_title.replace(' ', '_')}.pdf",
                 "content": list(prep_bytes),
@@ -353,7 +373,7 @@ def send_package_email(
                 "content": list(brief_bytes),
             })
     except Exception as pdf_err:
-        logger.warning(f"Failed to generate PDF attachments: {pdf_err}")
+        logger.warning(f"Failed to generate PDF/DOCX attachments: {pdf_err}")
 
     # Parse Q&A list for HTML preview
     qa_list = []
@@ -446,6 +466,7 @@ class EmailService:
         manager_info: Optional[Dict[str, Any]] = None,
         has_unlocked_manager: bool = False,
         candidate_name: str = "Muhammed Ansheed KP",
+        photo_data: Optional[str] = None,
     ) -> bool:
         return send_package_email(
             email=email,
@@ -455,6 +476,7 @@ class EmailService:
             manager_info=manager_info,
             has_unlocked_manager=has_unlocked_manager,
             candidate_name=candidate_name,
+            photo_data=photo_data,
         )
 
 

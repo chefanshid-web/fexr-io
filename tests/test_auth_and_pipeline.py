@@ -46,36 +46,38 @@ def test_analyze_job_deducts_credit(client, test_user, test_profile, auth_header
 
 def test_google_auth_new_and_existing_user(client):
     """Verifies Google OAuth endpoint provisions new users and logs in existing users."""
-    with patch(
-        "google.oauth2.id_token.verify_oauth2_token",
-        return_value={"email": "oauth_user@fexr.io", "sub": "sub_google_987654321"},
-    ):
-        # 1. New Google user provisions with 1 credit
-        resp = client.post("/api/v1/auth/google", json={"token": "mock_valid_token"})
-        assert resp.status_code == 200
-        token = resp.json()["access_token"]
+    with patch("config.settings.GOOGLE_CLIENT_ID", "mock_client_id"):
+        with patch(
+            "google.oauth2.id_token.verify_oauth2_token",
+            return_value={"email": "oauth_user@fexr.io", "sub": "sub_google_987654321"},
+        ):
+            # 1. New Google user provisions with 1 credit
+            resp = client.post("/api/v1/auth/google", json={"token": "mock_valid_token"})
+            assert resp.status_code == 200
+            token = resp.json()["access_token"]
 
-        me_resp = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"})
-        assert me_resp.status_code == 200
-        me_data = me_resp.json()
-        assert me_data["email"] == "oauth_user@fexr.io"
-        assert me_data["credits"] == 1
+            me_resp = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"})
+            assert me_resp.status_code == 200
+            me_data = me_resp.json()
+            assert me_data["email"] == "oauth_user@fexr.io"
+            assert me_data["credits"] == 1
 
-        # 2. Re-login returns existing account
-        resp2 = client.post("/api/v1/auth/google", json={"token": "mock_valid_token"})
-        assert resp2.status_code == 200
-        assert "access_token" in resp2.json()
+            # 2. Re-login returns existing account
+            resp2 = client.post("/api/v1/auth/google", json={"token": "mock_valid_token"})
+            assert resp2.status_code == 200
+            assert "access_token" in resp2.json()
 
 
 def test_google_auth_invalid_token(client):
     """Verifies invalid Google tokens return HTTP 401."""
-    with patch(
-        "google.oauth2.id_token.verify_oauth2_token",
-        side_effect=ValueError("Token expired"),
-    ):
-        resp = client.post("/api/v1/auth/google", json={"token": "invalid_token"})
-        assert resp.status_code == 401
-        assert "Invalid or expired" in resp.json()["detail"]
+    with patch("config.settings.GOOGLE_CLIENT_ID", "mock_client_id"):
+        with patch(
+            "google.oauth2.id_token.verify_oauth2_token",
+            side_effect=ValueError("Token expired"),
+        ):
+            resp = client.post("/api/v1/auth/google", json={"token": "invalid_token"})
+            assert resp.status_code == 401
+            assert "Invalid or expired" in resp.json()["detail"]
 
 
 def test_otp_flow_request_and_verify(client):
@@ -88,20 +90,20 @@ def test_otp_flow_request_and_verify(client):
 
     with patch("api.v1.auth.send_otp_email", side_effect=mock_send):
         # 1. Request OTP
-        req_resp = client.post("/api/v1/auth/request-otp", json={"email": "otp_candidate@fexr.io"})
+        req_resp = client.post("/api/v1/auth/request-otp", json={"email": "otp_candidate@gmail.com"})
         assert req_resp.status_code == 200
         assert "sent" in req_resp.json()["message"]
         assert len(captured_codes) == 1
         email, code = captured_codes[0]
-        assert email == "otp_candidate@fexr.io"
+        assert email == "otp_candidate@gmail.com"
         assert len(code) == 6
 
         # 2. Verify with wrong code -> 400
-        fail_resp = client.post("/api/v1/auth/verify-otp", json={"email": "otp_candidate@fexr.io", "code": "000000"})
+        fail_resp = client.post("/api/v1/auth/verify-otp", json={"email": "otp_candidate@gmail.com", "code": "000000"})
         assert fail_resp.status_code == 400
 
         # 3. Verify with valid code -> 200 and access_token
-        verify_resp = client.post("/api/v1/auth/verify-otp", json={"email": "otp_candidate@fexr.io", "code": code})
+        verify_resp = client.post("/api/v1/auth/verify-otp", json={"email": "otp_candidate@gmail.com", "code": code})
         assert verify_resp.status_code == 200
         token_data = verify_resp.json()
         assert "access_token" in token_data
@@ -110,7 +112,7 @@ def test_otp_flow_request_and_verify(client):
         # 4. Verify user authenticated and received 1 welcome credit
         me_resp = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"})
         assert me_resp.status_code == 200
-        assert me_resp.json()["email"] == "otp_candidate@fexr.io"
+        assert me_resp.json()["email"] == "otp_candidate@gmail.com"
         assert me_resp.json()["credits"] == 1
 
 

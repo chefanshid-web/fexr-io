@@ -28,9 +28,11 @@ from bots.prep_bot import PrepBot
 from bots.network_bot import NetworkBot, draft_manager_intro, find_line_manager
 from config import settings
 from database import SessionLocal, get_db
-from enums import ApplicationStatus, PlanType
+from enums import ApplicationStatus, PaymentProvider, PlanType
 from models import JobApplication, Profile, UnlockTransaction, User
 from schemas import (
+    ApplicationUnlockRequest,
+    ApplicationUnlockResponse,
     HunterJobItem,
     MatchedJobVacancy,
     MatchedJobsResponse,
@@ -47,6 +49,8 @@ from schemas import (
 from services import credit_service
 from services.email_service import EmailService
 from services.pdf_service import generate_asset_pdf
+from services.payment_service import PaymentGateway, PRICING_TIERS
+from datetime import datetime, timezone
 
 logger = logging.getLogger(__name__)
 
@@ -584,6 +588,205 @@ def unlock_line_manager_endpoint(
         is_fallback=bool(manager.get("is_fallback", False)),
         transaction_id=str(tx.id),
     )
+
+
+@router.post("/{application_id}/unlock", response_model=ApplicationUnlockResponse)
+def unlock_application_bundle(
+    application_id: UUID,
+    payload: ApplicationUnlockRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> ApplicationUnlockResponse:
+    """
+    Unlocks the complete job application bundle:
+    - Unlock #1 (free_unlocks_used == 0): 100% FREE (0 AED).
+      Unlocks ATS CV (PDF + DOCX), Cover Letter (PDF + DOCX with photo),
+      Prep Pack PDF, and direct apply_url.
+      Blocks Line Manager add-on unless paid or contact credit available.
+    - Unlock #2 (First Paid): Requires 10 AED direct checkout (or 20 AED if bundled with Line Manager).
+    - Unlock #3+ (Subsequent): Deducts 10 Fexr Credits (1 Credit = 1 AED) from user's wallet.
+    """
+    is_admin = getattr(current_user, "is_admin", False) or getattr(current_user, "is_superuser", False)
+    app_query = db.query(JobApplication).filter(JobApplication.id == application_id)
+    if not is_admin:
+        app_query = app_query.filter(JobApplication.user_id == current_user.id)
+    application = app_query.first()
+    if not application:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Application not found.")
+
+    job = application.job_posting
+    apply_url = (job.source_url if job and job.source_url else application.apply_url) or "https://fexr.io/jobs"
+
+    # Already unlocked check
+    if application.is_unlocked:
+        return ApplicationUnlockResponse(
+            application_id=str(application.id),
+            is_unlocked=True,
+            is_free=False,
+            free_unlocks_used=current_user.free_unlocks_used or 0,
+            apply_url=application.apply_url or apply_url,
+            has_manager_addon=bool(application.has_manager_addon),
+            payment_required=False,
+            wallet_balance=current_user.vacancy_credits or 0,
+            message="Application bundle is already unlocked.",
+        )
+
+    # 1. First Unlock is 100% Free
+    if (current_user.free_unlocks_used or 0) == 0:
+        current_user.free_unlocks_used = 1
+        application.is_unlocked = True
+        application.unlocked_at = datetime.now(timezone.utc)
+        application.apply_url = apply_url
+        
+        # Check if user requested manager add-on
+        if payload.add_manager:
+            if (current_user.contact_credits or 0) >= 1:
+                credit_service.deduct_contact_credits(
+                    db=db,
+                    user=current_user,
+                    amount=1,
+                    reason="unlock_manager_addon",
+                    reference_id=str(application.id),
+                )
+                application.has_manager_addon = True
+            else:
+                # Add-on requires 10 AED payment
+                gateway = PaymentGateway(db)
+                checkout = gateway.create_checkout_session(
+                    user=current_user,
+                    provider=payload.provider or PaymentProvider.STRIPE,
+                    plan_type=PlanType.STARTER,
+                    amount=Decimal("10.00"),
+                    credits=0,
+                    currency="AED",
+                    purchase_tier="tier_manager_addon_10",
+                )
+                db.commit()
+                return ApplicationUnlockResponse(
+                    application_id=str(application.id),
+                    is_unlocked=True,
+                    is_free=True,
+                    free_unlocks_used=1,
+                    apply_url=apply_url,
+                    has_manager_addon=False,
+                    payment_required=True,
+                    checkout_url=checkout["checkout_url"],
+                    wallet_balance=current_user.vacancy_credits or 0,
+                    message="First application bundle unlocked for free! Checkout created for UAE Line Manager add-on.",
+                )
+
+        db.commit()
+        db.refresh(application)
+        db.refresh(current_user)
+
+        # Trigger HeadBot email notification
+        try:
+            head_bot = HeadBot(db)
+            head_bot.process_application_ready(application)
+        except Exception as exc:
+            logger.warning(f"Failed to dispatch package email on free unlock: {exc}")
+
+        return ApplicationUnlockResponse(
+            application_id=str(application.id),
+            is_unlocked=True,
+            is_free=True,
+            free_unlocks_used=current_user.free_unlocks_used,
+            apply_url=apply_url,
+            has_manager_addon=bool(application.has_manager_addon),
+            payment_required=False,
+            wallet_balance=current_user.vacancy_credits or 0,
+            message="Congratulations! Your first application bundle has been unlocked for free.",
+        )
+
+    # 2. Subsequent Unlocks: Check Wallet Credits (10 Credits = 10 AED)
+    user_credits = current_user.vacancy_credits or 0
+    if user_credits >= 10:
+        credit_service.deduct_vacancy_credits(
+            db=db,
+            user=current_user,
+            amount=10,
+            reason="unlock_application_bundle",
+            reference_id=str(application.id),
+        )
+        application.is_unlocked = True
+        application.unlocked_at = datetime.now(timezone.utc)
+        application.apply_url = apply_url
+
+        if payload.add_manager:
+            if (current_user.contact_credits or 0) >= 1:
+                credit_service.deduct_contact_credits(
+                    db=db,
+                    user=current_user,
+                    amount=1,
+                    reason="unlock_manager_addon",
+                    reference_id=str(application.id),
+                )
+                application.has_manager_addon = True
+            elif user_credits >= 20: # 10 for job + 10 for manager
+                credit_service.deduct_vacancy_credits(
+                    db=db,
+                    user=current_user,
+                    amount=10,
+                    reason="unlock_manager_addon",
+                    reference_id=str(application.id),
+                )
+                application.has_manager_addon = True
+
+        db.commit()
+        db.refresh(application)
+        db.refresh(current_user)
+
+        try:
+            head_bot = HeadBot(db)
+            head_bot.process_application_ready(application)
+        except Exception as exc:
+            logger.warning(f"Failed to dispatch package email on credit unlock: {exc}")
+
+        return ApplicationUnlockResponse(
+            application_id=str(application.id),
+            is_unlocked=True,
+            is_free=False,
+            free_unlocks_used=current_user.free_unlocks_used or 0,
+            apply_url=apply_url,
+            has_manager_addon=bool(application.has_manager_addon),
+            payment_required=False,
+            wallet_balance=current_user.vacancy_credits or 0,
+            message="Application bundle unlocked using 10 wallet credits.",
+        )
+
+    # 3. Insufficient Credits -> Direct Checkout (10 AED or 20 AED bundled)
+    gateway = PaymentGateway(db)
+    provider = payload.provider or PaymentProvider.STRIPE
+    if payload.add_manager:
+        tier_key = "tier_bundle_with_manager_20"
+        amount = Decimal("20.00")
+    else:
+        tier_key = "tier_single_unlock_10"
+        amount = Decimal("10.00")
+
+    checkout = gateway.create_checkout_session(
+        user=current_user,
+        provider=provider,
+        plan_type=PlanType.STARTER,
+        amount=amount,
+        credits=10,
+        currency="AED",
+        purchase_tier=tier_key,
+    )
+
+    return ApplicationUnlockResponse(
+        application_id=str(application.id),
+        is_unlocked=False,
+        is_free=False,
+        free_unlocks_used=current_user.free_unlocks_used or 0,
+        apply_url=None,
+        has_manager_addon=False,
+        payment_required=True,
+        checkout_url=checkout["checkout_url"],
+        wallet_balance=user_credits,
+        message=f"Insufficient credits. Payment of {amount} AED required to unlock application bundle.",
+    )
+
 
 
 def _call_simulation_llm(prompt: str) -> str:

@@ -17,6 +17,46 @@ export interface PricingTierConfig {
 }
 
 export const PRICING_TIERS_CLIENT: Record<string, PricingTierConfig> = {
+  topup_25: {
+    id: "topup_25",
+    name: "Wallet Top-up (25 Credits)",
+    priceAed: 25,
+    plan_type: "starter",
+    vacancy_credits: 25,
+    contact_credits: 0,
+    badge: "⚡ Zero Fee",
+    description: "25 AED (25 Credits) - Smooth spending with zero micro-swipe fees",
+  },
+  topup_50: {
+    id: "topup_50",
+    name: "Power Top-up (55 Credits)",
+    priceAed: 50,
+    plan_type: "starter",
+    vacancy_credits: 55,
+    contact_credits: 0,
+    badge: "🎁 +5 Bonus Credits",
+    highlight: true,
+    description: "50 AED for 55 Credits (Save 10% on subsequent applications)",
+  },
+  tier_single_unlock_10: {
+    id: "tier_single_unlock_10",
+    name: "Single Job Unlock",
+    priceAed: 10,
+    plan_type: "starter",
+    vacancy_credits: 10,
+    contact_credits: 0,
+    description: "1 full application bundle (Tailored ATS CV, Cover Letter, Prep Pack & Direct Link)",
+  },
+  tier_bundle_with_manager_20: {
+    id: "tier_bundle_with_manager_20",
+    name: "Application + UAE Line Manager",
+    priceAed: 20,
+    plan_type: "starter",
+    vacancy_credits: 10,
+    contact_credits: 1,
+    badge: "🔥 Most Popular",
+    description: "Full application bundle + UAE Department Head LinkedIn & Cold Outreach script",
+  },
   tier_vacancy_1: {
     id: "tier_vacancy_1",
     name: "1 Vacancy",
@@ -43,7 +83,6 @@ export const PRICING_TIERS_CLIENT: Record<string, PricingTierConfig> = {
     vacancy_credits: 10,
     contact_credits: 10,
     badge: "🎁 +10 Free Contacts",
-    highlight: true,
     description: "10 Vacancies + 10 Free Line Manager Unlocks (Save 50 AED)",
   },
   tier_unlimited: {

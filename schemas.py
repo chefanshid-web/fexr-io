@@ -413,3 +413,31 @@ class HunterJobItem(BaseModel):
     posted_date: Optional[str] = "Recently Posted"
     location: Optional[str] = "United Arab Emirates"
     is_unlocked: bool = False
+
+
+# ==============================================================================
+# UNLOCK AND WALLET MONETIZATION SCHEMAS
+# ==============================================================================
+
+class ApplicationUnlockRequest(BaseModel):
+    add_manager: bool = False
+    provider: Optional[PaymentProvider] = PaymentProvider.STRIPE
+
+
+class ApplicationUnlockResponse(BaseModel):
+    application_id: str
+    is_unlocked: bool
+    is_free: bool = False
+    free_unlocks_used: int = 0
+    apply_url: Optional[str] = None
+    has_manager_addon: bool = False
+    payment_required: bool = False
+    checkout_url: Optional[str] = None
+    wallet_balance: int = 0
+    message: str
+
+
+class TopUpRequest(BaseModel):
+    tier: str = Field(..., description="topup_25, topup_50, tier_wallet_topup_25, tier_wallet_topup_50")
+    provider: Optional[PaymentProvider] = PaymentProvider.STRIPE
+

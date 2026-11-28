@@ -395,7 +395,9 @@ def test_unlock_manager_paywall_and_credit_deduction(client: TestClient, db_sess
     assert "1 credit ($1) required" in res_fail.json()["detail"]
 
     # 2. Grant 1 credit ($1)
+    user.vacancy_credits = 1
     user.credits = 1
+    user.contact_credits = 0
     db_session.commit()
 
     # 3. Pay 1 credit to unlock contact details

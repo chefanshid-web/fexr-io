@@ -40,11 +40,18 @@ async def lifespan(app: FastAPI):
             "SECURITY WARNING: Server started with default development SECRET_KEY. "
             "Set a strong SECRET_KEY in production!"
         )
-    Base.metadata.create_all(bind=engine)
-    logger.info("Database schema synchronized (refresh_tokens ensured) and pool established.")
+    import database
+    try:
+        Base.metadata.create_all(bind=database.engine)
+        logger.info("Database schema synchronized (refresh_tokens ensured) and pool established.")
+    except Exception as e:
+        logger.warning(f"Database schema initialization deferred: {e}")
     yield
     logger.info("Shutting down Fexr.io API...")
-    engine.dispose()
+    try:
+        database.engine.dispose()
+    except Exception:
+        pass
 
 
 app = FastAPI(

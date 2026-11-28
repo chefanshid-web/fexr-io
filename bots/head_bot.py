@@ -53,6 +53,7 @@ class HeadBot:
             from services.email_service import send_package_email
             profile = getattr(user, "profile", None)
             candidate_name = f"{profile.first_name} {profile.last_name}".strip() if profile else (user.full_name or user.email.split("@")[0])
+            photo_data = profile.photo_data if profile else None
             send_package_email(
                 email=user.email,
                 application_id=str(application.id),
@@ -65,6 +66,7 @@ class HeadBot:
                 manager_info=application.line_manager_info or {},
                 has_unlocked_manager=bool(application.line_manager_info and application.line_manager_info.get("linkedin_url")),
                 candidate_name=candidate_name,
+                photo_data=photo_data,
             )
         except Exception as exc:
             logger.warning(f"HeadBot: email dispatch failed: {exc}")

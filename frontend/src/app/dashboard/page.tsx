@@ -264,7 +264,7 @@ export default function DashboardPage() {
         job_title: job.job_title,
         company: job.company_name,
         jd_text: job.job_description,
-        source_url: job.job_url,
+        source_url: job.job_url || "",
       });
 
       setApplications((prev) => [newApp, ...prev]);
@@ -976,6 +976,12 @@ export default function DashboardPage() {
                               >
                                 {app.status.replace("_", " ")}
                               </span>
+
+                              {app.is_unlocked && (
+                                <span className="text-[10px] px-2 py-0.5 rounded-full font-bold uppercase bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                  ✓ UNLOCKED
+                                </span>
+                              )}
 
                               {/* 5-Day Cadence Tracker Badge */}
                               {(() => {

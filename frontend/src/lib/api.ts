@@ -18,6 +18,8 @@ export interface UserResponse {
   id: string;
   email: string;
   full_name?: string;
+  role?: string;
+  free_unlocks_used?: number;
   credits: number;
   vacancy_credits?: number;
   contact_credits?: number;
@@ -128,6 +130,8 @@ export interface JobApplication {
     note?: string | null;
   } | null;
   has_unlocked_manager?: boolean;
+  is_unlocked?: boolean;
+  apply_url?: string | null;
   job_posting?: {
     job_title: string;
     company_name: string;
@@ -212,6 +216,24 @@ export interface SupportTicketResolve {
   refund: boolean;
 }
 
+export interface ApplicationUnlockResponse {
+  application_id: string;
+  is_unlocked: boolean;
+  is_free: boolean;
+  free_unlocks_used: number;
+  apply_url?: string | null;
+  has_manager_addon: boolean;
+  payment_required: boolean;
+  checkout_url?: string | null;
+  wallet_balance: number;
+  message: string;
+}
+
+export interface TopUpPayload {
+  tier: string;
+  provider?: PaymentProvider | "stripe" | "tap";
+}
+
 export interface CheckoutPayload {
   plan_type: PlanType | "starter" | "pro_monthly";
   provider: PaymentProvider | "stripe" | "tap";
@@ -249,6 +271,7 @@ export interface AuthResponse {
   token_type?: string;
   expires_in_minutes?: number;
   is_admin?: boolean;
+  role?: string;
 }
 
 
@@ -754,6 +777,29 @@ class ApiClient {
     return this.request<CheckoutResponse>("/payments/checkout", {
       method: "POST",
       body: JSON.stringify(payload),
+    });
+  }
+
+  async unlockApplication(
+    applicationId: string,
+    payload: { add_manager?: boolean; provider?: "stripe" | "tap" } = {}
+  ): Promise<ApplicationUnlockResponse> {
+    return this.request<ApplicationUnlockResponse>(`/applications/${applicationId}/unlock`, {
+      method: "POST",
+      body: JSON.stringify({
+        add_manager: payload.add_manager ?? false,
+        provider: payload.provider ?? "stripe",
+      }),
+    });
+  }
+
+  async topUpWallet(payload: TopUpPayload): Promise<CheckoutResponse> {
+    return this.request<CheckoutResponse>("/payments/topup", {
+      method: "POST",
+      body: JSON.stringify({
+        tier: payload.tier,
+        provider: payload.provider ?? "stripe",
+      }),
     });
   }
 

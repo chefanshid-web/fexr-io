@@ -13,8 +13,10 @@ from api.deps import get_current_user
 from database import get_db
 from enums import PaymentProvider
 from models import User
-from schemas import CheckoutRequest, CheckoutResponse
-from services.payment_service import PaymentGateway
+from schemas import CheckoutRequest, CheckoutResponse, TopUpRequest
+from services.payment_service import PaymentGateway, PRICING_TIERS
+from enums import PlanType
+from decimal import Decimal
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +51,52 @@ def create_checkout(
         checkout_url=result["checkout_url"],
         transaction_id=result["transaction_id"],
         provider=payload.provider,
+    )
+
+
+@router.post("/topup", response_model=CheckoutResponse)
+def create_topup(
+    payload: TopUpRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> CheckoutResponse:
+    """Creates a wallet top-up checkout session for 25 AED (25 credits) or 50 AED (55 credits)."""
+    tier_key = payload.tier
+    if tier_key not in PRICING_TIERS:
+        if f"tier_wallet_{tier_key}" in PRICING_TIERS:
+            tier_key = f"tier_wallet_{tier_key}"
+        elif f"tier_{tier_key}" in PRICING_TIERS:
+            tier_key = f"tier_{tier_key}"
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Invalid top-up tier: {payload.tier}",
+            )
+
+    tier_meta = PRICING_TIERS[tier_key]
+    gateway = PaymentGateway(db)
+    provider = payload.provider or PaymentProvider.STRIPE
+    try:
+        result = gateway.create_checkout_session(
+            user=current_user,
+            provider=provider,
+            plan_type=tier_meta.get("plan_type", PlanType.STARTER),
+            amount=tier_meta["amount"],
+            credits=tier_meta.get("vacancy_credits", 0),
+            currency=tier_meta.get("currency", "AED"),
+            purchase_tier=tier_key,
+        )
+    except Exception as exc:
+        logger.exception(f"Top-up checkout creation failed for user {current_user.id}: {exc}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Could not create top-up checkout session. Please try again.",
+        )
+
+    return CheckoutResponse(
+        checkout_url=result["checkout_url"],
+        transaction_id=result["transaction_id"],
+        provider=provider,
     )
 
 

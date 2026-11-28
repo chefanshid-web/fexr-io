@@ -62,6 +62,7 @@ def test_community_post_instant_analysis(client: TestClient, db_session: Session
     user = User(
         email="analyst_user@example.com",
         credits=2,
+        vacancy_credits=2,
         is_active=True,
     )
     db_session.add(user)
@@ -114,6 +115,8 @@ def test_unlock_manager_transaction_logging(client: TestClient, db_session: Sess
     user = User(
         email="unlock_tx_user@example.com",
         credits=3,
+        vacancy_credits=3,
+        contact_credits=1,
         is_active=True,
     )
     db_session.add(user)
@@ -170,6 +173,8 @@ def test_unlock_manager_auto_refund_on_failure(client: TestClient, db_session: S
     user = User(
         email="unfindable_role_user@example.com",
         credits=2,
+        vacancy_credits=2,
+        contact_credits=2,
         is_active=True,
     )
     db_session.add(user)
@@ -230,6 +235,8 @@ def test_support_ticket_flow_and_admin_refund(client: TestClient, db_session: Se
     user = User(
         email="dispute_candidate@example.com",
         credits=0,
+        vacancy_credits=0,
+        contact_credits=0,
         is_active=True,
     )
     db_session.add(user)
