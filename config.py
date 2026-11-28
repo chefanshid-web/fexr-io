@@ -43,6 +43,11 @@ class Settings(BaseSettings):
 
     # Email Delivery
     RESEND_API_KEY: str = ""
+    SMTP_HOST: str = "smtp.gmail.com"
+    SMTP_PORT: int = 587
+    SMTP_USER: str = ""
+    SMTP_APP_PASSWORD: str = ""
+    ENVIRONMENT: str = "development"
 
     # Payments
     STRIPE_SECRET_KEY: str = "sk_test_mock_stripe_key"

@@ -496,8 +496,8 @@ class ApiClient {
     return res;
   }
 
-  async requestOtp(email: string): Promise<{ message: string; email: string }> {
-    return this.request<{ message: string; email: string }>("/auth/request-otp", {
+  async requestOtp(email: string): Promise<{ message: string; email: string; dev_otp?: string }> {
+    return this.request<{ message: string; email: string; dev_otp?: string }>("/auth/request-otp", {
       method: "POST",
       body: JSON.stringify({ email: email.trim().toLowerCase() }),
     });

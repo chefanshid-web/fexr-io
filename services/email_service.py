@@ -11,6 +11,10 @@ Otherwise, falls back gracefully to console logging (mock mode) so the app never
 import json
 import re
 import logging
+import smtplib
+from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
+from email.mime.application import MIMEApplication
 from typing import Any, Dict, List, Optional
 from config import settings
 from services.pdf_service import generate_asset_pdf, generate_cover_letter_pdf, generate_cv_pdf, generate_prep_pack_pdf
@@ -24,6 +28,72 @@ except ImportError:
     resend = None
 
 CHEF_OWNER_EMAIL = "chefanshid@gmail.com"
+
+
+def is_resend_configured() -> bool:
+    """Returns True if a valid non-placeholder RESEND_API_KEY is set and resend is available."""
+    api_key = (getattr(settings, "RESEND_API_KEY", "") or "").strip()
+    return bool(api_key and not api_key.startswith("re_your_key") and resend is not None)
+
+
+def is_smtp_configured() -> bool:
+    """Returns True if Gmail SMTP user and app password are configured."""
+    user = (getattr(settings, "SMTP_USER", "") or "").strip()
+    password = (getattr(settings, "SMTP_APP_PASSWORD", "") or "").strip()
+    return bool(user and password)
+
+
+def send_smtp_email(
+    to_email: str,
+    subject: str,
+    html_content: str,
+    attachments: Optional[List[Dict[str, Any]]] = None,
+) -> bool:
+    """
+    Sends an email via Gmail SMTP (STARTTLS on port 587).
+    Supports multiple binary attachments (PDF, DOCX).
+    """
+    if not is_smtp_configured():
+        return False
+
+    smtp_host = getattr(settings, "SMTP_HOST", "smtp.gmail.com") or "smtp.gmail.com"
+    smtp_port = int(getattr(settings, "SMTP_PORT", 587) or 587)
+    smtp_user = getattr(settings, "SMTP_USER", "").strip()
+    smtp_pass = getattr(settings, "SMTP_APP_PASSWORD", "").strip()
+
+    msg = MIMEMultipart("mixed")
+    msg["From"] = f"Fexr.io <{smtp_user}>"
+    msg["To"] = to_email
+    msg["Subject"] = subject
+
+    alt_part = MIMEMultipart("alternative")
+    alt_part.attach(MIMEText(html_content, "html", "utf-8"))
+    msg.attach(alt_part)
+
+    if attachments:
+        for att in attachments:
+            fname = att.get("filename", "attachment.bin")
+            content = att.get("content", b"")
+            if isinstance(content, list):
+                content = bytes(content)
+            elif isinstance(content, str):
+                content = content.encode("utf-8")
+            part = MIMEApplication(content, Name=fname)
+            part["Content-Disposition"] = f'attachment; filename="{fname}"'
+            msg.attach(part)
+
+    try:
+        with smtplib.SMTP(smtp_host, smtp_port, timeout=15) as server:
+            server.ehlo()
+            server.starttls()
+            server.ehlo()
+            server.login(smtp_user, smtp_pass)
+            server.send_message(msg)
+        logger.info(f"Email successfully dispatched via Gmail SMTP to {to_email}")
+        return True
+    except Exception as e:
+        logger.warning(f"Gmail SMTP dispatch failed to {to_email}: {e}")
+        return False
 
 def sanitize_email_text(text: str) -> str:
     """Strips LaTeX formatting, backslashes, and converts markdown bold into HTML strong tags."""
@@ -53,8 +123,20 @@ def is_resend_configured() -> bool:
 def send_otp_email(email: str, code: str) -> bool:
     """
     Dispatches a 6-digit one-time password (OTP) to the candidate's email.
-    If RESEND_API_KEY is set, sends via Resend SDK; otherwise logs to console (mock mode).
+    Order of preference:
+      1. Resend SDK (if RESEND_API_KEY configured)
+      2. Gmail SMTP (if SMTP_USER and SMTP_APP_PASSWORD configured)
+      3. Console / Mock mode fallback
     """
+    otp_html = (
+        f"<div style='font-family: -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px;'>"
+        f"<h2 style='color: #0f172a; margin-top: 0;'>Welcome to Fexr.io</h2>"
+        f"<p style='color: #475569; font-size: 15px;'>Your 6-digit verification code is:</p>"
+        f"<div style='background: #f1f5f9; padding: 16px; border-radius: 8px; text-align: center; font-size: 28px; font-weight: bold; letter-spacing: 6px; color: #1d4ed8; font-family: monospace;'>{code}</div>"
+        f"<p style='color: #64748b; font-size: 13px; margin-top: 20px;'>This code expires in 10 minutes. Do not share this code with anyone.</p>"
+        f"</div>"
+    )
+
     if is_resend_configured():
         try:
             resend.api_key = settings.RESEND_API_KEY.strip()
@@ -62,14 +144,7 @@ def send_otp_email(email: str, code: str) -> bool:
                 "from": "Fexr.io <onboarding@resend.dev>",
                 "to": [email],
                 "subject": f"Your Fexr.io Verification Code: {code}",
-                "html": (
-                    f"<div style='font-family: -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px;'>"
-                    f"<h2 style='color: #0f172a; margin-top: 0;'>Welcome to Fexr.io</h2>"
-                    f"<p style='color: #475569; font-size: 15px;'>Your 6-digit verification code is:</p>"
-                    f"<div style='background: #f1f5f9; padding: 16px; border-radius: 8px; text-align: center; font-size: 28px; font-weight: bold; letter-spacing: 6px; color: #1d4ed8; font-family: monospace;'>{code}</div>"
-                    f"<p style='color: #64748b; font-size: 13px; margin-top: 20px;'>This code expires in 10 minutes. Do not share this code with anyone.</p>"
-                    f"</div>"
-                ),
+                "html": otp_html,
             }
             try:
                 resend.Emails.send(params)
@@ -86,12 +161,21 @@ def send_otp_email(email: str, code: str) -> bool:
                     return True
                 raise resend_err
         except Exception as e:
-            logger.warning(f"Resend dispatch failed ({e}). Falling back to mock console output.")
+            logger.warning(f"Resend dispatch failed ({e}). Attempting Gmail SMTP fallback.")
+
+    # Gmail SMTP Fallback
+    if is_smtp_configured():
+        if send_smtp_email(
+            to_email=email,
+            subject=f"Your Fexr.io Verification Code: {code}",
+            html_content=otp_html,
+        ):
+            return True
 
     # Console / Mock Mode Fallback
     banner = (
         f"\n=======================================================\n"
-        f"📧 [FEXR.IO EMAIL SERVICE - OTP VERIFICATION]\n"
+        f"[FEXR.IO EMAIL SERVICE - OTP VERIFICATION]\n"
         f"Recipient : {email}\n"
         f"OTP Code  : {code}\n"
         f"Validity  : 10 minutes\n"
@@ -430,13 +514,23 @@ def send_package_email(
                 raise resend_err
         except Exception as e:
             logger.warning(
-                f"Resend package dispatch failed ({e}). Falling back to mock console output."
+                f"Resend package dispatch failed ({e}). Attempting Gmail SMTP fallback."
             )
+
+    # Gmail SMTP Fallback
+    if is_smtp_configured():
+        if send_smtp_email(
+            to_email=email,
+            subject=f"Your Application Package for {job_title} at {company_name} is Ready",
+            html_content=html_content,
+            attachments=attachments,
+        ):
+            return True
 
     # Console / Mock Mode Fallback
     banner = (
         f"\n=======================================================\n"
-        f"📧 [FEXR.IO EMAIL SERVICE - FULL APPLICATION PACKAGE]\n"
+        f"[FEXR.IO EMAIL SERVICE - FULL APPLICATION PACKAGE]\n"
         f"Recipient       : {email}\n"
         f"Application ID  : {application_id}\n"
         f"Role & Company  : {job_title} at {company_name}\n"

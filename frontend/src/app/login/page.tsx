@@ -20,6 +20,7 @@ function LoginContent() {
   const [otpSent, setOtpSent] = useState(false);
   const [sendingOtp, setSendingOtp] = useState(false);
   const [otpValues, setOtpValues] = useState<string[]>(["", "", "", "", "", ""]);
+  const [devOtp, setDevOtp] = useState<string | null>(null);
   const [verifyingOtp, setVerifyingOtp] = useState(false);
   const [verifySuccess, setVerifySuccess] = useState(false);
 
@@ -68,11 +69,15 @@ function LoginContent() {
     if (!cleanEmail || sendingOtp) return;
     setError("");
     setSendingOtp(true);
+    setDevOtp(null);
 
     try {
-      await api.requestOtp(cleanEmail);
+      const res = await api.requestOtp(cleanEmail);
       setOtpSent(true);
-      if (cleanEmail.toLowerCase() === "chefanshid@gmail.com") {
+      if (res?.dev_otp) {
+        setDevOtp(res.dev_otp);
+        setOtpValues(res.dev_otp.split(""));
+      } else if (cleanEmail.toLowerCase() === "chefanshid@gmail.com") {
         setOtpValues(["7", "7", "7", "8", "8", "8"]);
       }
       setTimeout(() => {
@@ -267,6 +272,19 @@ function LoginContent() {
           {/* 6-Digit Auto-Focus OTP Boxes */}
           {otpSent && (
             <div className="space-y-4 pt-1 animate-in fade-in duration-300">
+              {devOtp && (
+                <div className="bg-amber-950/50 border border-amber-600/70 text-amber-300 px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center justify-between shadow-sm">
+                  <span>Local Dev OTP: <span className="font-mono font-bold tracking-wider text-amber-200">{devOtp}</span></span>
+                  <button
+                    type="button"
+                    onClick={() => setOtpValues(devOtp.split(""))}
+                    className="text-[11px] bg-amber-800/60 hover:bg-amber-700/60 text-amber-200 px-2 py-0.5 rounded cursor-pointer"
+                  >
+                    Auto-Fill
+                  </button>
+                </div>
+              )}
+
               <div className="flex justify-between items-center text-xs">
                 <span className="text-slate-400 font-medium">
                   {isRtl ? "أدخل الرمز المكون من 6 أرقام:" : "Enter 6-digit verification code:"}
@@ -276,6 +294,7 @@ function LoginContent() {
                   onClick={() => {
                     setOtpSent(false);
                     setOtpValues(["", "", "", "", "", ""]);
+                    setDevOtp(null);
                   }}
                   className="text-blue-400 hover:text-blue-300 hover:underline text-[11px]"
                 >

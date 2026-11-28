@@ -284,9 +284,19 @@ def request_otp(
     # Send OTP email
     send_otp_email(normalized_email, code)
 
+    # In dev mode when real email credentials are not configured, expose dev_otp for instant local login
+    dev_otp_val = None
+    is_prod = getattr(settings, "ENVIRONMENT", "").lower() == "production"
+    has_resend = bool(getattr(settings, "RESEND_API_KEY", "") and not getattr(settings, "RESEND_API_KEY", "").startswith("re_your_key"))
+    has_smtp = bool(getattr(settings, "SMTP_USER", "") and getattr(settings, "SMTP_APP_PASSWORD", ""))
+
+    if not is_prod and not (has_resend or has_smtp):
+        dev_otp_val = code
+
     return OTPResponse(
         message="A 6-digit verification code has been sent to your email.",
         email=normalized_email,
+        dev_otp=dev_otp_val,
     )
 
 

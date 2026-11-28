@@ -42,6 +42,7 @@ class OTPVerify(BaseModel):
 class OTPResponse(BaseModel):
     message: str
     email: EmailStr
+    dev_otp: Optional[str] = None
 
 
 class GoogleAuthRequest(BaseModel):
