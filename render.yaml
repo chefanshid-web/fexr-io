@@ -27,7 +27,9 @@ services:
       - key: ALGORITHM
         value: HS256
       - key: ACCESS_TOKEN_EXPIRE_MINUTES
-        value: 10080
+        value: 60
+      - key: ADMIN_EMAIL
+        value: chefanshid@gmail.com
       - key: GEMINI_API_KEY
         sync: false
       - key: GOOGLE_CLIENT_ID
@@ -45,4 +47,6 @@ services:
       - key: APOLLO_API_KEY
         sync: false
       - key: HUNTER_API_KEY
+        sync: false
+      - key: JSEARCH_API_KEY
         sync: false

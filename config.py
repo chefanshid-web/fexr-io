@@ -33,8 +33,9 @@ class Settings(BaseSettings):
     # Auth
     SECRET_KEY: str = Field(default="super_secret_jwt_key_for_fexr_co_pilot_2026", description="Cryptographic secret key for signing JWT tokens")
     ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 10080  # Long-lived access token (7 days)
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60  # Short-lived access token (60 minutes)
     REFRESH_TOKEN_EXPIRE_DAYS: int = 30  # Persistent refresh token (30 days)
+    ADMIN_EMAIL: str = "chefanshid@gmail.com"
     GOOGLE_CLIENT_ID: str = ""
     OTP_COOLDOWN_SECONDS: int = 60
     OTP_MAX_PER_WINDOW: int = 5
@@ -55,7 +56,7 @@ class Settings(BaseSettings):
     # Line Manager & Intelligence APIs
     APOLLO_API_KEY: str = ""
     HUNTER_API_KEY: str = ""
-    JSEARCH_API_KEY: str = "765a446c98msh0511177d6ef58b9p1a550bjsn16f7e620472b"
+    JSEARCH_API_KEY: str = Field(default="", description="RapidAPI key for JSearch live job search API")
 
     # Load .env file automatically
     model_config = SettingsConfigDict(env_file=os.path.join(os.path.dirname(__file__), ".env"), extra="ignore")
