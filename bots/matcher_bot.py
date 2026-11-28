@@ -104,7 +104,8 @@ Analyze candidate profile against the Job Description.
 Candidate Skills: {', '.join(profile.skills or [])}
 Candidate Experience: {json.dumps(profile.experience or [])}
 Candidate Education: {json.dumps(profile.education or [])}
-Target Role: {job_title}
+Target Role (Evaluated Posting): {job_title}
+Candidate Edited Target Job Title (Career Pivot): {profile.target_job_title or job_title}
 Target Industry: {profile.target_industry or 'General'}
 Target Company Type: {profile.target_company_type or 'Corporate'}
 Job Description:

@@ -10,6 +10,8 @@ Endpoints for Bot 2 (QuestionnaireBot):
 import logging
 from typing import Optional
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from pydantic import ValidationError
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from api.deps import get_current_user
@@ -95,12 +97,26 @@ def submit_intake(
     try:
         profile = bot.process_answers(current_user, answers)
         db.refresh(profile)
+    except ValueError as exc:
+        db.rollback()
+        logger.warning(f"Validation error during profile normalization for user {current_user.id}: {exc}")
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        )
+    except SQLAlchemyError as exc:
+        db.rollback()
+        logger.exception(f"Database error during profile save for user {current_user.id}: {exc}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Database error while saving your profile. Please ensure database migrations are up to date.",
+        )
     except Exception as exc:
         db.rollback()
         logger.exception(f"QuestionnaireBot failed for user {current_user.id}: {exc}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to normalize profile. Please verify your inputs and try again.",
+            detail=f"Profile normalization error: {exc}",
         )
 
     return profile

@@ -6,12 +6,13 @@ Pydantic v2 models for request validation and response serialization.
 
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import datetime
 from decimal import Decimal
 from typing import Any, List, Optional
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 from enums import ApplicationStatus, GCCCountry, PaymentProvider, PlanType
 
@@ -127,6 +128,7 @@ class CVParseResponse(BaseModel):
     email: Optional[str] = None
     current_location: Optional[str] = "Dubai, UAE"
     phone: Optional[str] = "+971 50 123 4567"
+    linkedin_url: Optional[str] = None
     skills: List[str] = []
     experience: Any = ""
     education: Any = ""
@@ -137,6 +139,19 @@ class QuestionItem(BaseModel):
     text: str
     type: str  # text, textarea, boolean, select
     options: Optional[List[str]] = None
+
+
+def _normalize_url_input(value: Optional[str], field_label: str = "URL") -> Optional[str]:
+    if value is None:
+        return None
+    cleaned = str(value).strip()
+    if not cleaned:
+        return None
+    if not re.match(r"^https?://", cleaned, flags=re.IGNORECASE):
+        cleaned = f"https://{cleaned.lstrip('/')}"
+    if "." not in cleaned.split("://", 1)[-1]:
+        raise ValueError(f"{field_label} must be a valid web link (e.g. https://linkedin.com/in/username).")
+    return cleaned[:255]
 
 
 class ProfileIntake(BaseModel):
@@ -159,6 +174,34 @@ class ProfileIntake(BaseModel):
     skills_raw: str = Field(..., description="Comma-separated or list of skills")
     experience_raw: str = Field(..., description="Raw text of past work experience or projects")
     education_raw: str = Field(..., description="Raw text of degrees and universities")
+
+    @field_validator("linkedin_url", mode="before")
+    @classmethod
+    def normalize_linkedin_url(cls, v: Any) -> Optional[str]:
+        return _normalize_url_input(v, field_label="LinkedIn URL")
+
+    @field_validator("portfolio_url", mode="before")
+    @classmethod
+    def normalize_portfolio_url(cls, v: Any) -> Optional[str]:
+        if v is None or not str(v).strip():
+            return None
+        return _normalize_url_input(v, field_label="Portfolio URL")
+
+    @field_validator(
+        "target_job_title",
+        "target_industry",
+        "target_company_type",
+        "phone",
+        "current_location",
+        "visa_status",
+        mode="before",
+    )
+    @classmethod
+    def strip_optional_strings(cls, v: Any) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = str(v).strip()
+        return cleaned if cleaned else None
 
 
 class ProfileResponse(BaseModel):

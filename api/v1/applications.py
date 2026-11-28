@@ -225,18 +225,25 @@ def list_applications(
 
 @router.get("/search", response_model=List[HunterJobItem])
 def search_jobs_endpoint(
-    query: str,
+    query: Optional[str] = None,
     country: Optional[str] = "ae",
     current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ) -> List[HunterJobItem]:
     """
     Bot 6 (Hunter): Searches live vacancies across LinkedIn, Bayt, Indeed, etc. via JSearch API.
     Geo-fenced to GCC for regular users (prioritizing UAE); worldwide for admins.
+    Uses candidate's edited target_job_title from their profile if no explicit query is passed.
     Apply links masked until unlocked.
     """
     is_admin = getattr(current_user, "is_admin", False) or getattr(current_user, "role", "") == "admin"
     country_code = country or "ae"
-    jobs = search_jobs(query=query, country=country_code, is_admin=is_admin, mask_links=True)
+    search_query = (query or "").strip()
+    if not search_query:
+        user_profile = db.query(Profile).filter(Profile.user_id == current_user.id).first()
+        if user_profile and getattr(user_profile, "target_job_title", None):
+            search_query = str(user_profile.target_job_title).strip()
+    jobs = search_jobs(query=search_query, country=country_code, is_admin=is_admin, mask_links=True)
     return [HunterJobItem(**j) for j in jobs]
 
 
@@ -1507,7 +1514,11 @@ def get_matched_jobs(
     Aggregates listings from LinkedIn, Indeed, Naukrigulf, Bayt, and CatererGlobal.
     """
     candidate_name = getattr(current_user, "full_name", None) or "Candidate"
-    candidate_headline = getattr(profile, "headline", None) or "Culinary & Operations Specialist"
+    candidate_headline = (
+        getattr(profile, "target_job_title", None)
+        or getattr(profile, "headline", None)
+        or "GCC Career Candidate"
+    )
 
     items = _GCC_HOSPITALITY_VACANCIES.copy()
 

@@ -21,6 +21,15 @@ export default function OnboardingPage() {
   const [extracting, setExtracting] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+
+  const normalizeLinkedInUrl = (raw?: string | null): string => {
+    const trimmed = (raw || "").trim();
+    if (!trimmed) return "";
+    return /^https?:\/\//i.test(trimmed)
+      ? trimmed
+      : `https://${trimmed.replace(/^\/+/, "")}`;
+  };
 
   const [form, setForm] = useState<ProfileIntakePayload>({
     first_name: "",
@@ -28,7 +37,6 @@ export default function OnboardingPage() {
     phone: "",
     current_location: "Dubai, UAE",
     linkedin_url: "",
-    portfolio_url: "",
     target_countries: ["uae", "saudi_arabia"],
     visa_status: "Employment Visa (Transferable)",
     notice_period_days: 30,
@@ -60,10 +68,11 @@ export default function OnboardingPage() {
           ...prev,
           first_name: existing.first_name || prev.first_name,
           last_name: existing.last_name || prev.last_name,
-          phone: (existing as any).phone || prev.phone,
-          current_location: (existing as any).current_location || prev.current_location,
-          target_job_title: (existing as any).target_job_title || prev.target_job_title || "Commis Chef / Culinary Professional",
-          target_industry: (existing as any).target_industry || prev.target_industry || "Hospitality, Culinary & Luxury Dining",
+          phone: existing.phone || prev.phone,
+          current_location: existing.current_location || prev.current_location,
+          linkedin_url: normalizeLinkedInUrl(existing.linkedin_url) || prev.linkedin_url,
+          target_job_title: existing.target_job_title || prev.target_job_title || "",
+          target_industry: existing.target_industry || prev.target_industry || "",
           skills_raw: Array.isArray(existing.skills) ? existing.skills.join(", ") : (existing.skills || prev.skills_raw),
           experience_raw: Array.isArray(existing.experience) ? existing.experience.map((e: any) => `${e.title || ""} at ${e.company || ""}: ${Array.isArray(e.highlights) ? e.highlights.join("; ") : e.description || ""}`).join("\n\n") : prev.experience_raw,
           education_raw: Array.isArray(existing.education) ? existing.education.map((e: any) => `${e.degree || ""} from ${e.institution || ""}`).join("\n") : prev.education_raw,
@@ -85,6 +94,13 @@ export default function OnboardingPage() {
 
   const updateField = (field: keyof ProfileIntakePayload, value: any) => {
     setForm((prev) => ({ ...prev, [field]: value }));
+    if (fieldErrors[field]) {
+      setFieldErrors((prev) => {
+        const next = { ...prev };
+        delete next[field];
+        return next;
+      });
+    }
   };
 
   const toggleCountry = (countryId: string) => {
@@ -102,6 +118,7 @@ export default function OnboardingPage() {
     if (!file) return;
     setExtracting(true);
     setError("");
+    setFieldErrors({});
 
     try {
       const parsed = await api.parseCv(file);
@@ -109,20 +126,20 @@ export default function OnboardingPage() {
       // Prepopulate form based on extracted CV data
       const inferredRole = (parsed as any).experience_json?.[0]?.title || "";
       const textToScan = `${parsed.experience || ""} ${Array.isArray(parsed.skills) ? parsed.skills.join(" ") : ""}`.toLowerCase();
+      const extractedLinkedIn = normalizeLinkedInUrl(parsed.linkedin_url);
 
       setForm((prev) => {
         let detectedIndustry = prev.target_industry;
-        let detectedRole = prev.target_job_title || inferredRole;
+        const userEditedRole = (prev.target_job_title || "").trim();
+        let detectedRole = userEditedRole || inferredRole;
 
-        if (textToScan.includes("chef") || textToScan.includes("culinary") || textToScan.includes("kitchen") || textToScan.includes("michelin") || textToScan.includes("food") || textToScan.includes("hotel")) {
-          detectedIndustry = "Hospitality, Culinary & Luxury Dining";
-          if (!detectedRole) detectedRole = "Commis Chef / Culinary Professional";
+        if (textToScan.includes("chef") || textToScan.includes("culinary") || textToScan.includes("kitchen") || textToScan.includes("barista") || textToScan.includes("hostess") || textToScan.includes("hospitality") || textToScan.includes("hotel")) {
+          if (!detectedIndustry) detectedIndustry = "Hospitality, Food & Beverage";
         } else if (textToScan.includes("software") || textToScan.includes("developer") || textToScan.includes("engineer")) {
-          detectedIndustry = "Technology & Software Engineering";
+          if (!detectedIndustry) detectedIndustry = "Technology & Software Engineering";
           if (!detectedRole) detectedRole = "Software Engineer";
         } else {
-          if (!detectedIndustry) detectedIndustry = "GCC Enterprise & Professional Services";
-          if (!detectedRole) detectedRole = "Senior Professional";
+          if (!detectedIndustry) detectedIndustry = "GCC Enterprise & Operations";
         }
 
         return {
@@ -131,6 +148,7 @@ export default function OnboardingPage() {
           last_name: parsed.last_name || prev.last_name,
           current_location: parsed.current_location || prev.current_location,
           phone: parsed.phone || prev.phone,
+          linkedin_url: extractedLinkedIn || prev.linkedin_url,
           target_job_title: detectedRole,
           target_industry: detectedIndustry,
           skills_raw: Array.isArray(parsed.skills) ? parsed.skills.join(", ") : parsed.skills || prev.skills_raw,
@@ -155,7 +173,6 @@ export default function OnboardingPage() {
       phone: "",
       current_location: "Dubai, UAE",
       linkedin_url: "",
-      portfolio_url: "",
       target_countries: ["uae", "saudi_arabia"],
       visa_status: "Employment Visa (Transferable)",
       notice_period_days: 30,
@@ -168,23 +185,58 @@ export default function OnboardingPage() {
       education_raw: "",
     });
     setAcademicProjects("");
+    setFieldErrors({});
     setError("");
     setStep(2);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form.first_name.trim() || !form.last_name.trim()) {
-      setError("Please provide first and last name.");
+    const nextFieldErrors: Record<string, string> = {};
+
+    if (!form.target_job_title?.trim()) {
+      nextFieldErrors.target_job_title = "Please enter your target job title (e.g. barista, hostess).";
+    }
+    if (!form.first_name.trim()) {
+      nextFieldErrors.first_name = "First name is required.";
+    }
+    if (!form.last_name.trim()) {
+      nextFieldErrors.last_name = "Last name is required.";
+    }
+
+    const normalizedLinkedIn = normalizeLinkedInUrl(form.linkedin_url);
+    if (normalizedLinkedIn && !normalizedLinkedIn.split("://")[1]?.includes(".")) {
+      nextFieldErrors.linkedin_url = "LinkedIn URL must be a valid link such as linkedin.com/in/your-name.";
+    }
+    if (!form.is_fresher && !form.experience_raw.trim()) {
+      nextFieldErrors.experience_raw = "Please list your work experience or enable Fresh Graduate.";
+    }
+    if (!form.education_raw.trim()) {
+      nextFieldErrors.education_raw = "Education details are required.";
+    }
+    if (!form.skills_raw.trim()) {
+      nextFieldErrors.skills_raw = "Please list at least one core skill.";
+    }
+
+    if (Object.keys(nextFieldErrors).length > 0) {
+      setFieldErrors(nextFieldErrors);
+      setError(Object.values(nextFieldErrors)[0]);
       return;
     }
 
+    setFieldErrors({});
     setError("");
     setSubmitting(true);
 
     try {
-      const payloadToSend = {
+      const payloadToSend: ProfileIntakePayload = {
         ...form,
+        first_name: form.first_name.trim(),
+        last_name: form.last_name.trim(),
+        target_job_title: form.target_job_title?.trim(),
+        target_industry: form.target_industry?.trim(),
+        linkedin_url: normalizedLinkedIn || undefined,
+        portfolio_url: undefined,
         experience_raw: form.is_fresher
           ? `Academic Projects: ${academicProjects}\n${form.experience_raw}`
           : form.experience_raw,
@@ -193,7 +245,13 @@ export default function OnboardingPage() {
       await api.submitIntake(payloadToSend);
       router.push("/dashboard");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to structure profile with Bot 2.");
+      const msg = err instanceof Error ? err.message : "Could not save your profile. Please verify highlighted fields.";
+      if (msg.toLowerCase().includes("linkedin")) {
+        setFieldErrors({ linkedin_url: msg });
+      } else if (msg.toLowerCase().includes("target_job_title")) {
+        setFieldErrors({ target_job_title: msg });
+      }
+      setError(msg);
       setSubmitting(false);
     }
   };
@@ -323,9 +381,14 @@ export default function OnboardingPage() {
                     type="text"
                     value={form.target_job_title || ""}
                     onChange={(e) => updateField("target_job_title", e.target.value)}
-                    placeholder="e.g. Senior Solutions Architect"
-                    className="w-full px-3.5 py-2.5 bg-white border border-blue-200 rounded-xl text-xs focus:ring-2 focus:ring-blue-600 outline-none font-medium text-gray-900"
+                    placeholder="e.g. Barista, Hostess, Sales Executive"
+                    className={`w-full px-3.5 py-2.5 bg-white border rounded-xl text-xs focus:ring-2 focus:ring-blue-600 outline-none font-medium text-gray-900 ${
+                      fieldErrors.target_job_title ? "border-red-400" : "border-blue-200"
+                    }`}
                   />
+                  {fieldErrors.target_job_title && (
+                    <p className="text-[11px] text-red-600 mt-1">{fieldErrors.target_job_title}</p>
+                  )}
                 </div>
 
                 <div>
@@ -334,7 +397,7 @@ export default function OnboardingPage() {
                     type="text"
                     value={form.target_industry || ""}
                     onChange={(e) => updateField("target_industry", e.target.value)}
-                    placeholder="e.g. Fintech, Cloud, Energy"
+                    placeholder="e.g. Hospitality, Retail, Fintech"
                     className="w-full px-3.5 py-2.5 bg-white border border-blue-200 rounded-xl text-xs focus:ring-2 focus:ring-blue-600 outline-none font-medium text-gray-900"
                   />
                 </div>
@@ -409,29 +472,29 @@ export default function OnboardingPage() {
               </div>
             </div>
 
-            {/* LinkedIn & Portfolio */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 mb-1">LinkedIn Profile URL</label>
-                <input
-                  type="url"
-                  value={form.linkedin_url || ""}
-                  onChange={(e) => updateField("linkedin_url", e.target.value)}
-                  placeholder="https://linkedin.com/in/username"
-                  className="w-full px-3.5 py-2.5 border border-gray-300 rounded-xl text-xs focus:ring-2 focus:ring-blue-600 outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 mb-1">Portfolio or GitHub URL</label>
-                <input
-                  type="url"
-                  value={form.portfolio_url || ""}
-                  onChange={(e) => updateField("portfolio_url", e.target.value)}
-                  placeholder="https://myportfolio.dev"
-                  className="w-full px-3.5 py-2.5 border border-gray-300 rounded-xl text-xs focus:ring-2 focus:ring-blue-600 outline-none"
-                />
-              </div>
+            {/* LinkedIn Profile URL (Auto-extracted & normalized) */}
+            <div>
+              <label className="block text-xs font-semibold text-gray-700 mb-1">
+                LinkedIn Profile URL <span className="text-gray-400 font-normal">(optional)</span>
+              </label>
+              <input
+                type="text"
+                value={form.linkedin_url || ""}
+                onChange={(e) => updateField("linkedin_url", e.target.value)}
+                onBlur={(e) => {
+                  const norm = normalizeLinkedInUrl(e.target.value);
+                  if (norm !== e.target.value) {
+                    updateField("linkedin_url", norm);
+                  }
+                }}
+                placeholder="linkedin.com/in/your-name"
+                className={`w-full px-3.5 py-2.5 border rounded-xl text-xs focus:ring-2 focus:ring-blue-600 outline-none ${
+                  fieldErrors.linkedin_url ? "border-red-400" : "border-gray-300"
+                }`}
+              />
+              {fieldErrors.linkedin_url && (
+                <p className="text-[11px] text-red-600 mt-1">{fieldErrors.linkedin_url}</p>
+              )}
             </div>
 
             {/* Target GCC Countries Multi-Select */}

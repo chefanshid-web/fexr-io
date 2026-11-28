@@ -90,6 +90,19 @@ class QuestionnaireBot:
         email_match = re.search(r"[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+", text)
         email = email_match.group(0).strip() if email_match else ""
 
+        # LinkedIn URL
+        linkedin_match = re.search(
+            r"(?:https?://)?(?:[a-z]{2,3}\.)?(?:www\.)?linkedin\.com/in/[A-Za-z0-9\-_%]+/?",
+            text,
+            re.IGNORECASE,
+        )
+        linkedin_url = ""
+        if linkedin_match:
+            raw_li = linkedin_match.group(0).strip().rstrip("/")
+            if not re.match(r"^https?://", raw_li, re.IGNORECASE):
+                raw_li = f"https://{raw_li}"
+            linkedin_url = raw_li
+
         # Phone
         phone_match = re.search(
             r"(?:\+?971|\+?966|\+?965|\+?974|\+?973|\+?968|\+?\d{1,3})[\s\-(]?\d{1,4}\)?[\s\-]?\d{3,4}[\s\-]?\d{3,5}",
@@ -174,6 +187,7 @@ class QuestionnaireBot:
             "email": email,
             "phone": phone or "+971 50 123 4567",
             "current_location": current_location,
+            "linkedin_url": linkedin_url or None,
             "skills": found_skills or ["Professional Communications", "Problem Solving", "Team Leadership"],
             "experience": exp_text or "Verified professional experience in candidate CV",
             "education": edu_text or "Higher education / degree in candidate CV",
@@ -247,6 +261,7 @@ class QuestionnaireBot:
             '  "email": "email@example.com",\n'
             '  "phone": "+971...",\n'
             '  "current_location": "City, Country",\n'
+            '  "linkedin_url": "https://linkedin.com/in/username (or null if absent)",\n'
             '  "skills": ["Skill 1", "Skill 2"],\n'
             '  "experience": [{"title": "Role", "company": "Company", "duration": "Dates", "details": "Summary"}],\n'
             '  "education": [{"degree": "Degree", "institution": "University", "year": "Year"}]\n'
@@ -301,12 +316,17 @@ class QuestionnaireBot:
             elif isinstance(edu_data, str):
                 edu_str = edu_data
 
+            raw_linkedin = (parsed_data.get("linkedin_url") or baseline.get("linkedin_url") or "").strip()
+            if raw_linkedin and not re.match(r"^https?://", raw_linkedin, re.IGNORECASE):
+                raw_linkedin = f"https://{raw_linkedin.lstrip('/')}"
+
             return {
                 "first_name": parsed_data.get("first_name") or baseline.get("first_name", "Candidate"),
                 "last_name": parsed_data.get("last_name") or baseline.get("last_name", ""),
                 "email": parsed_data.get("email") or baseline.get("email", ""),
                 "phone": parsed_data.get("phone") or baseline.get("phone", "+971 50 123 4567"),
                 "current_location": parsed_data.get("current_location") or baseline.get("current_location", "Dubai, UAE"),
+                "linkedin_url": raw_linkedin or None,
                 "skills": parsed_data.get("skills") if isinstance(parsed_data.get("skills"), list) and parsed_data.get("skills") else baseline.get("skills", []),
                 "experience": exp_str or baseline.get("experience", ""),
                 "education": edu_str or baseline.get("education", ""),
@@ -367,12 +387,30 @@ class QuestionnaireBot:
         profile.last_name = answers.get("last_name", profile.last_name)
         profile.phone = answers.get("phone", profile.phone)
         profile.current_location = answers.get("current_location", profile.current_location)
-        profile.linkedin_url = answers.get("linkedin_url", profile.linkedin_url)
-        profile.portfolio_url = answers.get("portfolio_url", profile.portfolio_url)
+        raw_li = answers.get("linkedin_url")
+        if isinstance(raw_li, str):
+            raw_li = raw_li.strip()
+            if not raw_li:
+                raw_li = None
+            elif not re.match(r"^https?://", raw_li, re.IGNORECASE):
+                raw_li = f"https://{raw_li.lstrip('/')}"
+        profile.linkedin_url = raw_li if "linkedin_url" in answers else profile.linkedin_url
+
+        raw_port = answers.get("portfolio_url")
+        if isinstance(raw_port, str):
+            raw_port = raw_port.strip() or None
+        profile.portfolio_url = raw_port if "portfolio_url" in answers else profile.portfolio_url
+
         profile.is_fresher = answers.get("is_fresher", profile.is_fresher)
         profile.notice_period_days = answers.get("notice_period_days", profile.notice_period_days)
         profile.visa_status = answers.get("visa_status", profile.visa_status)
-        profile.target_job_title = answers.get("target_job_title", profile.target_job_title)
+
+        edited_target_title = answers.get("target_job_title")
+        if isinstance(edited_target_title, str):
+            edited_target_title = edited_target_title.strip() or None
+        if "target_job_title" in answers:
+            profile.target_job_title = edited_target_title
+
         profile.target_company_type = answers.get("target_company_type", profile.target_company_type)
         profile.target_industry = answers.get("target_industry", profile.target_industry)
         if "photo_data" in answers and answers["photo_data"]:

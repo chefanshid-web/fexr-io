@@ -76,7 +76,7 @@ export default function DashboardPage() {
 
   // Job Form state
   // Hunter Bot (Bot 6) Job Search
-  const [targetJobTitle, setTargetJobTitle] = useState("Demi Chef");
+  const [targetJobTitle, setTargetJobTitle] = useState("");
   const [targetCountry, setTargetCountry] = useState("ae");
   const [hunterJobs, setHunterJobs] = useState<HunterJob[]>([]);
   const [searchingJobs, setSearchingJobs] = useState(false);
@@ -108,13 +108,14 @@ export default function DashboardPage() {
 
     async function loadData() {
       try {
-        const [me, apps, matchedRes] = await Promise.all([
+        const [me, apps, matchedRes, profileRes] = await Promise.all([
           api.getMe(),
           api.listApplications(),
           api.getMatchedJobs().catch((err) => {
             console.warn("Matched jobs load:", err);
             return null;
           }),
+          api.getProfile().catch(() => null),
         ]);
         setUser(me);
         setApplications(apps);
@@ -122,7 +123,9 @@ export default function DashboardPage() {
           setMatchedVacancies(matchedRes.vacancies);
           if (matchedRes.candidate_name) setCandidateName(matchedRes.candidate_name);
         }
-        api.searchJobs("Demi Chef", "ae")
+        const preferredRole = profileRes?.target_job_title?.trim() || "Hospitality & Service";
+        setTargetJobTitle(preferredRole);
+        api.searchJobs(preferredRole, "ae")
           .then((jobs) => setHunterJobs(jobs))
           .catch((err) => console.warn("Hunter jobs load error:", err));
       } catch (err: any) {
@@ -238,7 +241,7 @@ export default function DashboardPage() {
     setError("");
     setSearchingJobs(true);
     try {
-      const q = targetJobTitle.trim() || "Chef";
+      const q = targetJobTitle.trim() || "Hospitality & Service";
       const results = await api.searchJobs(q, targetCountry);
       setHunterJobs(results);
     } catch (err: any) {
@@ -732,7 +735,7 @@ export default function DashboardPage() {
                   <div className="relative">
                     <input
                       type="text"
-                      placeholder="e.g. Demi Chef, Sous Chef, Executive Chef..."
+                      placeholder="e.g. Barista, Hostess, Demi Chef, Operations Manager..."
                       value={targetJobTitle}
                       onChange={(e) => setTargetJobTitle(e.target.value)}
                       className="w-full pl-9 pr-4 py-2.5 bg-gray-50/80 border border-gray-200 rounded-2xl text-xs font-medium focus:bg-white focus:ring-2 focus:ring-blue-600 focus:border-blue-600 outline-none transition-all placeholder:text-gray-400"

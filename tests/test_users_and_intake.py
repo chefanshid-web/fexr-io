@@ -125,3 +125,72 @@ def test_submit_intake_with_target_fields_and_transferable_skills(client, test_u
     assert p_data["target_industry"] == "Financial Technology"
     assert len(p_data["transferable_skills"]) == 3
 
+
+def test_joanne_onboarding_linkedin_normalization_and_role_pivot(client, auth_headers):
+    """
+    Verifies Joanne's real-user flow:
+      1. LinkedIn URL inside CV is auto-extracted and normalized with https://
+      2. Submitting linkedin.com/in/joanne-alquizar (no https://) + empty/omitted portfolio_url succeeds (200 OK)
+      3. Edited target_job_title ('barista, hostess') is preserved and passed to HunterBot search.
+    """
+    from unittest.mock import patch
+
+    # 1. Parse CV with embedded linkedin.com/in/joanne-alquizar
+    cv_text = (
+        b"Joanne Alquizar\n"
+        b"Dubai, UAE | +971 50 555 0199\n"
+        b"LinkedIn: linkedin.com/in/joanne-alquizar\n"
+        b"Experience\n"
+        b"Demi Chef de Partie at Luxury Hotel Dubai (2022 - 2025)\n"
+        b"Education\n"
+        b"B.Sc. in Hospitality Management\n"
+    )
+    parse_resp = client.post(
+        "/api/v1/intake/parse-cv",
+        headers=auth_headers,
+        files={"file": ("joanne_cv.txt", cv_text, "text/plain")},
+    )
+    assert parse_resp.status_code == 200
+    parsed = parse_resp.json()
+    assert parsed["linkedin_url"] == "https://linkedin.com/in/joanne-alquizar"
+
+    # 2. Submit onboarding payload with no https:// on LinkedIn, no portfolio_url, and pivoted role
+    payload = {
+        "first_name": "Joanne",
+        "last_name": "Alquizar",
+        "phone": "+971 50 555 0199",
+        "current_location": "Dubai, UAE",
+        "linkedin_url": "linkedin.com/in/joanne-alquizar",
+        "portfolio_url": "",
+        "target_job_title": "barista, hostess",
+        "target_industry": "Hospitality, Food & Beverage",
+        "target_company_type": "MNC / Multinational",
+        "target_countries": ["uae"],
+        "is_fresher": False,
+        "skills_raw": "Customer Service, Espresso Preparation, Guest Relations, POS",
+        "experience_raw": "Demi Chef de Partie at Luxury Hotel Dubai (3 years).",
+        "education_raw": "B.Sc. in Hospitality Management",
+    }
+    submit_resp = client.post("/api/v1/intake/submit", headers=auth_headers, json=payload)
+    assert submit_resp.status_code == 200, submit_resp.text
+    saved = submit_resp.json()
+    assert saved["linkedin_url"] == "https://linkedin.com/in/joanne-alquizar"
+    assert saved["portfolio_url"] is None
+    assert saved["target_job_title"] == "barista, hostess"
+
+    # 3. Verify HunterBot search endpoint defaults to edited target_job_title when query omitted
+    with patch("api.v1.applications.search_jobs") as mock_search:
+        mock_search.return_value = [
+            {
+                "job_title": "Barista / Hostess",
+                "company_name": "Emirates Palace",
+                "job_description": "Guest service & specialty coffee",
+                "publisher": "LinkedIn",
+            }
+        ]
+        search_resp = client.get("/api/v1/applications/search?country=ae", headers=auth_headers)
+        assert search_resp.status_code == 200
+        mock_search.assert_called_once()
+        assert mock_search.call_args.kwargs["query"] == "barista, hostess"
+
+

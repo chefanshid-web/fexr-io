@@ -38,66 +38,66 @@ def _generate_fallback_jobs(query: str, country: str, mask_links: bool = True) -
     country_upper = country.upper()
     location_label = "Dubai, UAE" if country.lower() == "ae" else f"{country_upper} Region"
     
-    q = query.strip()
+    q = query.strip() or "Hospitality Specialist"
     raw_list = [
         {
-            "job_title": f"{q} - Western Grill & Fine Dining" if q else "Demi Chef De Partie - Western Grill",
+            "job_title": f"{q} - Luxury Hospitality Team",
             "company_name": "Emirates Palace Mandarin Oriental",
-            "job_url": "https://www.linkedin.com/jobs/view/demi-chef-de-partie-at-mandarin-oriental-41289102",
+            "job_url": "https://www.linkedin.com/jobs/view/hospitality-mandarin-oriental-41289102",
             "job_description": (
-                f"Emirates Palace Mandarin Oriental in Abu Dhabi is seeking a skilled {q or 'Chef'}. "
-                "The candidate will lead station prep, ensure pristine HACCP compliance, manage high-volume luxury banquets, "
-                "and execute wood-fired and specialty grill techniques for VIP and state dining delegations."
+                f"Emirates Palace Mandarin Oriental in Abu Dhabi is seeking an experienced {q}. "
+                "The candidate will deliver five-star guest service, maintain strict brand and hygiene standards, "
+                "manage high-volume luxury operations, and collaborate across front-of-house and service teams."
             ),
             "publisher": "LinkedIn",
             "location": location_label,
             "posted_date": "2 days ago",
         },
         {
-            "job_title": f"{q} - Fine Dining & Central Kitchen" if q else "Chef De Partie - Butchery & Operations",
+            "job_title": f"{q} - Guest Experience & Operations",
             "company_name": "Burj Al Arab Jumeirah",
-            "job_url": "https://www.bayt.com/en/uae/jobs/chef-de-partie-burj-al-arab-5029182/",
+            "job_url": "https://www.bayt.com/en/uae/jobs/hospitality-burj-al-arab-5029182/",
             "job_description": (
-                f"Burj Al Arab Jumeirah is hiring an experienced {q or 'Culinary Professional'} for its flagship kitchens. "
-                "Responsibilities include yield management, prime fabrication, portion control, cross-kitchen butchery distribution, "
-                "and maintaining Michelin-level presentation standards across seven award-winning restaurants."
+                f"Burj Al Arab Jumeirah is hiring a customer-focused {q} for its flagship venues. "
+                "Responsibilities include guest greeting, bespoke beverage and floor service, reservation coordination, "
+                "and upholding ultra-luxury hospitality standards."
             ),
             "publisher": "Bayt",
             "location": location_label,
             "posted_date": "1 day ago",
         },
         {
-            "job_title": f"Senior {q} - Specialty Restaurant" if q else "Junior Sous Chef - Western Kitchen",
+            "job_title": f"Senior {q} - Flagship Venue",
             "company_name": "Atlantis The Royal",
-            "job_url": "https://ae.indeed.com/viewjob?jk=atlantis_royal_chef_91203",
+            "job_url": "https://ae.indeed.com/viewjob?jk=atlantis_royal_91203",
             "job_description": (
-                f"Atlantis The Royal Palm Jumeirah is expanding its signature dining brigade and seeking an exceptional {q or 'Sous Chef'}. "
-                "Must possess deep expertise in premium meats, seafood fabrication, station inventory, line coaching, and guest satisfaction."
+                f"Atlantis The Royal Palm Jumeirah is expanding its signature venues and seeking an exceptional {q}. "
+                "Must possess strong guest communication, shift organization, POS accuracy, and hospitality excellence."
             ),
             "publisher": "Indeed",
             "location": location_label,
             "posted_date": "3 days ago",
         },
         {
-            "job_title": f"{q} - Contemporary Luxury" if q else "Chef De Partie - Robata & Hot Kitchen",
+            "job_title": f"{q} - Contemporary Dining & Lounge",
             "company_name": "Zuma Dubai / DIFC",
-            "job_url": "https://www.catererglobal.com/job/chef-de-partie/zuma-dubai-job982103",
+            "job_url": "https://www.catererglobal.com/job/hospitality/zuma-dubai-job982103",
             "job_description": (
-                f"Zuma Dubai in DIFC is searching for a passionate {q or 'Chef De Partie'} for our high-energy open kitchen. "
-                "Experience with high-volume covers, precision marination, charcoal robata grill, and fast-paced brigade communication required."
+                f"Zuma Dubai in DIFC is searching for a passionate {q} for our high-energy DIFC venue. "
+                "Experience with fast-paced luxury service, VIP guest relations, and team coordination required."
             ),
             "publisher": "CatererGlobal",
             "location": location_label,
             "posted_date": "Just now",
         },
         {
-            "job_title": f"Lead {q} - Pre-Opening Brigade" if q else "Demi Chef De Partie - Luxury Resort",
+            "job_title": f"{q} - Resort & Lounge Operations",
             "company_name": "Four Seasons Resort Dubai at Jumeirah Beach",
-            "job_url": "https://www.linkedin.com/jobs/view/chef-four-seasons-dubai-41092831",
+            "job_url": "https://www.linkedin.com/jobs/view/hospitality-four-seasons-dubai-41092831",
             "job_description": (
-                f"Four Seasons Resort Dubai is recruiting a talented {q or 'Culinary Specialist'}. "
-                "Oversee daily station mise-en-place, train junior commis, uphold international food hygiene standards, "
-                "and deliver bespoke culinary experiences for international clientele."
+                f"Four Seasons Resort Dubai is recruiting a talented {q}. "
+                "Deliver attentive guest engagement, oversee daily station readiness, uphold international standards, "
+                "and create memorable experiences for international clientele."
             ),
             "publisher": "LinkedIn",
             "location": location_label,

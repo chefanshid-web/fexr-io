@@ -37,6 +37,7 @@ export interface CVParseResult {
   email?: string;
   current_location?: string;
   phone?: string;
+  linkedin_url?: string;
   skills: string[];
   experience: string;
   education: string;
@@ -81,10 +82,16 @@ export interface ProfileResponse {
   id: string;
   first_name?: string;
   last_name?: string;
+  phone?: string;
+  current_location?: string;
   linkedin_url?: string;
   portfolio_url?: string;
   target_countries?: string[];
   target_country?: string;
+  target_job_title?: string;
+  target_company_type?: string;
+  target_industry?: string;
+  transferable_skills?: string[];
   photo_data?: string;
   completion_percentage: number;
   skills: string[];
