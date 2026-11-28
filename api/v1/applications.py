@@ -785,7 +785,7 @@ def unlock_application_bundle(
       Prep Pack PDF, and direct apply_url.
       Blocks Line Manager add-on unless paid or contact credit available.
     - Unlock #2 (First Paid): Requires 10 AED direct checkout (or 20 AED if bundled with Line Manager).
-    - Unlock #3+ (Subsequent): Deducts 10 Fexr Credits (1 Credit = 1 AED) from user's wallet.
+    - Unlock #3+ (Subsequent): Deducts 10 FLEXIR Credits (1 Credit = 1 AED) from user's wallet.
     """
     is_admin = bool(
         getattr(current_user, "is_admin", False)

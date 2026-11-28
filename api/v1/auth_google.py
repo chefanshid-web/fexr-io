@@ -3,7 +3,7 @@ api/v1/auth_google.py
 ---------------------
 Google OAuth 2.0 authentication endpoints and token verification.
 Verifies Google ID tokens using google-auth library, creates/logs in users,
-and issues standard Fexr.io JWT bearer tokens.
+and issues standard FLEXIR.AI JWT bearer tokens.
 """
 
 import logging

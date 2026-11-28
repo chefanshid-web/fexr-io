@@ -4,7 +4,7 @@ os.environ["TESTING"] = "true"
 """
 tests/conftest.py
 -----------------
-Pytest fixtures for Fexr.io backend testing.
+Pytest fixtures for FLEXIR.AI backend testing.
 Uses SQLite in-memory with StaticPool for fast, isolated unit test execution.
 """
 
@@ -70,7 +70,7 @@ def client(db_session: Session) -> Generator[TestClient, None, None]:
 def test_user(db_session: Session) -> User:
     """Creates a verified test user with 5 credits."""
     user = User(
-        email="candidate@fexr.io",
+        email="candidate@flexir.ai",
         hashed_password=get_password_hash("TestPassword123!"),
         credits=5,
         vacancy_credits=5,

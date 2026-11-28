@@ -1,7 +1,7 @@
 """
 services/payment_service.py
 ---------------------------
-Payment Gateway integration for Fexr.io.
+Payment Gateway integration for FLEXIR.AI.
 Supports:
   * Stripe (Global / Credit Cards)
   * Tap Payments (GCC / Mada / KNET / Apple Pay)

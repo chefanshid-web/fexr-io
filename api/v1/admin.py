@@ -1,7 +1,7 @@
 """
 api/v1/admin.py
 ---------------
-Administrative and Deep Research endpoints for Fexr.io.
+Administrative and Deep Research endpoints for FLEXIR.AI.
 Provides manual company and department organizational hierarchy mapping.
 """
 

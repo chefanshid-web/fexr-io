@@ -1,7 +1,7 @@
 """
 services/auth_service.py
 ------------------------
-Password hashing and JWT/Refresh token generation for Fexr.io.
+Password hashing and JWT/Refresh token generation for FLEXIR.AI.
 Supports short-lived JWT access tokens (60 min) and database-backed long-lived refresh tokens (7 days).
 """
 

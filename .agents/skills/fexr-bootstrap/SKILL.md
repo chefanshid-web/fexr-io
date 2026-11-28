@@ -1,12 +1,12 @@
 ---
 name: fexr-bootstrap
-description: Use when the user asks to start the Fexr.io backend stack, launch Docker services, run Alembic database migrations, or execute and verify the pytest suite.
+description: Use when the user asks to start the FLEXIR.AI backend stack, launch Docker services, run Alembic database migrations, or execute and verify the pytest suite.
 ---
 
-# Fexr.io Bootstrap Skill
+# FLEXIR.AI Bootstrap Skill
 
 ## When to Use
-- User asks to "start backend", "bootstrap Fexr", "run migrations", "verify tests", or "spin up the environment".
+- User asks to "start backend", "bootstrap FLEXIR.AI", "bootstrap Fexr", "run migrations", "verify tests", or "spin up the environment".
 
 ## Steps
 

@@ -1,4 +1,4 @@
-# Fexr.io — 1-Click Zero-Cost Launch Checklist
+# √ FLEXIR.AI — 1-Click Zero-Cost Launch Checklist
 
 Follow these 5 steps in order. Every single service used here is **100% free forever** (no credit card required on Neon, Upstash, or UptimeRobot).
 
@@ -96,10 +96,10 @@ Render's free tier sleeps after 15 minutes of inactivity. Pinging it every 5 min
 2. In the dashboard, click the green **"+ Add New Monitor"** button (top left).
 3. Fill in the monitor settings:
    - **Monitor Type:** Select `HTTP(s)`
-   - **Friendly Name:** Type `Fexr API Health`
+   - **Friendly Name:** Type `FLEXIR.AI API Health`
    - **URL (or IP):** Paste your Render URL with `/health` at the end:
      ```text
-     https://fexr-api.onrender.com/health
+     https://fexr-io.onrender.com/health
      ```
    - **Monitoring Interval:** Set the slider to **`Every 5 minutes`**
 4. Click the **"Create Monitor"** button at the bottom.
@@ -109,8 +109,8 @@ Render's free tier sleeps after 15 minutes of inactivity. Pinging it every 5 min
 
 ## Final Verification Checklist
 
-- [ ] Open `https://your-render-url.onrender.com/health` in your browser. It should say:
-  `{"status":"healthy","service":"Fexr.io API","database":"connected"}`
+- [ ] Open `https://fexr-io.onrender.com/health` in your browser. It should say:
+  `{"status":"healthy","service":"FLEXIR.AI API","database":"connected"}`
 - [ ] Open your Vercel URL `https://your-frontend.vercel.app/login`.
 - [ ] Click **"Sign In with Google"** or use the **"Dev Mock Login"** to log in.
 - [ ] You are redirected to `/onboarding` and `/dashboard` with 1 free Vacancy Credit active!

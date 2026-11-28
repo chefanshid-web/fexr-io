@@ -1,7 +1,7 @@
 ﻿"""
 services/pdf_service.py
 -----------------------
-Professional PDF compilation engine for Fexr.io application packages.
+Professional PDF compilation engine for FLEXIR.AI application packages.
 Generates ATS-optimized, high-contrast, clean typography PDFs for:
 - Tailored ATS Resumes / CVs
 - Tailored STAR Cover Letters

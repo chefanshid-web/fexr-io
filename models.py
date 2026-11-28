@@ -1,7 +1,7 @@
 """
 models.py
 ---------
-SQLAlchemy 2.0 Declarative Models for Fexr.io.
+SQLAlchemy 2.0 Declarative Models for FLEXIR.AI.
 """
 
 from __future__ import annotations

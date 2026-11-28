@@ -1,7 +1,7 @@
 """
 main.py
 -------
-FastAPI entrypoint for Fexr.io API.
+FastAPI entrypoint for FLEXIR.AI API.
 """
 
 from contextlib import asynccontextmanager

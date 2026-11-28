@@ -184,8 +184,8 @@ function LoginContent() {
     setError("");
     setDemoLoading(true);
     try {
-      const demoEmail = "demo.candidate@fexr.io";
-      const demoPass = "FexrDemoCandidate2026!";
+      const demoEmail = "demo.candidate@flexir.ai";
+      const demoPass = "FlexirDemoCandidate2026!";
       let res;
       try {
         res = await api.login(demoEmail, demoPass);

@@ -363,8 +363,16 @@ class ApiClient {
 
   private hydrateToken(): void {
     if (typeof window !== "undefined") {
-      this.token = localStorage.getItem("fexr_token");
-      this.refreshToken = localStorage.getItem("fexr_refresh_token");
+      const legacyToken = localStorage.getItem("fexr_token");
+      const legacyRefresh = localStorage.getItem("fexr_refresh_token");
+      this.token = localStorage.getItem("flexir_token") || legacyToken;
+      this.refreshToken = localStorage.getItem("flexir_refresh_token") || legacyRefresh;
+      if (this.token && !localStorage.getItem("flexir_token")) {
+        localStorage.setItem("flexir_token", this.token);
+      }
+      if (this.refreshToken && !localStorage.getItem("flexir_refresh_token")) {
+        localStorage.setItem("flexir_refresh_token", this.refreshToken);
+      }
     }
   }
 
@@ -385,10 +393,12 @@ class ApiClient {
   public setToken(token: string, refreshToken?: string): void {
     this.token = token;
     if (typeof window !== "undefined") {
-      localStorage.setItem("fexr_token", token);
+      localStorage.setItem("flexir_token", token);
+      localStorage.removeItem("fexr_token");
       if (refreshToken) {
         this.refreshToken = refreshToken;
-        localStorage.setItem("fexr_refresh_token", refreshToken);
+        localStorage.setItem("flexir_refresh_token", refreshToken);
+        localStorage.removeItem("fexr_refresh_token");
       }
     }
   }
@@ -397,6 +407,8 @@ class ApiClient {
     this.token = null;
     this.refreshToken = null;
     if (typeof window !== "undefined") {
+      localStorage.removeItem("flexir_token");
+      localStorage.removeItem("flexir_refresh_token");
       localStorage.removeItem("fexr_token");
       localStorage.removeItem("fexr_refresh_token");
     }

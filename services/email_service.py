@@ -1,7 +1,7 @@
 ﻿"""
 services/email_service.py
 -------------------------
-Email dispatch service for Fexr.io OTP verification and application package delivery.
+Email dispatch service for FLEXIR.AI OTP verification and application package delivery.
 If RESEND_API_KEY is configured, dispatches real emails using the Resend SDK with
 attached ATS-optimized PDFs, direct job application links, executive briefs,
 common assessment Q&As, and hiring manager teasers (10 AED paywall notice).
@@ -251,7 +251,7 @@ def _build_package_html(
                 </div>
             </div>
             <div style="background: #ffffff; border: 1px dashed #c084fc; border-radius: 8px; padding: 10px 14px; margin-top: 12px; font-size: 12px; color: #6b21a8;">
-                🔒 <b>Direct Contact Details Locked</b> &mdash; To unmask verified WhatsApp, direct email, and generate a 1-click personalized cold outreach message, unlock this contact for <b>10 AED</b> (or 1 Contact Credit) in your Fexr.io Dashboard.
+                🔒 <b>Direct Contact Details Locked</b> &mdash; To unmask verified WhatsApp, direct email, and generate a 1-click personalized cold outreach message, unlock this contact for <b>10 AED</b> (or 1 Contact Credit) in your FLEXIR.AI Dashboard.
             </div>
         </div>
         """

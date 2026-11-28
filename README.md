@@ -1,6 +1,6 @@
-# Fexr.io — Assessment-First Career Co-Pilot
+# √ FLEXIR.AI — Assessment-First Career Co-Pilot
 
-A legally compliant, AI-powered job application co-pilot for GCC job seekers. Fexr.io prepares tailored CVs, cover letters, assessment practice packs, and company briefs — but **never** scrapes job boards, stores platform credentials, or auto-submits applications. The user stays in control.
+A legally compliant, AI-powered job application co-pilot for GCC job seekers. FLEXIR.AI prepares tailored CVs, cover letters, assessment practice packs, and company briefs — but **never** scrapes job boards, stores platform credentials, or auto-submits applications. The user stays in control.
 
 ---
 
@@ -66,7 +66,7 @@ flowchart TD
 
 ## 💳 Credit Ledger & Multi-Gateway Monetization
 
-Fexr.io implements an institutional double-entry credit ledger protected by PostgreSQL row locking:
+FLEXIR.AI implements an institutional double-entry credit ledger protected by PostgreSQL row locking:
 
 - **Upfront Deduction with Rollback Protection**: Credits are reserved using `SELECT ... FOR UPDATE` before expensive Gemini generation. If an AI call fails, the credit is automatically refunded to the user's ledger.
 - **Concurrency & Replay Defense**: Prevents multi-tab race conditions where candidates fire simultaneous requests on 1 credit.

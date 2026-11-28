@@ -1,7 +1,7 @@
 """
 enums.py
 --------
-Strongly typed enumerations for Fexr.io domain models, bots, and payment systems.
+Strongly typed enumerations for FLEXIR.AI domain models, bots, and payment systems.
 """
 
 from enum import Enum

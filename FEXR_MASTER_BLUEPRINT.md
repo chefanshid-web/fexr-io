@@ -1,4 +1,4 @@
-# Fexr.io - Master Project Blueprint
+# √ FLEXIR.AI - Master Project Blueprint
 
 ## 0. AI AGENT DIRECTIVE (SINGLE SOURCE OF TRUTH)
 **File Location:** `C:\Users\DELL\OneDrive\Desktop\open montage\OpenMontage-main\projects\FEXR_MASTER_BLUEPRINT.md`  
@@ -6,7 +6,7 @@
 
 > [!IMPORTANT]
 > **MANDATORY FOR ALL AI AGENTS & PAIR PROGRAMMERS:**
-> This blueprint is the **absolute single source of truth** for Fexr.io. 
+> This blueprint is the **absolute single source of truth** for FLEXIR.AI. 
 > 1. You MUST read this document thoroughly before writing, modifying, or refactoring any code.
 > 2. Whenever an architectural change, endpoint, or feature is added, updated, or deprecated, you MUST update this document in the same commit.
 > 3. If chat session context is lost or compacted, this document serves as the full specification and trajectory restore point.
@@ -15,14 +15,14 @@
 ---
 
 ## 1. Project Overview
-**Product Name:** Fexr.io (فِكْسِر)  
+**Product Name:** FLEXIR.AI  
 **Positioning:** Assessment-First AI Career Co-Pilot for the Gulf Cooperation Council (GCC) market (UAE, Saudi Arabia, Qatar, Kuwait, Bahrain, Oman).
 
 ### The Problem
 Traditional job-search automation platforms (e.g., LazyApply, Sonar) employ aggressive automated form-fill bots that spam job boards indiscriminately. This violates platform Terms of Service (LinkedIn, Indeed, Bayt), triggers instant account bans, floods employers with low-quality submissions, and burns candidate reputations. Furthermore, over 75% of qualified GCC candidates fail initial ATS screeners or AI video assessments (HireVue, SHL, HackerRank) due to misaligned CV structures and lack of localized interview preparation.
 
 ### The Solution: The "Assessment-First" Engine
-Fexr.io does **not** auto-submit applications. Instead, it operates as an intelligent preparation engine that empowers the candidate:
+FLEXIR.AI does **not** auto-submit applications. Instead, it operates as an intelligent preparation engine that empowers the candidate:
 1. **Grounded Tailoring:** Ingests the candidate's verified profile and parses target Job Descriptions (JDs).
 2. **Concurrent Synthesis:** Uses a 5-Bot AI pipeline powered by Google Gemini to analyze fit, predict assessment tests, rewrite ATS-optimized CVs using the Google XYZ formula, synthesize STAR-method cover letters, generate interview prep packs, and provide role briefs.
 3. **Sniper Outreach:** Identifies verified hiring managers and drafts localized outreach hooks across WhatsApp, LinkedIn InMail, and Executive Email, providing direct deep links (`wa.me`, `mailto:`) so the candidate sends them directly from their personal accounts.
@@ -241,7 +241,7 @@ Configure these in the Render Dashboard (`fexr-api` Service) or via `render.yaml
 # Environment & Server
 PORT=10000
 ENVIRONMENT=production
-PROJECT_NAME=Fexr.io API
+PROJECT_NAME=FLEXIR.AI API
 API_URL=https://fexr-io.onrender.com
 FRONTEND_URL=https://frontend-opal-tau-20.vercel.app
 

@@ -19,7 +19,7 @@ def test_verify_otp_regular_gmail_gets_user_role(client):
     db = TestingSessionLocal()
     try:
         db.add(OTPCode(
-            email="candidate.fexr@gmail.com",
+            email="candidate.flexir@gmail.com",
             code_hash=get_password_hash(code),
             expires_at=datetime.now(timezone.utc) + timedelta(minutes=10),
             is_used=False
@@ -28,7 +28,7 @@ def test_verify_otp_regular_gmail_gets_user_role(client):
     finally:
         db.close()
 
-    res = client.post("/api/v1/auth/verify-otp", json={"email": "candidate.fexr@gmail.com", "code": code})
+    res = client.post("/api/v1/auth/verify-otp", json={"email": "candidate.flexir@gmail.com", "code": code})
     assert res.status_code == 200, res.text
     data = res.json()
     assert data["role"] == "user"

@@ -1,7 +1,7 @@
 """
 services/docx_service.py
 ------------------------
-Word document (.docx) compilation engine for Fexr.io application packages.
+Word document (.docx) compilation engine for FLEXIR.AI application packages.
 Generates:
 - ATS-optimized single-column CV (.docx) - strictly text-only for 90%+ ATS parsing
 - Tailored STAR Cover Letter (.docx) - with optional candidate photograph in letterhead

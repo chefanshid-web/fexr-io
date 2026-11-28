@@ -7,7 +7,10 @@ export default function HomePage() {
   const router = useRouter();
 
   useEffect(() => {
-    const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
+    const token =
+      typeof window !== "undefined"
+        ? localStorage.getItem("flexir_token") || localStorage.getItem("fexr_token") || localStorage.getItem("token")
+        : null;
     if (token) {
       router.replace("/dashboard");
     } else {

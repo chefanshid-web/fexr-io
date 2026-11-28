@@ -10,7 +10,7 @@ def test_register_grants_exactly_one_credit(client):
     """Verifies new user registration grants 1 credit and creates audit record."""
     response = client.post(
         "/api/v1/auth/register",
-        json={"email": "newbie@fexr.io", "password": "StrongPassword123!"},
+        json={"email": "newbie@flexir.ai", "password": "StrongPassword123!"},
     )
     assert response.status_code == 201
     data = response.json()
@@ -49,7 +49,7 @@ def test_google_auth_new_and_existing_user(client):
     with patch("config.settings.GOOGLE_CLIENT_ID", "mock_client_id"):
         with patch(
             "google.oauth2.id_token.verify_oauth2_token",
-            return_value={"email": "oauth_user@fexr.io", "sub": "sub_google_987654321"},
+            return_value={"email": "oauth_user@flexir.ai", "sub": "sub_google_987654321"},
         ):
             # 1. New Google user provisions with 1 credit
             resp = client.post("/api/v1/auth/google", json={"token": "mock_valid_token"})
@@ -59,7 +59,7 @@ def test_google_auth_new_and_existing_user(client):
             me_resp = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"})
             assert me_resp.status_code == 200
             me_data = me_resp.json()
-            assert me_data["email"] == "oauth_user@fexr.io"
+            assert me_data["email"] == "oauth_user@flexir.ai"
             assert me_data["credits"] == 1
 
             # 2. Re-login returns existing account

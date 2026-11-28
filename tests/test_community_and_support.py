@@ -309,7 +309,7 @@ def test_support_ticket_flow_and_admin_refund(client: TestClient, db_session: Se
 
     # 3. Admin user
     admin = User(
-        email="admin@fexr.io",
+        email="admin@flexir.ai",
         credits=10,
         is_active=True,
         is_superuser=True,

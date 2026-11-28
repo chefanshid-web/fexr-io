@@ -1,6 +1,6 @@
-# Fexr.io — Zero-Cost Production Deployment Guide
+# √ FLEXIR.AI — Zero-Cost Production Deployment Guide
 
-This guide details how to deploy **Fexr.io** into a high-availability production environment **for \$0/month** using enterprise-grade serverless free tiers:
+This guide details how to deploy **FLEXIR.AI** into a high-availability production environment **for \$0/month** using enterprise-grade serverless free tiers:
 
 | Component | Platform | Free Tier Benefits |
 | :--- | :--- | :--- |
@@ -180,8 +180,8 @@ alembic current
 2. **Add New Monitor:**
    - Click **+ Add New Monitor**.
    - **Monitor Type:** `HTTP(s)`
-   - **Friendly Name:** `Fexr API Health Monitor`
-   - **URL (or IP):** `https://fexr-api.onrender.com/health`
+   - **Friendly Name:** `FLEXIR.AI API Health Monitor`
+   - **URL (or IP):** `https://fexr-io.onrender.com/health`
    - **Monitoring Interval:** `Every 5 minutes`
 3. **Save:** Click **Create Monitor**.
 4. **Outcome:** UptimeRobot pings the lightweight `/health` endpoint continuously. Your Render backend stays warm 24/7 with zero subscription costs.
@@ -209,8 +209,8 @@ After both backend and frontend are deployed:
 
 ## Step 9: Post-Deployment Smoke Test Checklist
 
-- [ ] **Health Check:** Open `https://fexr-api.onrender.com/health` in browser. Expect `{"status":"healthy","service":"Fexr.io API","database":"connected"}`.
-- [ ] **Interactive Swagger:** Open `https://fexr-api.onrender.com/docs` to verify API v1 schemas.
+- [ ] **Health Check:** Open `https://fexr-io.onrender.com/health` in browser. Expect `{"status":"healthy","service":"FLEXIR.AI API","database":"connected"}`.
+- [ ] **Interactive Swagger:** Open `https://fexr-io.onrender.com/docs` to verify API v1 schemas.
 - [ ] **Frontend Login:** Visit `https://your-app.vercel.app/login` and verify Mock / Google OAuth login redirects to `/onboarding`.
 - [ ] **Dual-Wallet Balances:** Inspect navbar in `/dashboard` displaying `[🎯 Vacancies: 1]` and `[📇 Contacts: 0]`.
 - [ ] **CV Upload Intake:** Upload sample CV on `/onboarding` and confirm skills and target job title extraction.

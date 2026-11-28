@@ -233,7 +233,7 @@ def test_admin_deep_research_endpoint(client: TestClient, db_session: Session):
 
     # 2. Admin user receives 200 OK with hierarchy map and identified managers
     admin_user = User(
-        email="admin@fexr.io",
+        email="admin@flexir.ai",
         credits=10,
         is_active=True,
         is_superuser=True,
