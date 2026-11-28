@@ -1,0 +1,146 @@
+import time
+from decimal import Decimal
+from unittest.mock import MagicMock, patch
+import pytest
+
+from bots.hunter_bot import search_jobs, clear_jsearch_cache, _JSEARCH_CACHE
+from enums import ApplicationStatus, PaymentProvider, PlanType
+from models import JobApplication, JobPosting, User
+from services.payment_service import PaymentGateway, GATEWAY_FEE_AED
+
+
+def test_admin_unlock_bypass_unlimited_and_free(client, db_session):
+    """Admin users bypass all payment checks and credit limits with 0 AED charge."""
+    admin_user = User(
+        email="chefanshid@gmail.com",
+        role="admin",
+        free_unlocks_used=99,
+        vacancy_credits=0,
+        contact_credits=0,
+        is_active=True,
+    )
+    db_session.add(admin_user)
+    db_session.commit()
+
+    from services.auth_service import create_access_token
+    token = create_access_token(subject=str(admin_user.id))
+    headers = {"Authorization": f"Bearer {token}"}
+
+    job = JobPosting(
+        user_id=admin_user.id,
+        job_title="Corporate Culinary Director",
+        company_name="Jumeirah Group Worldwide",
+        description_text="Global culinary brand oversight across UAE, UK, and Europe.",
+        source_url="https://careers.jumeirah.com/jobs/corp-dir-1",
+    )
+    db_session.add(job)
+    db_session.commit()
+
+    app = JobApplication(
+        user_id=admin_user.id,
+        job_posting_id=job.id,
+        status=ApplicationStatus.MATCHED,
+    )
+    db_session.add(app)
+    db_session.commit()
+
+    # Admin requests unlock with manager add-on
+    res = client.post(
+        f"/api/v1/applications/{app.id}/unlock",
+        json={"add_manager": True},
+        headers=headers,
+    )
+    assert res.status_code == 200, res.text
+    data = res.json()
+    assert data["is_unlocked"] is True
+    assert data["is_free"] is True
+    assert data["payment_required"] is False
+    assert data["has_manager_addon"] is True
+    assert data["apply_url"] == "https://careers.jumeirah.com/jobs/corp-dir-1"
+    assert "Admin Bypass" in data["message"]
+
+    db_session.refresh(app)
+    assert app.is_unlocked is True
+    assert app.has_manager_addon is True
+
+
+def test_jsearch_24h_caching_avoids_duplicate_api_calls():
+    """Verify duplicate search queries reuse cached results within 24 hours."""
+    clear_jsearch_cache()
+
+    mock_payload = {
+        "status": "OK",
+        "data": [
+            {
+                "job_title": "Executive Sous Chef",
+                "employer_name": "One&Only Royal Mirage",
+                "job_apply_link": "https://careers.oneandonly.com/job/101",
+                "job_description": "Luxury beach resort culinary leadership.",
+                "job_publisher": "LinkedIn",
+                "job_posted_at_datetime_utc": "2026-11-28T04:00:00.000Z",
+                "job_city": "Dubai",
+                "job_country": "AE",
+            }
+        ],
+    }
+
+    with patch("httpx.Client.get") as mock_get:
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = mock_payload
+        mock_get.return_value = mock_resp
+
+        # 1st Call: Calls API and populates cache
+        res1 = search_jobs("Sous Chef", "ae", mask_links=False)
+        assert len(res1) == 1
+        assert res1[0]["company_name"] == "One&Only Royal Mirage"
+        assert mock_get.call_count == 1
+
+        # 2nd Call: Should hit cache with identical normalized query and country
+        res2 = search_jobs("  sous chef  ", "AE", mask_links=True)
+        assert len(res2) == 1
+        assert res2[0]["company_name"] == "One&Only Royal Mirage"
+        # Since mask_links=True, apply_url should be None
+        assert res2[0]["apply_url"] is None
+        # API should NOT have been called a second time
+        assert mock_get.call_count == 1
+
+
+def test_gateway_fee_passthrough_on_paid_checkouts(db_session, test_user):
+    """Paid checkouts add 1.50 AED gateway processing fee line item for regular users."""
+    test_user.role = "user"
+    test_user.free_unlocks_used = 1
+    db_session.commit()
+
+    gateway = PaymentGateway(db_session)
+
+    captured_line_items = []
+
+    def mock_stripe_create(**kwargs):
+        captured_line_items.extend(kwargs.get("line_items", []))
+        mock_session = MagicMock()
+        mock_session.id = "cs_test_passthrough_123"
+        mock_session.url = "https://checkout.stripe.com/pay/cs_test_passthrough_123"
+        return mock_session
+
+    with patch("stripe.checkout.Session.create", side_effect=mock_stripe_create):
+        # 10 AED single unlock checkout
+        res = gateway.create_checkout_session(
+            user=test_user,
+            provider=PaymentProvider.STRIPE,
+            plan_type=PlanType.STARTER,
+            amount=Decimal("10.00"),
+            credits=10,
+            currency="AED",
+            purchase_tier="tier_single_unlock_10",
+        )
+        assert "checkout_url" in res
+
+        # Verify line items contain base price (10 AED) and gateway fee (1.50 AED)
+        assert len(captured_line_items) == 2
+        base_item = captured_line_items[0]
+        fee_item = captured_line_items[1]
+
+        assert base_item["price_data"]["unit_amount"] == 1000  # 10.00 AED
+        assert fee_item["price_data"]["unit_amount"] == 150   # 1.50 AED
+        assert "Processing Fee" in fee_item["price_data"]["product_data"]["name"]

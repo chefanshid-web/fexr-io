@@ -133,6 +133,9 @@ PRICING_TIERS: dict[str, dict[str, Any]] = {
 }
 
 
+GATEWAY_FEE_AED = Decimal("1.50")
+
+
 class PaymentGateway:
     """Abstracts payment provider logic for Stripe and Tap Payments."""
 
@@ -164,11 +167,19 @@ class PaymentGateway:
             vacancy_credits_to_grant = tier_meta["vacancy_credits"]
             contact_credits_to_grant = tier_meta["contact_credits"]
 
-        # Record pending transaction
+        # Gateway Fee Pass-Through for paid checkouts in AED: add 1.50 AED processing fee line item
+        fee_to_charge = Decimal("0.00")
+        is_admin = getattr(user, "is_admin", False) or getattr(user, "role", "") == "admin"
+        if not is_admin and amount > Decimal("0.00") and currency.upper() == "AED":
+            fee_to_charge = GATEWAY_FEE_AED
+
+        total_amount = amount + fee_to_charge
+
+        # Record pending transaction with total authorized amount
         tx = PaymentTransaction(
             user_id=user.id,
             provider=provider,
-            amount=amount,
+            amount=total_amount,
             currency=currency,
             credits_granted=vacancy_credits_to_grant if vacancy_credits_to_grant > 0 else credits,
             purchase_tier=purchase_tier,
@@ -183,9 +194,11 @@ class PaymentGateway:
         self.db.refresh(tx)
 
         if provider == PaymentProvider.STRIPE:
-            checkout_url = self._create_stripe_session(user, tx, amount, currency)
+            checkout_url = self._create_stripe_session(
+                user, tx, base_amount=amount, fee_amount=fee_to_charge, currency=currency
+            )
         elif provider == PaymentProvider.TAP:
-            checkout_url = self._create_tap_charge(user, tx, amount, currency)
+            checkout_url = self._create_tap_charge(user, tx, total_amount, currency)
         else:
             raise ValueError(f"Unsupported provider: {provider}")
 
@@ -195,29 +208,48 @@ class PaymentGateway:
         }
 
     def _create_stripe_session(
-        self, user: User, tx: PaymentTransaction, amount: Decimal, currency: str
+        self,
+        user: User,
+        tx: PaymentTransaction,
+        base_amount: Decimal,
+        fee_amount: Decimal,
+        currency: str,
     ) -> str:
-        """Generates Stripe Checkout Session."""
+        """Generates Stripe Checkout Session with gateway fee pass-through line item."""
         try:
             tier_name = PRICING_TIERS.get(tx.purchase_tier, {}).get("name") if tx.purchase_tier else None
             product_name = tier_name or f"Fexr.io Plan - {tx.plan_type.value}"
+
+            line_items = [
+                {
+                    "price_data": {
+                        "currency": currency.lower(),
+                        "unit_amount": int(base_amount * 100),
+                        "product_data": {
+                            "name": product_name,
+                        },
+                    },
+                    "quantity": 1,
+                }
+            ]
+
+            if fee_amount > Decimal("0.00"):
+                line_items.append({
+                    "price_data": {
+                        "currency": currency.lower(),
+                        "unit_amount": int(fee_amount * 100),
+                        "product_data": {
+                            "name": "Payment Processing Fee (Gateway Pass-Through)",
+                        },
+                    },
+                    "quantity": 1,
+                })
 
             session = stripe.checkout.Session.create(
                 payment_method_types=["card"],
                 customer_email=user.email,
                 client_reference_id=str(user.id),
-                line_items=[
-                    {
-                        "price_data": {
-                            "currency": currency.lower(),
-                            "unit_amount": int(amount * 100),
-                            "product_data": {
-                                "name": product_name,
-                            },
-                        },
-                        "quantity": 1,
-                    }
-                ],
+                line_items=line_items,
                 mode="payment",
                 success_url=f"{settings.FRONTEND_URL}/dashboard?payment=success&tx={tx.id}",
                 cancel_url=f"{settings.FRONTEND_URL}/dashboard?payment=cancelled",

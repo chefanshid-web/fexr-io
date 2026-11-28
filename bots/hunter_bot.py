@@ -7,7 +7,8 @@ using the JSearch API (via RapidAPI).
 """
 
 import logging
-from typing import Any, Dict, List, Optional
+import time
+from typing import Any, Dict, List, Optional, Tuple
 import httpx
 
 from config import settings
@@ -18,6 +19,15 @@ JSEARCH_API_URL = "https://jsearch.p.rapidapi.com/search"
 
 
 GCC_COUNTRIES = ["ae", "sa", "qa", "kw", "bh", "om"]
+
+# 24-Hour Cache for JSearch results: (normalized_query, country_code) -> (timestamp, List[raw_job_dict])
+_JSEARCH_CACHE: Dict[Tuple[str, str], Tuple[float, List[Dict[str, Any]]]] = {}
+CACHE_TTL_SECONDS = 24 * 3600  # 24 hours
+
+
+def clear_jsearch_cache() -> None:
+    """Helper to invalidate or reset in-memory cache for testing or maintenance."""
+    _JSEARCH_CACHE.clear()
 
 
 def _generate_fallback_jobs(query: str, country: str, mask_links: bool = True) -> List[Dict[str, Any]]:
@@ -123,6 +133,31 @@ def search_jobs(
     if not search_query:
         search_query = "Chef in UAE"
 
+    cache_key = (search_query.lower(), country_code.lower())
+    now = time.time()
+
+    # Check 24-hour cache
+    if cache_key in _JSEARCH_CACHE:
+        cached_time, cached_items = _JSEARCH_CACHE[cache_key]
+        if now - cached_time < CACHE_TTL_SECONDS:
+            logger.info(f"HunterBot cache hit for query='{search_query}', country='{country_code}' (age: {int(now - cached_time)}s).")
+            # Apply link masking dynamically based on current user context
+            cached_result = []
+            for item in cached_items:
+                real_url = item.get("real_url") or ""
+                cached_result.append({
+                    "job_title": item["job_title"],
+                    "company_name": item["company_name"],
+                    "job_url": None if mask_links else real_url,
+                    "apply_url": None if mask_links else real_url,
+                    "job_description": item["job_description"],
+                    "publisher": item["publisher"],
+                    "posted_date": item["posted_date"],
+                    "location": item["location"],
+                    "is_unlocked": not mask_links,
+                })
+            return cached_result
+
     api_key = getattr(settings, "JSEARCH_API_KEY", "")
 
     headers = {
@@ -144,6 +179,7 @@ def search_jobs(
             data = response.json()
             raw_jobs = data.get("data", [])
             cleaned_jobs: List[Dict[str, Any]] = []
+            raw_cache_items: List[Dict[str, Any]] = []
 
             for item in raw_jobs:
                 title = item.get("job_title") or "Target Position"
@@ -158,6 +194,17 @@ def search_jobs(
                 posted_at = item.get("job_posted_at_datetime_utc") or "Recently Posted"
                 loc = f"{item.get('job_city', '')}, {item.get('job_country', '')}".strip(", ") or "UAE"
 
+                # Store raw item for cache
+                raw_cache_items.append({
+                    "job_title": title,
+                    "company_name": company,
+                    "real_url": real_url,
+                    "job_description": desc,
+                    "publisher": pub,
+                    "posted_date": str(posted_at)[:10] if str(posted_at).startswith("20") else "Recently Posted",
+                    "location": loc,
+                })
+
                 cleaned_jobs.append({
                     "job_title": title,
                     "company_name": company,
@@ -171,7 +218,8 @@ def search_jobs(
                 })
 
             if cleaned_jobs:
-                logger.info(f"HunterBot retrieved {len(cleaned_jobs)} live jobs from JSearch.")
+                logger.info(f"HunterBot retrieved {len(cleaned_jobs)} live jobs from JSearch. Storing in 24h cache.")
+                _JSEARCH_CACHE[cache_key] = (now, raw_cache_items)
                 return cleaned_jobs
 
         logger.warning(

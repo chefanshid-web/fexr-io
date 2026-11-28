@@ -496,6 +496,8 @@ def unlock_line_manager_endpoint(
                 detail="Insufficient credits to unlock manager contact details. 1 credit ($1) required. Please purchase contact credits (5 AED) or upgrade.",
             )
         has_deducted = True
+    elif is_admin:
+        has_deducted = False
 
     # 2. Call Apollo/Hunter via NetworkBot
     job = application.job_posting
@@ -629,6 +631,35 @@ def unlock_application_bundle(
             payment_required=False,
             wallet_balance=current_user.vacancy_credits or 0,
             message="Application bundle is already unlocked.",
+        )
+
+    # 0. Admin 100% Free & Unlimited Bypass
+    if is_admin:
+        application.is_unlocked = True
+        application.unlocked_at = datetime.now(timezone.utc)
+        application.apply_url = apply_url
+        if payload.add_manager:
+            application.has_manager_addon = True
+
+        db.commit()
+        db.refresh(application)
+
+        try:
+            head_bot = HeadBot(db)
+            head_bot.process_application_ready(application)
+        except Exception as exc:
+            logger.warning(f"Failed to dispatch package email on admin unlock: {exc}")
+
+        return ApplicationUnlockResponse(
+            application_id=str(application.id),
+            is_unlocked=True,
+            is_free=True,
+            free_unlocks_used=current_user.free_unlocks_used or 0,
+            apply_url=apply_url,
+            has_manager_addon=bool(application.has_manager_addon),
+            payment_required=False,
+            wallet_balance=current_user.vacancy_credits or 0,
+            message="Admin Bypass: Application bundle and manager unlocked with 0 AED fee.",
         )
 
     # 1. First Unlock is 100% Free
