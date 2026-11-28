@@ -317,7 +317,7 @@ def generate_discovery_application(
         profile = Profile(
             user_id=current_user.id,
             first_name=email_prefix or "Candidate",
-            last_name="Admin" if is_admin else "Member",
+            last_name="",
             current_location="Dubai, UAE",
             target_countries=["uae"],
             target_job_title=payload.job_title,
@@ -1148,7 +1148,9 @@ def download_asset_pdf_endpoint(
     company_name = job.company_name if job else "Company"
 
     profile = db.query(Profile).filter(Profile.user_id == application.user_id).first()
-    candidate_name = f"{profile.first_name} {profile.last_name}".strip() if profile else current_user.email.split("@")[0]
+    raw_name = f"{profile.first_name or ''} {profile.last_name or ''}".strip() if profile else current_user.email.split("@")[0]
+    import re as _re
+    candidate_name = _re.sub(r"(?i)\b(?:super[\s\-]?admin|admin|member)\b", "", raw_name).strip() or current_user.email.split("@")[0]
     ats_score = target_asset.ats_score or 92
 
     pdf_bytes = generate_asset_pdf(
@@ -1158,6 +1160,7 @@ def download_asset_pdf_endpoint(
         target_company=company_name,
         candidate_name=candidate_name,
         ats_score=ats_score,
+        photo_data=profile.photo_data if profile else None,
     )
 
     clean_role = "".join(c if c.isalnum() else "_" for c in job_title).strip("_")

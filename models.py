@@ -65,6 +65,13 @@ class User(Base):
     free_unlocks_used: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
     @property
+    def is_super_admin(self) -> bool:
+        """Returns True ONLY if user email matches settings.ADMIN_EMAIL (God Mode owner)."""
+        from config import settings
+        admin_email = getattr(settings, "ADMIN_EMAIL", "chefanshid@gmail.com").strip().lower()
+        return bool(self.email and self.email.strip().lower() == admin_email)
+
+    @property
     def is_admin(self) -> bool:
         """Returns True if user has superuser privileges or corporate admin credentials."""
         from config import settings

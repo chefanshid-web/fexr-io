@@ -23,6 +23,14 @@ export default function AdminDashboardPage() {
 
   // Live user list fetched from backend
   const [users, setUsers] = useState<AdminUserRow[]>([]);
+  const [newAdminEmail, setNewAdminEmail] = useState("");
+  const [managingAdmin, setManagingAdmin] = useState(false);
+  const [adminToast, setAdminToast] = useState<string | null>(null);
+  const [adminError, setAdminError] = useState<string | null>(null);
+
+  const isSuperAdmin = Boolean(
+    currentUser?.is_super_admin || currentUser?.email?.toLowerCase() === "chefanshid@gmail.com"
+  );
 
   useEffect(() => {
     async function loadData() {
@@ -86,13 +94,57 @@ export default function AdminDashboardPage() {
   };
 
   const handlePromoteAdmin = async (userId: string) => {
+    setAdminError(null);
     try {
       const updated = await api.adminUpdateUser(userId, { is_admin: true });
       setUsers((prev) =>
-        prev.map((u) => (u.id === userId ? { ...u, is_admin: updated.is_admin } : u))
+        prev.map((u) => (u.id === userId ? { ...u, is_admin: updated.is_admin, role: updated.role } : u))
       );
+      setAdminToast(`Granted admin access to ${updated.email}.`);
+      setTimeout(() => setAdminToast(null), 5000);
     } catch (err) {
-      console.error("Failed to promote user to admin via admin API:", err);
+      setAdminError(err instanceof Error ? err.message : "Failed to promote user to admin.");
+    }
+  };
+
+  const handleGrantAdminByEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const targetEmail = newAdminEmail.trim().toLowerCase();
+    if (!targetEmail) return;
+    setAdminError(null);
+    setManagingAdmin(true);
+    try {
+      const updated = await api.adminPromoteByEmail(targetEmail);
+      setUsers((prev) => {
+        const exists = prev.some((u) => u.id === updated.id);
+        return exists
+          ? prev.map((u) => (u.id === updated.id ? { ...u, ...updated } : u))
+          : [updated, ...prev];
+      });
+      setNewAdminEmail("");
+      setAdminToast(`Granted Admin privileges to ${updated.email}.`);
+      setTimeout(() => setAdminToast(null), 5000);
+    } catch (err) {
+      setAdminError(err instanceof Error ? err.message : "Failed to grant admin role.");
+    } finally {
+      setManagingAdmin(false);
+    }
+  };
+
+  const handleRemoveAdmin = async (userId: string, email: string) => {
+    setAdminError(null);
+    setManagingAdmin(true);
+    try {
+      const updated = await api.adminRemoveAdmin(userId);
+      setUsers((prev) =>
+        prev.map((u) => (u.id === userId ? { ...u, ...updated, is_admin: false, role: "user" } : u))
+      );
+      setAdminToast(`Removed Admin privileges from ${email}.`);
+      setTimeout(() => setAdminToast(null), 5000);
+    } catch (err) {
+      setAdminError(err instanceof Error ? err.message : "Failed to remove admin.");
+    } finally {
+      setManagingAdmin(false);
     }
   };
 
@@ -171,6 +223,99 @@ export default function AdminDashboardPage() {
           </div>
         </div>
 
+        {/* Super-Admin Manage Admins (God Mode) Panel */}
+        {isSuperAdmin && (
+          <section className="bg-slate-900 text-white rounded-3xl border border-slate-800 shadow-lg p-6 space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="text-[10px] font-black uppercase tracking-wider bg-red-600 text-white px-2.5 py-0.5 rounded-full">
+                    God Mode Exclusive
+                  </span>
+                  <h2 className="text-base font-extrabold tracking-tight">Manage Admins (God Mode)</h2>
+                </div>
+                <p className="text-xs text-slate-400 mt-1">
+                  Grant or revoke Admin privileges across Fexr.io. Secondary admins get unlimited free unlocks but cannot add or remove other admins.
+                </p>
+              </div>
+            </div>
+
+            {adminError && (
+              <div className="bg-red-950/70 border border-red-700 text-red-200 px-4 py-2.5 rounded-xl text-xs flex items-center justify-between">
+                <span>{adminError}</span>
+                <button onClick={() => setAdminError(null)} className="font-bold ml-3 cursor-pointer">Close</button>
+              </div>
+            )}
+
+            {adminToast && (
+              <div className="bg-emerald-950/70 border border-emerald-700 text-emerald-200 px-4 py-2.5 rounded-xl text-xs flex items-center justify-between">
+                <span>{adminToast}</span>
+                <button onClick={() => setAdminToast(null)} className="font-bold ml-3 cursor-pointer">Close</button>
+              </div>
+            )}
+
+            <form onSubmit={handleGrantAdminByEmail} className="flex flex-col sm:flex-row gap-3">
+              <input
+                type="email"
+                required
+                placeholder="Enter email address to grant Admin role (e.g. partner@gmail.com)"
+                value={newAdminEmail}
+                onChange={(e) => setNewAdminEmail(e.target.value)}
+                className="flex-1 px-4 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-xs text-white placeholder-slate-500 outline-none focus:ring-2 focus:ring-red-500"
+              />
+              <button
+                type="submit"
+                disabled={managingAdmin || !newAdminEmail.includes("@")}
+                className="px-5 py-2.5 bg-red-600 hover:bg-red-700 disabled:bg-red-900 disabled:text-slate-400 text-white rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap"
+              >
+                {managingAdmin ? "Updating..." : "Make Admin"}
+              </button>
+            </form>
+
+            <div className="space-y-2">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                Active Admin Accounts ({users.filter((u) => u.is_admin).length})
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {users
+                  .filter((u) => u.is_admin)
+                  .map((adm) => {
+                    const isOwner = Boolean(adm.is_super_admin || adm.email.toLowerCase() === "chefanshid@gmail.com");
+                    return (
+                      <div
+                        key={adm.id}
+                        className="flex items-center justify-between gap-3 bg-slate-950/80 border border-slate-800 px-4 py-3 rounded-2xl"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-white truncate">{adm.email}</div>
+                          <span
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full inline-block mt-1 ${
+                              isOwner
+                                ? "bg-amber-500/20 text-amber-300 border border-amber-500/40"
+                                : "bg-blue-500/20 text-blue-300 border border-blue-500/40"
+                            }`}
+                          >
+                            {isOwner ? "Super-Admin (Owner)" : "Secondary Admin"}
+                          </span>
+                        </div>
+                        {!isOwner && (
+                          <button
+                            type="button"
+                            disabled={managingAdmin}
+                            onClick={() => handleRemoveAdmin(adm.id, adm.email)}
+                            className="px-3 py-1.5 bg-red-950 hover:bg-red-900 text-red-300 border border-red-800 rounded-xl text-xs font-bold transition-all cursor-pointer shrink-0"
+                          >
+                            Remove Admin
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+              </div>
+            </div>
+          </section>
+        )}
+
         {/* User Management Table */}
         <section className="bg-white rounded-3xl border border-gray-200 shadow-sm overflow-hidden">
           <div className="p-5 border-b border-gray-100 flex items-center justify-between">
@@ -190,47 +335,64 @@ export default function AdminDashboardPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100 font-sans">
-                {filteredUsers.map((u) => (
-                  <tr
-                    key={u.id}
-                    className={`transition-colors ${
-                      u.flashedGreen ? "bg-emerald-100/70" : "hover:bg-gray-50"
-                    }`}
-                  >
-                    <td className="py-3.5 px-5 font-semibold text-gray-900">{u.email}</td>
-                    <td className="py-3.5 px-4">
-                      {u.is_admin ? (
-                        <span className="text-[10px] font-bold text-amber-900 bg-amber-100 border border-amber-200 px-2 py-0.5 rounded-full inline-flex items-center gap-1">
-                          👑 Admin
-                        </span>
-                      ) : (
-                        <span className="text-[10px] font-semibold text-gray-500 bg-gray-100 px-2 py-0.5 rounded-full">
-                          Candidate
-                        </span>
-                      )}
-                    </td>
-                    <td className="py-3.5 px-4 capitalize font-medium text-gray-600">{(u.subscription_tier || "free").replace("_", " ")}</td>
-                    <td className="py-3.5 px-4 font-black text-gray-900">
-                      {u.credits} {u.flashedGreen && <span className="text-emerald-700 font-bold ml-1 animate-bounce">+100!</span>}
-                    </td>
-                    <td className="py-3.5 px-5 text-right space-x-2">
-                      <button
-                        onClick={() => handleAddCredits(u.id)}
-                        className="px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-lg text-xs font-bold hover:scale-105 active:scale-95 transition-all cursor-pointer"
-                      >
-                        +100 Credits
-                      </button>
-                      {!u.is_admin && (
-                        <button
-                          onClick={() => handlePromoteAdmin(u.id)}
-                          className="px-2.5 py-1.5 bg-purple-50 hover:bg-purple-100 text-purple-800 border border-purple-200 rounded-lg text-xs font-bold hover:scale-105 active:scale-95 transition-all cursor-pointer"
-                        >
-                          Promote to Admin 👑
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                {filteredUsers.map((u) => {
+                  const rowIsSuper = Boolean(u.is_super_admin || u.email.toLowerCase() === "chefanshid@gmail.com");
+                  return (
+                    <tr
+                      key={u.id}
+                      className={`transition-colors ${
+                        u.flashedGreen ? "bg-emerald-100/70" : "hover:bg-gray-50"
+                      }`}
+                    >
+                      <td className="py-3.5 px-5 font-semibold text-gray-900">{u.email}</td>
+                      <td className="py-3.5 px-4">
+                        {rowIsSuper ? (
+                          <span className="text-[10px] font-bold text-red-900 bg-red-100 border border-red-200 px-2 py-0.5 rounded-full inline-flex items-center gap-1">
+                            Super-Admin
+                          </span>
+                        ) : u.is_admin ? (
+                          <span className="text-[10px] font-bold text-amber-900 bg-amber-100 border border-amber-200 px-2 py-0.5 rounded-full inline-flex items-center gap-1">
+                            Admin
+                          </span>
+                        ) : (
+                          <span className="text-[10px] font-semibold text-gray-500 bg-gray-100 px-2 py-0.5 rounded-full">
+                            Candidate
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-3.5 px-4 capitalize font-medium text-gray-600">{(u.subscription_tier || "free").replace("_", " ")}</td>
+                      <td className="py-3.5 px-4 font-black text-gray-900">
+                        {u.credits} {u.flashedGreen && <span className="text-emerald-700 font-bold ml-1 animate-bounce">+100!</span>}
+                      </td>
+                      <td className="py-3.5 px-5 text-right space-x-2">
+                        {(!rowIsSuper || isSuperAdmin) && (
+                          <button
+                            onClick={() => handleAddCredits(u.id)}
+                            className="px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-lg text-xs font-bold hover:scale-105 active:scale-95 transition-all cursor-pointer"
+                          >
+                            +100 Credits
+                          </button>
+                        )}
+                        {isSuperAdmin && !u.is_admin && (
+                          <button
+                            onClick={() => handlePromoteAdmin(u.id)}
+                            className="px-2.5 py-1.5 bg-purple-50 hover:bg-purple-100 text-purple-800 border border-purple-200 rounded-lg text-xs font-bold hover:scale-105 active:scale-95 transition-all cursor-pointer"
+                          >
+                            Promote to Admin
+                          </button>
+                        )}
+                        {isSuperAdmin && u.is_admin && !rowIsSuper && (
+                          <button
+                            onClick={() => handleRemoveAdmin(u.id, u.email)}
+                            className="px-2.5 py-1.5 bg-red-50 hover:bg-red-100 text-red-800 border border-red-200 rounded-lg text-xs font-bold hover:scale-105 active:scale-95 transition-all cursor-pointer"
+                          >
+                            Remove Admin
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

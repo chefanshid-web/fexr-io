@@ -108,11 +108,24 @@ def get_current_admin_user(
     is_admin = (
         getattr(current_user, "is_admin", False)
         or getattr(current_user, "is_superuser", False)
-        or (current_user.email and (current_user.email.startswith("admin") or current_user.email.lower() == "chefanshid@gmail.com"))
+        or getattr(current_user, "role", "") == "admin"
+        or (current_user.email and (current_user.email.startswith("admin") or current_user.email.lower() == settings.ADMIN_EMAIL.lower()))
     )
     if not is_admin:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Administrative privileges required.",
+        )
+    return current_user
+
+
+def get_super_admin_user(
+    current_user: User = Depends(get_current_user),
+) -> User:
+    """Restricts access exclusively to the sole Super-Admin (ADMIN_EMAIL)."""
+    if not getattr(current_user, "is_super_admin", False):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Super-Admin (God Mode) privileges required.",
         )
     return current_user

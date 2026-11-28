@@ -13,9 +13,26 @@ from services.auth_service import create_access_token
 
 @pytest.fixture
 def admin_user(db_session):
-    """Creates a verified admin user."""
+    """Creates the sole Super-Admin user (ADMIN_EMAIL)."""
     user = User(
-        email="admin@fexr.io",
+        email="chefanshid@gmail.com",
+        role="admin",
+        credits=500,
+        is_superuser=True,
+        is_active=True,
+    )
+    db_session.add(user)
+    db_session.commit()
+    db_session.refresh(user)
+    return user
+
+
+@pytest.fixture
+def secondary_admin_user(db_session):
+    """Creates a secondary admin user (not ADMIN_EMAIL)."""
+    user = User(
+        email="helper.admin@gmail.com",
+        role="admin",
         credits=500,
         is_superuser=True,
         is_active=True,
@@ -28,8 +45,15 @@ def admin_user(db_session):
 
 @pytest.fixture
 def admin_headers(admin_user):
-    """Returns valid JWT authorization headers for admin_user."""
+    """Returns valid JWT authorization headers for Super-Admin."""
     token = create_access_token(subject=str(admin_user.id))
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture
+def secondary_admin_headers(secondary_admin_user):
+    """Returns valid JWT authorization headers for secondary admin."""
+    token = create_access_token(subject=str(secondary_admin_user.id))
     return {"Authorization": f"Bearer {token}"}
 
 
@@ -175,4 +199,86 @@ def test_email_service_resend_and_mock_fallback():
         with patch.object(email_mod.settings, "RESEND_API_KEY", "re_live_test_api_key"):
             assert send_otp_email("test@example.com", "999888") is True
             assert send_package_email("test@example.com", "app-789") is True
+
+
+def test_super_admin_god_mode_promote_demote_and_secondary_admin_lockout(
+    client, db_session, admin_user, admin_headers, secondary_admin_user, secondary_admin_headers, test_user
+):
+    """
+    Verifies Super-Admin God Mode (chefanshid@gmail.com):
+      - Super-Admin can promote an existing user or pre-register a new email to role='admin'
+      - Super-Admin can demote/remove a secondary admin back to role='user'
+      - Secondary admin gets 403 Forbidden trying to promote, demote, or modify Super-Admin
+      - Super-Admin cannot be demoted (403 Forbidden)
+    """
+    # 1. Secondary admin cannot promote via POST /admin/users/promote (403)
+    res_sec_promote = client.post(
+        "/api/v1/admin/users/promote",
+        headers=secondary_admin_headers,
+        json={"email": test_user.email},
+    )
+    assert res_sec_promote.status_code == 403
+
+    # 2. Secondary admin cannot promote via PATCH /admin/users/{id} (403)
+    res_sec_patch = client.patch(
+        f"/api/v1/admin/users/{test_user.id}",
+        headers=secondary_admin_headers,
+        json={"is_admin": True},
+    )
+    assert res_sec_patch.status_code == 403
+
+    # 3. Secondary admin cannot modify Super-Admin at all (403)
+    res_sec_mod_super = client.patch(
+        f"/api/v1/admin/users/{admin_user.id}",
+        headers=secondary_admin_headers,
+        json={"credits_to_add": 10},
+    )
+    assert res_sec_mod_super.status_code == 403
+
+    # 4. Secondary admin cannot remove Super-Admin via DELETE /admin/admins/{id} (403)
+    res_sec_del = client.delete(
+        f"/api/v1/admin/admins/{admin_user.id}",
+        headers=secondary_admin_headers,
+    )
+    assert res_sec_del.status_code == 403
+
+    # 5. Super-Admin promotes a pre-registered (not yet signed in) email to role='admin'
+    res_prereg = client.post(
+        "/api/v1/admin/users/promote",
+        headers=admin_headers,
+        json={"email": "prereg.partner@gmail.com"},
+    )
+    assert res_prereg.status_code == 200, res_prereg.text
+    d_pre = res_prereg.json()
+    assert d_pre["email"] == "prereg.partner@gmail.com"
+    assert d_pre["role"] == "admin"
+    assert d_pre["is_admin"] is True
+    assert d_pre["is_super_admin"] is False
+
+    # 6. Super-Admin removes secondary admin via DELETE /admin/admins/{id}
+    res_remove = client.delete(
+        f"/api/v1/admin/admins/{secondary_admin_user.id}",
+        headers=admin_headers,
+    )
+    assert res_remove.status_code == 200
+    assert res_remove.json()["role"] == "user"
+    assert res_remove.json()["is_admin"] is False
+
+    # 7. Super-Admin demotes pre-registered admin by email via POST /admin/users/demote
+    res_demote = client.post(
+        "/api/v1/admin/users/demote",
+        headers=admin_headers,
+        json={"email": "prereg.partner@gmail.com"},
+    )
+    assert res_demote.status_code == 200
+    assert res_demote.json()["role"] == "user"
+    assert res_demote.json()["is_admin"] is False
+
+    # 8. Super-Admin cannot be demoted even by itself (403)
+    res_self_demote = client.post(
+        "/api/v1/admin/users/demote",
+        headers=admin_headers,
+        json={"email": "chefanshid@gmail.com"},
+    )
+    assert res_self_demote.status_code == 403
 

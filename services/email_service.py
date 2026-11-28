@@ -401,19 +401,31 @@ def send_package_email(
                 ats_score = int(a.ats_score)
 
     # Compile binary PDFs and DOCX for attachments
+    clean_candidate = re.sub(r"(?i)\b(?:super[\s\-]?admin|admin|member)\b", "", candidate_name or "").strip() or "Candidate"
     attachments = []
     try:
-        # 1. CV PDF (Strictly text-only, no photo)
+        # 1. CV PDF (Strictly text-only, no photo, white-label)
         cv_text = assets_map.get("cv", "")
         if cv_text:
-            cv_bytes = generate_cv_pdf(cv_text, job_title, company_name, candidate_name, ats_score)
+            cv_bytes = generate_cv_pdf(
+                cv_markdown=cv_text,
+                candidate_name=clean_candidate,
+                target_role=job_title,
+                target_company=company_name,
+                ats_score=None,
+            )
             attachments.append({
                 "filename": f"Tailored_CV_{job_title.replace(' ', '_')}.pdf",
                 "content": list(cv_bytes),
             })
-            # CV DOCX (Strictly text-only, single column)
+            # CV DOCX (Strictly text-only, single column, white-label)
             try:
-                cv_docx_bytes = generate_cv_docx(cv_text, job_title, company_name, candidate_name)
+                cv_docx_bytes = generate_cv_docx(
+                    content_text=cv_text,
+                    candidate_name=clean_candidate,
+                    target_role=job_title,
+                    target_company=company_name,
+                )
                 attachments.append({
                     "filename": f"Tailored_CV_{job_title.replace(' ', '_')}.docx",
                     "content": list(cv_docx_bytes),
@@ -421,17 +433,29 @@ def send_package_email(
             except Exception as cv_docx_err:
                 logger.warning(f"Failed to generate CV DOCX attachment: {cv_docx_err}")
 
-        # 2. Cover Letter PDF (with candidate photo in header)
+        # 2. Cover Letter PDF (with candidate photo in header, white-label)
         cl_text = assets_map.get("cover_letter", "")
         if cl_text:
-            cl_bytes = generate_cover_letter_pdf(cl_text, job_title, company_name, candidate_name, photo_data=photo_data)
+            cl_bytes = generate_cover_letter_pdf(
+                letter_markdown=cl_text,
+                candidate_name=clean_candidate,
+                target_role=job_title,
+                target_company=company_name,
+                photo_data=photo_data,
+            )
             attachments.append({
                 "filename": f"STAR_Cover_Letter_{company_name.replace(' ', '_')}.pdf",
                 "content": list(cl_bytes),
             })
-            # Cover Letter DOCX (with candidate photo)
+            # Cover Letter DOCX (with candidate photo, white-label)
             try:
-                cl_docx_bytes = generate_cover_letter_docx(cl_text, job_title, company_name, candidate_name, photo_data=photo_data)
+                cl_docx_bytes = generate_cover_letter_docx(
+                    content_text=cl_text,
+                    candidate_name=clean_candidate,
+                    target_role=job_title,
+                    target_company=company_name,
+                    photo_data=photo_data,
+                )
                 attachments.append({
                     "filename": f"STAR_Cover_Letter_{company_name.replace(' ', '_')}.docx",
                     "content": list(cl_docx_bytes),

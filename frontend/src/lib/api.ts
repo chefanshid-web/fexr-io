@@ -27,6 +27,7 @@ export interface UserResponse {
   subscription_tier: PlanType;
   subscription_expires_at?: string | null;
   is_admin?: boolean;
+  is_super_admin?: boolean;
   email_verified?: boolean;
   created_at: string;
 }
@@ -263,6 +264,8 @@ export interface AdminUserItem {
   full_name?: string;
   credits: number;
   is_admin: boolean;
+  is_super_admin?: boolean;
+  role?: string;
   subscription_tier: string;
   created_at?: string;
   flashedGreen?: boolean;
@@ -279,6 +282,7 @@ export interface AuthResponse {
   token_type?: string;
   expires_in_minutes?: number;
   is_admin?: boolean;
+  is_super_admin?: boolean;
   role?: string;
 }
 
@@ -749,6 +753,26 @@ class ApiClient {
     return this.request<AdminUserItem>(`/admin/users/${userId}`, {
       method: "PATCH",
       body: JSON.stringify(payload),
+    });
+  }
+
+  async adminPromoteByEmail(email: string): Promise<AdminUserItem> {
+    return this.request<AdminUserItem>("/admin/users/promote", {
+      method: "POST",
+      body: JSON.stringify({ email: email.trim().toLowerCase() }),
+    });
+  }
+
+  async adminDemoteByEmail(email: string): Promise<AdminUserItem> {
+    return this.request<AdminUserItem>("/admin/users/demote", {
+      method: "POST",
+      body: JSON.stringify({ email: email.trim().toLowerCase() }),
+    });
+  }
+
+  async adminRemoveAdmin(userId: string): Promise<AdminUserItem> {
+    return this.request<AdminUserItem>(`/admin/admins/${userId}`, {
+      method: "DELETE",
     });
   }
 

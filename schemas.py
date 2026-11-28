@@ -56,6 +56,7 @@ class TokenResponse(BaseModel):
     token_type: str = "bearer"
     expires_in_minutes: int
     is_admin: bool = False
+    is_super_admin: bool = False
     role: str = "user"
 
 
@@ -79,6 +80,7 @@ class UserResponse(BaseModel):
     subscription_tier: PlanType
     subscription_expires_at: Optional[datetime] = None
     is_admin: bool = False
+    is_super_admin: bool = False
     role: str = "user"
     free_unlocks_used: int = 0
     email_verified: bool = False
@@ -109,6 +111,8 @@ class AdminUserItem(BaseModel):
     vacancy_credits: int = 1
     contact_credits: int = 0
     is_admin: bool = False
+    is_super_admin: bool = False
+    role: str = "user"
     subscription_tier: PlanType = PlanType.FREE
     created_at: Optional[datetime] = None
 
@@ -116,6 +120,10 @@ class AdminUserItem(BaseModel):
 class AdminUserUpdate(BaseModel):
     credits_to_add: Optional[int] = 0
     is_admin: Optional[bool] = None
+
+
+class AdminRoleEmailRequest(BaseModel):
+    email: EmailStr
 
 
 # ==============================================================================

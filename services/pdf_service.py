@@ -34,38 +34,40 @@ from reportlab.pdfgen import canvas
 logger = logging.getLogger(__name__)
 
 
-class NumberedCanvas(canvas.Canvas):
-    """Two-pass canvas for adding 'Page X of Y' footers and top running header."""
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self._saved_page_states = []
+class CleanWhiteLabelCanvas(canvas.Canvas):
+    """Clean white-label canvas with zero watermarks, zero branding, and zero internal footers."""
+    pass
 
-    def showPage(self):
-        self._saved_page_states.append(dict(self.__dict__))
-        self._startPage()
 
-    def save(self):
-        num_pages = len(self._saved_page_states)
-        for state in self._saved_page_states:
-            self.__dict__.update(state)
-            self.draw_page_number(num_pages)
-            super().showPage()
-        super().save()
+def _strip_white_label_artifacts(text: str) -> str:
+    """Removes branding, watermark strings, internal role tags, and CV section artifacts."""
+    if not text:
+        return ""
+    # Strip branding / watermark lines or phrases
+    cleaned = re.sub(r"(?im)^.*fexr\.io.*$\n?", "", text)
+    cleaned = re.sub(r"(?im)^.*ats fit rating.*$\n?", "", cleaned)
+    cleaned = re.sub(r"(?im)^.*confidential\s*[-\u2013|].*$\n?", "", cleaned)
+    cleaned = re.sub(r"(?im)^.*career intelligence.*$\n?", "", cleaned)
+    cleaned = re.sub(r"(?i)\bfexr\.io\b", "", cleaned)
+    cleaned = re.sub(r"(?i)\bconfidential submission\b", "", cleaned)
+    # Strip internal admin role labels from candidate names / lines
+    cleaned = re.sub(r"(?im)\b(?:super[\s\-]?admin|admin(?:istrator)?)\b(?=\s*(?:$|\||,|\n))", "", cleaned)
+    # Strip CV intake section placeholder prefixes & duplicated section headers
+    cleaned = re.sub(r"(?im)^[-*]?\s*Role\s*/\s*Project\s*:\s*", "", cleaned)
+    cleaned = re.sub(r"(?im)^[-*]?\s*Degree\s*/\s*Education\s*[-:\s]*", "", cleaned)
+    cleaned = re.sub(r"(?im)^(EDUCATION|EXPERIENCE)\s*\n+\s*(##\s*\1)", r"\2", cleaned)
+    cleaned = re.sub(r"(?im)(##\s*EDUCATION\s*\n+)(?:[-*]?\s*EDUCATION\s*\n+)", r"\1", cleaned)
+    cleaned = re.sub(r"(?im)(##\s*PROFESSIONAL EXPERIENCE\s*\n+)(?:[-*]?\s*EXPERIENCE\s*\n+)", r"\1", cleaned)
+    return cleaned.strip()
 
-    def draw_page_number(self, page_count: int):
-        self.saveState()
-        self.setFont("Helvetica", 8)
-        self.setFillColor(colors.HexColor("#64748b"))
 
-        # Footer
-        footer_text = f"Fexr.io GCC Career Intelligence  |  Page {self._pageNumber} of {page_count}"
-        self.drawRightString(letter[0] - 36, 24, footer_text)
-        self.drawString(36, 24, "Confidential - Prepared for Direct Application")
-        self.setStrokeColor(colors.HexColor("#e2e8f0"))
-        self.setLineWidth(0.5)
-        self.line(36, 34, letter[0] - 36, 34)
-
-        self.restoreState()
+def _clean_candidate_name(name: str) -> str:
+    """Strips internal role tags like Admin from candidate display names."""
+    if not name:
+        return "Candidate"
+    cleaned = re.sub(r"(?i)\b(?:super[\s\-]?admin|admin|member)\b", "", name).strip()
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" -|,")
+    return cleaned or "Candidate"
 
 
 def _sanitize_markdown_text(text: str) -> str:
@@ -217,9 +219,9 @@ def markdown_to_flowables(raw_text: str, doc_type: str = "cv") -> List[Any]:
         if line.startswith("## ") or line.startswith("### "):
             is_h2 = line.startswith("## ")
             heading_raw = line[3:] if is_h2 else line[4:]
-            heading_text = _sanitize_markdown_text(heading_raw)
+            heading_text = _sanitize_markdown_text(heading_raw.upper())
 
-            flowables.append(Paragraph(heading_text.upper(), styles["SectionHeader"]))
+            flowables.append(Paragraph(heading_text, styles["SectionHeader"]))
             flowables.append(
                 HRFlowable(
                     width="100%",
@@ -270,9 +272,9 @@ def generate_cv_pdf(
     candidate_name: str = "Candidate",
     target_role: str = "",
     target_company: str = "",
-    ats_score: Optional[int] = 92,
+    ats_score: Optional[int] = None,
 ) -> bytes:
-    """Compiles the ATS-tailored CV into a clean, single-column PDF document."""
+    """Compiles the tailored CV into a 100% white-label, single-column ATS PDF document."""
     buf = io.BytesIO()
     doc = SimpleDocTemplate(
         buf,
@@ -280,36 +282,13 @@ def generate_cv_pdf(
         leftMargin=36,
         rightMargin=36,
         topMargin=36,
-        bottomMargin=42,
+        bottomMargin=36,
     )
 
-    flowables = []
+    cleaned_cv = _strip_white_label_artifacts(cv_markdown)
+    flowables = markdown_to_flowables(cleaned_cv, doc_type="cv")
 
-    # Optional Top ATS Fit Badge banner
-    if ats_score:
-        styles = _get_styles()
-        banner_text = (
-            f"<b>Fexr.io ATS Fit Rating:</b> {ats_score}%  |  "
-            f"Tailored specifically for <b>{_sanitize_markdown_text(target_role)}</b> at "
-            f"<b>{_sanitize_markdown_text(target_company)}</b>"
-        )
-        banner_table = Table(
-            [[Paragraph(banner_text, styles["BadgeText"])]],
-            colWidths=[letter[0] - 72],
-        )
-        banner_table.setStyle(TableStyle([
-            ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#f0fdf4")),
-            ("BORDER", (0, 0), (-1, -1), 0.75, colors.HexColor("#86efac")),
-            ("PADDING", (0, 0), (-1, -1), 4),
-            ("ALIGN", (0, 0), (-1, -1), "CENTER"),
-        ]))
-        flowables.append(banner_table)
-        flowables.append(Spacer(1, 6))
-
-    # Parse CV markdown body
-    flowables.extend(markdown_to_flowables(cv_markdown, doc_type="cv"))
-
-    doc.build(flowables, canvasmaker=NumberedCanvas)
+    doc.build(flowables, canvasmaker=CleanWhiteLabelCanvas)
     return buf.getvalue()
 
 
@@ -320,7 +299,7 @@ def generate_cover_letter_pdf(
     target_company: str = "",
     photo_data: Optional[str] = None,
 ) -> bytes:
-    """Compiles the tailored STAR Cover Letter into a professional business letter PDF."""
+    """Compiles the tailored Cover Letter into a 100% white-label executive letter PDF."""
     buf = io.BytesIO()
     doc = SimpleDocTemplate(
         buf,
@@ -333,10 +312,7 @@ def generate_cover_letter_pdf(
 
     flowables = []
     styles = _get_styles()
-
-    # Letter Header (with photo if available)
-    header_title = Paragraph(f"<b>APPLICATION FOR {target_role.upper()}</b>", styles["CVName"])
-    sub_title = Paragraph(f"Target Employer: <b>{target_company}</b>  |  Confidential Submission", styles["CVSubTitle"])
+    clean_name = _clean_candidate_name(candidate_name)
 
     photo_img = None
     if photo_data:
@@ -350,9 +326,14 @@ def generate_cover_letter_pdf(
         except Exception as e:
             logger.debug(f"Could not render photo in cover letter PDF: {e}")
 
+    header_title = Paragraph(f"<b>{_sanitize_markdown_text(clean_name)}</b>", styles["CVName"])
+    clean_role = _clean_candidate_name(target_role) if target_role else ""
+    header_blocks = [header_title]
+    if clean_role and clean_role.lower() != "candidate":
+        header_blocks.append(Paragraph(_sanitize_markdown_text(clean_role), styles["CVSubTitle"]))
+
     if photo_img:
-        text_cell = [header_title, Spacer(1, 2), sub_title]
-        header_table = Table([[text_cell, photo_img]], colWidths=[letter[0] - 88 - 70, 70])
+        header_table = Table([[header_blocks, photo_img]], colWidths=[letter[0] - 88 - 70, 70])
         header_table.setStyle(TableStyle([
             ("VALIGN", (0, 0), (-1, -1), "TOP"),
             ("ALIGN", (1, 0), (1, 0), "RIGHT"),
@@ -362,21 +343,22 @@ def generate_cover_letter_pdf(
         ]))
         flowables.append(header_table)
     else:
-        flowables.append(header_title)
-        flowables.append(sub_title)
+        flowables.extend(header_blocks)
+
     flowables.append(
         HRFlowable(
             width="100%",
-            thickness=1,
-            color=colors.HexColor("#1d4ed8"),
+            thickness=0.75,
+            color=colors.HexColor("#cbd5e1"),
             spaceBefore=4,
             spaceAfter=12,
         )
     )
 
-    flowables.extend(markdown_to_flowables(letter_markdown, doc_type="cover_letter"))
+    cleaned_letter = _strip_white_label_artifacts(letter_markdown)
+    flowables.extend(markdown_to_flowables(cleaned_letter, doc_type="cover_letter"))
 
-    doc.build(flowables, canvasmaker=NumberedCanvas)
+    doc.build(flowables, canvasmaker=CleanWhiteLabelCanvas)
     return buf.getvalue()
 
 
@@ -500,7 +482,7 @@ def generate_prep_pack_pdf(
         # Fallback to markdown parser
         flowables.extend(markdown_to_flowables(prep_content, doc_type="prep_pack"))
 
-    doc.build(flowables, canvasmaker=NumberedCanvas)
+    doc.build(flowables, canvasmaker=CleanWhiteLabelCanvas)
     return buf.getvalue()
 
 
@@ -517,11 +499,11 @@ def generate_brief_pdf(
         leftMargin=36,
         rightMargin=36,
         topMargin=36,
-        bottomMargin=42,
+        bottomMargin=36,
     )
 
-    flowables = markdown_to_flowables(brief_markdown, doc_type="brief")
-    doc.build(flowables, canvasmaker=NumberedCanvas)
+    flowables = markdown_to_flowables(_strip_white_label_artifacts(brief_markdown), doc_type="brief")
+    doc.build(flowables, canvasmaker=CleanWhiteLabelCanvas)
     return buf.getvalue()
 
 
@@ -575,6 +557,6 @@ def generate_asset_pdf(
             topMargin=36,
             bottomMargin=42,
         )
-        flowables = markdown_to_flowables(content_text)
-        doc.build(flowables, canvasmaker=NumberedCanvas)
+        flowables = markdown_to_flowables(_strip_white_label_artifacts(content_text))
+        doc.build(flowables, canvasmaker=CleanWhiteLabelCanvas)
         return buf.getvalue()

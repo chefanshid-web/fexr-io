@@ -173,13 +173,15 @@ class QuestionnaireBot:
 
         exp_text = ""
         if exp_pos != -1:
-            end_pos = edu_pos if edu_pos > exp_pos else (exp_pos + 800)
-            exp_text = text[exp_pos:end_pos].strip()[:600]
+            end_pos = edu_pos if edu_pos > exp_pos else (exp_pos + 3500)
+            raw_slice = text[exp_pos:end_pos].strip()
+            exp_text = raw_slice[:3500].rsplit("\n", 1)[0].strip() if len(raw_slice) > 3500 else raw_slice
 
         edu_text = ""
         if edu_pos != -1:
-            end_pos = exp_pos if exp_pos > edu_pos else (edu_pos + 600)
-            edu_text = text[edu_pos:end_pos].strip()[:400]
+            end_pos = exp_pos if exp_pos > edu_pos else (edu_pos + 2500)
+            raw_slice = text[edu_pos:end_pos].strip()
+            edu_text = raw_slice[:2500].rsplit("\n", 1)[0].strip() if len(raw_slice) > 2500 else raw_slice
 
         return {
             "first_name": first_name or "Candidate",
@@ -433,16 +435,16 @@ class QuestionnaireBot:
         elif isinstance(skills_raw, list):
             profile.skills = skills_raw
 
-        # Normalize experience and education
-        exp_raw = answers.get("experience", "")
-        edu_raw = answers.get("education", "")
+        # Normalize experience and education cleanly without synthetic prefix labels
+        exp_raw = re.sub(r"(?im)^\s*(?:experience|work history|employment history|professional experience)\s*[:\-]?\s*\n?", "", str(answers.get("experience", "") or "")).strip()
+        edu_raw = re.sub(r"(?im)^\s*(?:education|academic background|qualifications)\s*[:\-]?\s*\n?", "", str(answers.get("education", "") or "")).strip()
 
         profile.experience = [
-            {"title": "Role / Project", "details": exp_raw, "source": "intake"}
+            {"details": exp_raw, "source": "intake"}
         ] if exp_raw else []
 
         profile.education = [
-            {"degree": "Degree / Education", "institution": edu_raw, "source": "intake"}
+            {"details": edu_raw, "source": "intake"}
         ] if edu_raw else []
 
         # Calculate completion score

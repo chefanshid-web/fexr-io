@@ -98,76 +98,17 @@ class PrepBot:
         application.status = ApplicationStatus.PACKAGE_READY
         self.db.commit()
 
-    def _generate_cv(
-        self,
-        profile: Profile,
-        role: str,
-        jd: str,
-        matched_skills: Optional[list[str]] = None,
-        jd_keywords: Optional[list[str]] = None,
-    ) -> str:
-        """Generates ATS-optimized CV with Core Competencies and rewritten experience bullets."""
-        target_role = profile.target_job_title or role
-        explicit_skills = profile.skills or []
-        transferable = getattr(profile, "transferable_skills", None) or []
-        keywords = jd_keywords or matched_skills or []
-
-        # Combine explicit skills + JD keywords + transferable_skills for Core Competencies
-        combined_competencies = list(dict.fromkeys(explicit_skills + keywords + transferable))
-
-        prompt = (
-            f"You are an expert ATS (Applicant Tracking System) resume writer and executive career strategist.\n"
-            f"Create a strictly text-only, single-column ATS-optimized CV in clean Markdown format for candidate "
-            f"{profile.first_name} {profile.last_name} applying for the target role: {target_role}.\n"
-            f"CRITICAL ATS RULE: Never include photos, image placeholders, icons, or complex tables. Use clean bullet points and standard section headers to guarantee 90%+ ATS parsing.\n\n"
-            f"Target Job Title: {target_role}\n"
-            f"Target Industry: {profile.target_industry or 'General'}\n"
-            f"Target Company Type: {profile.target_company_type or 'Corporate'}\n"
-            f"Candidate Explicit Skills: {', '.join(explicit_skills)}\n"
-            f"Transferable Skills: {', '.join(transferable)}\n"
-            f"JD Keywords: {', '.join(keywords)}\n"
-            f"Candidate Experience: {json.dumps(profile.experience or [])}\n"
-            f"Candidate Education: {json.dumps(profile.education or [])}\n"
-            f"Target Job Description:\n{jd[:2000]}\n\n"
-            f"STRICT CV REQUIREMENTS:\n"
-            f"1. Professional Summary tailored specifically to {target_role}.\n"
-            f"2. Add a prominent 'Core Competencies' section combining candidate explicit skills, target JD keywords, and inferred transferable skills:\n"
-            f"   {', '.join(combined_competencies[:20])}\n"
-            f"3. Rewrite and polish professional experience bullet points to strongly align with '{target_role}', highlighting transferable achievements, metrics, and relevant scope WITHOUT inventing fake companies, fictitious employers, or false credentials.\n"
-            f"4. Include Education and relevant certifications.\n"
-            f"5. Format as clean, structured ATS-ready Markdown."
-        )
-        res = self._call_llm(prompt)
-        if res:
-            return res
-
-        candidate_name = f"{profile.first_name or 'Candidate'} {profile.last_name or ''}".strip()
-        location = profile.current_location or "Dubai, UAE"
-        comp_str = ", ".join(combined_competencies[:15]) or "Customer Service, Hospitality Operations, Communication"
-        exp_lines = []
-        for e in (profile.experience or []):
-            if isinstance(e, dict):
-                exp_lines.append(f"- {e.get('title', 'Experience')}: {e.get('details', '')}")
-            else:
-                exp_lines.append(f"- {e}")
-        edu_lines = []
-        for ed in (profile.education or []):
-            if isinstance(ed, dict):
-                edu_lines.append(f"- {ed.get('degree', 'Degree')} - {ed.get('institution', '')}")
-            else:
-                edu_lines.append(f"- {ed}")
-        return (
-            f"# {candidate_name}\n"
-            f"{location} | {profile.phone or ''}\n\n"
-            f"## Professional Summary\n"
-            f"Dedicated {target_role} with transferable strengths in fast-paced operations, customer satisfaction, and quality execution.\n\n"
-            f"## Core Competencies\n{comp_str}\n\n"
-            f"## Professional Experience\n" + ("\n".join(exp_lines) or "- Experienced professional ready to contribute immediately.") + "\n\n"
-            f"## Education\n" + ("\n".join(edu_lines) or "- Accredited Higher Education")
-        )
+    @staticmethod
+    def _clean_candidate_name(profile: Profile) -> str:
+        first = (profile.first_name or "").strip()
+        last = (profile.last_name or "").strip()
+        full = f"{first} {last}".strip()
+        full = re.sub(r"(?i)\b(?:super[\s\-]?admin|admin|member)\b", "", full).strip()
+        full = re.sub(r"\s{2,}", " ", full).strip(" -|,")
+        return full or "Candidate"
 
     def _clean_latex_formatting(self, text: str) -> str:
-        """Strips accidental LaTeX math mode delimiters and escaped symbols to guarantee clean PDF rendering."""
+        """Strips LaTeX delimiters, watermarks, admin labels, and CV section artifacts."""
         if not text:
             return ""
         # Strip \( ... \) and \[ ... \]
@@ -179,34 +120,139 @@ class PrepBot:
         text = text.replace(r'\&', '&')
         text = text.replace(r'\#', '#')
         text = text.replace(r'\_', '_')
-        return text
+        # Strip watermarks, branding, admin metadata, and intake artifacts
+        text = re.sub(r"(?im)^.*fexr\.io.*$\n?", "", text)
+        text = re.sub(r"(?im)^.*ats fit rating.*$\n?", "", text)
+        text = re.sub(r"(?im)^.*confidential\s*[-\u2013|].*$\n?", "", text)
+        text = re.sub(r"(?i)\bfexr\.io\b", "", text)
+        text = re.sub(r"(?im)^[-*]?\s*Role\s*/\s*Project\s*:\s*", "", text)
+        text = re.sub(r"(?im)^[-*]?\s*Degree\s*/\s*Education\s*[-:\s]*", "", text)
+        text = re.sub(r"(?im)^(EDUCATION|EXPERIENCE)\s*\n+\s*(##\s*\1)", r"\2", text)
+        return text.strip()
+
+    def _generate_cv(
+        self,
+        profile: Profile,
+        role: str,
+        jd: str,
+        matched_skills: Optional[list[str]] = None,
+        jd_keywords: Optional[list[str]] = None,
+    ) -> str:
+        """Generates strictly white-label ATS-optimized CV starting directly with candidate details."""
+        target_role = profile.target_job_title or role
+        explicit_skills = profile.skills or []
+        transferable = getattr(profile, "transferable_skills", None) or []
+        keywords = jd_keywords or matched_skills or []
+        candidate_name = self._clean_candidate_name(profile)
+        user_email = getattr(getattr(profile, "user", None), "email", "") or ""
+        contact_parts = [
+            p for p in [
+                profile.current_location or "Dubai, UAE",
+                profile.phone or "",
+                user_email,
+                getattr(profile, "linkedin_url", "") or "",
+            ] if p and str(p).strip()
+        ]
+        contact_line = " | ".join(contact_parts)
+
+        # Combine explicit skills + JD keywords + transferable_skills for Core Competencies
+        combined_competencies = list(dict.fromkeys(explicit_skills + keywords + transferable))
+
+        prompt = (
+            f"You are an expert ATS (Applicant Tracking System) resume writer.\n"
+            f"Create a 100% white-label, strictly text-only, single-column ATS-optimized CV in clean Markdown format.\n"
+            f"START DIRECTLY WITH:\n# {candidate_name}\n{contact_line}\n\n"
+            f"CRITICAL RULES:\n"
+            f"- NEVER include any platform name, watermark, 'ATS Fit Rating', 'Confidential', 'admin' role tag, or 'Role / Project:' / 'Degree / Education -' prefixes.\n"
+            f"- NEVER include photos, image placeholders, icons, or complex tables.\n"
+            f"- Deduplicate section headings (never write 'Degree / Education - EDUCATION').\n\n"
+            f"Target Job Title: {target_role}\n"
+            f"Target Industry: {profile.target_industry or 'General'}\n"
+            f"Candidate Explicit Skills: {', '.join(explicit_skills)}\n"
+            f"Transferable Skills: {', '.join(transferable)}\n"
+            f"JD Keywords: {', '.join(keywords)}\n"
+            f"Candidate Experience: {json.dumps(profile.experience or [])}\n"
+            f"Candidate Education: {json.dumps(profile.education or [])}\n"
+            f"Target Job Description:\n{jd[:2000]}\n\n"
+            f"STRICT CV REQUIREMENTS:\n"
+            f"1. Header with Candidate Name ({candidate_name}) and contact details ({contact_line}).\n"
+            f"2. Professional Summary tailored specifically to {target_role}.\n"
+            f"3. Prominent 'Core Competencies' section combining explicit skills, JD keywords, and transferable skills: {', '.join(combined_competencies[:20])}\n"
+            f"4. Clean 'Professional Experience' bullets aligned with '{target_role}' without inventing fake companies or credentials.\n"
+            f"5. Clean 'Education' section without duplicate labels.\n"
+            f"6. Format as clean, structured ATS-ready Markdown."
+        )
+        res = self._call_llm(prompt)
+        if res:
+            return self._clean_latex_formatting(res)
+
+        comp_str = ", ".join(combined_competencies[:15]) or "Customer Service, Hospitality Operations, Communication"
+        exp_lines = []
+        for e in (profile.experience or []):
+            if isinstance(e, dict):
+                raw_det = str(e.get("details") or e.get("description") or "").strip()
+                raw_title = str(e.get("title") or "").strip()
+                if raw_title and raw_title.lower() not in ("role / project", "experience", "candidate experience"):
+                    exp_lines.append(f"- **{raw_title}**: {raw_det}" if raw_det else f"- **{raw_title}**")
+                elif raw_det:
+                    for ln in raw_det.splitlines():
+                        clean_ln = re.sub(r"(?i)^(?:experience|work history|professional experience)\s*[:\-]?\s*$", "", ln.strip())
+                        if clean_ln:
+                            exp_lines.append(clean_ln if clean_ln.startswith("-") else f"- {clean_ln}")
+            else:
+                exp_lines.append(f"- {e}")
+        edu_lines = []
+        for ed in (profile.education or []):
+            if isinstance(ed, dict):
+                raw_det = str(ed.get("details") or ed.get("institution") or ed.get("degree") or "").strip()
+                raw_deg = str(ed.get("degree") or "").strip()
+                raw_inst = str(ed.get("institution") or "").strip()
+                if raw_deg.lower() in ("degree / education", "higher education"):
+                    raw_deg = ""
+                line_val = raw_det if not raw_deg else (f"{raw_deg} - {raw_inst}" if raw_inst and raw_inst != raw_det else raw_deg)
+                for ln in line_val.splitlines():
+                    clean_ln = re.sub(r"(?i)^(?:education|academic background|qualifications)\s*[:\-]?\s*$", "", ln.strip())
+                    if clean_ln:
+                        edu_lines.append(clean_ln if clean_ln.startswith("-") else f"- {clean_ln}")
+            else:
+                edu_lines.append(f"- {ed}")
+        return (
+            f"# {candidate_name}\n"
+            f"{contact_line}\n\n"
+            f"## Professional Summary\n"
+            f"Dedicated {target_role} with transferable strengths in fast-paced operations, customer satisfaction, and quality execution.\n\n"
+            f"## Core Competencies\n{comp_str}\n\n"
+            f"## Professional Experience\n" + ("\n".join(exp_lines) or "- Experienced professional ready to contribute immediately.") + "\n\n"
+            f"## Education\n" + ("\n".join(edu_lines) or "- Accredited Higher Education")
+        )
 
     def _generate_cover_letter(self, profile: Profile, role: str, company: str, jd: str) -> str:
         current_date_str = datetime.now(timezone.utc).strftime("%B %d, %Y")
+        candidate_name = self._clean_candidate_name(profile)
         prompt = (
             f"Write a compelling 250-word STAR cover letter for candidate "
-            f"{profile.first_name} {profile.last_name} applying for the {role} position at {company}.\n\n"
+            f"{candidate_name} applying for the {role} position at {company}.\n\n"
             f"CRITICAL FORMATTING INSTRUCTIONS:\n"
+            f"- Write as a 100% white-label executive letter starting with the Date ({current_date_str}) and Hiring Manager greeting.\n"
+            f"- NEVER mention any platform branding, watermarks, 'Confidential', or internal system tags like 'admin'.\n"
             f"- DO NOT use LaTeX formatting under any circumstances.\n"
-            f"- Do NOT use backslashes or math delimiters like \\(100\\%) or \\(400+\\).\n"
             f"- Output plain text with standard symbols (e.g., 100%, 400+, $2.4M).\n"
-            f"- Use current date: {current_date_str}. Do NOT output outdated or hardcoded years like 2020.\n\n"
+            f"- Sign off cleanly as '{candidate_name}'.\n\n"
             f"Candidate Skills: {', '.join(profile.skills or [])}\n"
             f"Candidate Experience: {json.dumps(profile.experience or [])}\n"
             f"Job Description: {jd[:1500]}"
         )
         raw_output = self._call_llm(prompt)
         if not raw_output:
-            candidate_name = f"{profile.first_name or 'Candidate'} {profile.last_name or ''}".strip()
             skills_str = ", ".join((profile.skills or ["Operations", "Service Excellence"])[:5])
             raw_output = (
                 f"{current_date_str}\n\n"
-                f"Dear Hiring Team at {company},\n\n"
+                f"Dear Hiring Manager,\n\n"
                 f"I am writing to express my strong interest in the {role} role at {company}. "
                 f"With hands-on experience spanning {skills_str}, I bring proven discipline, guest-first execution, "
-                f"and adaptability in fast-paced luxury hospitality environments.\n\n"
+                f"and adaptability in fast-paced hospitality and operational environments.\n\n"
                 f"Across my previous assignments, I consistently delivered high service standards, supported cross-functional teams "
-                f"during peak operations, and maintained strict hygiene and quality benchmarks. I am excited to transfer these "
+                f"during peak operations, and maintained strict quality benchmarks. I am excited to bring these "
                 f"strengths directly to {company} as your next {role}.\n\n"
                 f"Sincerely,\n{candidate_name}"
             )

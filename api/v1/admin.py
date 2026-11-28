@@ -10,13 +10,16 @@ from typing import Any, List, Optional
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from api.deps import get_current_admin_user
+from api.deps import get_current_admin_user, get_super_admin_user, guarantee_superuser_if_admin_email
 from bots.network_bot import find_line_manager
 from database import get_db
+from enums import PlanType
 from models import SupportTicket, User
 from schemas import (
+    AdminRoleEmailRequest,
     AdminUserItem,
     AdminUserUpdate,
     DeepResearchRequest,
@@ -53,12 +56,33 @@ def admin_update_user(
 ) -> AdminUserItem:
     """
     ADMIN GATE: Adjusts credit balance and/or updates administrative permissions.
+    Secondary admins cannot modify the Super-Admin or grant/revoke admin roles.
     """
     target_user = db.query(User).filter(User.id == user_id).first()
     if not target_user:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="User not found."
         )
+
+    is_actor_super = getattr(admin_user, "is_super_admin", False)
+    if getattr(target_user, "is_super_admin", False) and not is_actor_super:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Secondary admins cannot modify the Super-Admin.",
+        )
+
+    if payload.is_admin is not None:
+        if not is_actor_super:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only the Super-Admin can grant or revoke Admin roles.",
+            )
+        if getattr(target_user, "is_super_admin", False) and not payload.is_admin:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Super-Admin cannot be demoted.",
+            )
+        target_user.is_admin = payload.is_admin
 
     if payload.credits_to_add:
         if payload.credits_to_add > 0:
@@ -72,9 +96,6 @@ def admin_update_user(
         else:
             target_user.credits = max(0, target_user.credits + payload.credits_to_add)
 
-    if payload.is_admin is not None:
-        target_user.is_admin = payload.is_admin
-
     db.commit()
     db.refresh(target_user)
     logger.info(
@@ -82,6 +103,98 @@ def admin_update_user(
         f"credits_to_add={payload.credits_to_add}, is_admin={payload.is_admin}"
     )
     return target_user
+
+
+@router.post("/users/promote", response_model=AdminUserItem)
+def god_mode_promote_admin(
+    payload: AdminRoleEmailRequest,
+    super_admin: User = Depends(get_super_admin_user),
+    db: Session = Depends(get_db),
+) -> AdminUserItem:
+    """
+    SUPER-ADMIN (GOD MODE) ONLY:
+    Grants role='admin' to any email address, pre-registering the account if they have not logged in yet.
+    """
+    normalized_email = payload.email.strip().lower()
+    target_user = db.query(User).filter(func.lower(User.email) == func.lower(normalized_email)).first()
+
+    if not target_user:
+        target_user = User(
+            email=normalized_email,
+            auth_provider="otp",
+            email_verified=False,
+            role="admin",
+            is_superuser=True,
+            is_active=True,
+            credits=9999,
+            vacancy_credits=9999,
+            contact_credits=9999,
+            subscription_tier=PlanType.PRO_MONTHLY,
+        )
+        db.add(target_user)
+        db.commit()
+        db.refresh(target_user)
+    else:
+        target_user.role = "admin"
+        target_user.is_superuser = True
+        db.commit()
+        db.refresh(target_user)
+
+    target_user = guarantee_superuser_if_admin_email(target_user, db)
+    logger.info(f"Super-Admin {super_admin.email} granted admin role to {normalized_email}")
+    return target_user
+
+
+def _revoke_admin_role(target_user: User, super_admin: User, db: Session) -> User:
+    if getattr(target_user, "is_super_admin", False):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="The sole Super-Admin owner cannot be demoted or removed.",
+        )
+    target_user.role = "user"
+    target_user.is_superuser = False
+    target_user.subscription_tier = PlanType.FREE
+    target_user.subscription_expires_at = None
+    target_user.credits = 1
+    target_user.vacancy_credits = 1
+    target_user.contact_credits = 0
+    db.commit()
+    db.refresh(target_user)
+    logger.info(f"Super-Admin {super_admin.email} revoked admin role from {target_user.email}")
+    return target_user
+
+
+@router.post("/users/demote", response_model=AdminUserItem)
+def god_mode_demote_admin(
+    payload: AdminRoleEmailRequest,
+    super_admin: User = Depends(get_super_admin_user),
+    db: Session = Depends(get_db),
+) -> AdminUserItem:
+    """
+    SUPER-ADMIN (GOD MODE) ONLY:
+    Revokes role='admin' from any secondary admin by email back to role='user'.
+    """
+    normalized_email = payload.email.strip().lower()
+    target_user = db.query(User).filter(func.lower(User.email) == func.lower(normalized_email)).first()
+    if not target_user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+    return _revoke_admin_role(target_user, super_admin, db)
+
+
+@router.delete("/admins/{user_id}", response_model=AdminUserItem)
+def god_mode_remove_admin(
+    user_id: uuid.UUID,
+    super_admin: User = Depends(get_super_admin_user),
+    db: Session = Depends(get_db),
+) -> AdminUserItem:
+    """
+    SUPER-ADMIN (GOD MODE) ONLY:
+    Removes admin privileges from a secondary admin by user_id back to role='user'.
+    """
+    target_user = db.query(User).filter(User.id == user_id).first()
+    if not target_user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Admin user not found.")
+    return _revoke_admin_role(target_user, super_admin, db)
 
 
 @router.get("/support/tickets", response_model=List[SupportTicketResponse])

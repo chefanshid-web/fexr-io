@@ -19,14 +19,35 @@ from docx.enum.table import WD_TABLE_ALIGNMENT
 
 
 def _clean_markdown(text: str) -> str:
-    """Removes backslashes and LaTeX formatting."""
+    """Removes backslashes, LaTeX formatting, branding watermarks, and CV section artifacts."""
     if not text:
         return ""
     text = re.sub(r'\\\((.+?)\\\)', r'\1', text)
     text = re.sub(r'\\\[(.+?)\\\]', r'\1', text)
     text = text.replace(r'\%', '%').replace(r'\$', '$').replace(r'\&', '&')
     text = text.replace(r'\_', '_').replace('\\', '')
+    text = re.sub(r"(?im)^.*fexr\.io.*$\n?", "", text)
+    text = re.sub(r"(?im)^.*ats fit rating.*$\n?", "", text)
+    text = re.sub(r"(?im)^.*confidential\s*[-\u2013|].*$\n?", "", text)
+    text = re.sub(r"(?im)^.*career intelligence.*$\n?", "", text)
+    text = re.sub(r"(?i)\bfexr\.io\b", "", text)
+    text = re.sub(r"(?i)\bconfidential submission\b", "", text)
+    text = re.sub(r"(?im)\b(?:super[\s\-]?admin|admin(?:istrator)?)\b(?=\s*(?:$|\||,|\n))", "", text)
+    text = re.sub(r"(?im)^[-*]?\s*Role\s*/\s*Project\s*:\s*", "", text)
+    text = re.sub(r"(?im)^[-*]?\s*Degree\s*/\s*Education\s*[-:\s]*", "", text)
+    text = re.sub(r"(?im)^(EDUCATION|EXPERIENCE)\s*\n+\s*(##\s*\1)", r"\2", text)
+    text = re.sub(r"(?im)(##\s*EDUCATION\s*\n+)(?:[-*]?\s*EDUCATION\s*\n+)", r"\1", text)
+    text = re.sub(r"(?im)(##\s*PROFESSIONAL EXPERIENCE\s*\n+)(?:[-*]?\s*EXPERIENCE\s*\n+)", r"\1", text)
     return text.strip()
+
+
+def _clean_candidate_name(name: str) -> str:
+    """Strips internal role tags like Admin from candidate display names."""
+    if not name:
+        return "Candidate"
+    cleaned = re.sub(r"(?i)\b(?:super[\s\-]?admin|admin|member)\b", "", name).strip()
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" -|,")
+    return cleaned or "Candidate"
 
 
 def generate_cv_docx(
@@ -123,6 +144,9 @@ def generate_cover_letter_docx(
         section.left_margin = Inches(0.8)
         section.right_margin = Inches(0.8)
 
+    clean_name = _clean_candidate_name(candidate_name)
+    clean_role = _clean_candidate_name(target_role) if target_role else ""
+
     # Header with optional photo in a 2-column table
     if photo_data:
         try:
@@ -134,16 +158,16 @@ def generate_cover_letter_docx(
             table.alignment = WD_TABLE_ALIGNMENT.CENTER
             table.autofit = False
 
-            # Left column: Title & Role
+            # Left column: Candidate Name & Target Role (white-label)
             cell_left = table.cell(0, 0)
             cell_left.width = Inches(5.0)
             p_left = cell_left.paragraphs[0]
-            r1 = p_left.add_run(candidate_name)
+            r1 = p_left.add_run(clean_name)
             r1.font.size = Pt(16)
             r1.font.bold = True
-            if target_role:
+            if clean_role and clean_role.lower() != "candidate":
                 p_role = cell_left.add_paragraph()
-                r2 = p_role.add_run(f"Application for {target_role.upper()}")
+                r2 = p_role.add_run(clean_role)
                 r2.font.size = Pt(11)
                 r2.font.bold = True
                 r2.font.color.rgb = RGBColor(29, 78, 216)
@@ -157,21 +181,20 @@ def generate_cover_letter_docx(
 
             doc.add_paragraph()  # spacer
         except Exception:
-            # Fallback text header if image decode fails
             p = doc.add_paragraph()
-            r = p.add_run(f"APPLICATION FOR {target_role.upper() if target_role else 'EXECUTIVE ROLE'}")
-            r.font.size = Pt(14)
+            r = p.add_run(clean_name)
+            r.font.size = Pt(16)
             r.font.bold = True
     else:
         p = doc.add_paragraph()
-        r = p.add_run(f"APPLICATION FOR {target_role.upper() if target_role else 'EXECUTIVE ROLE'}")
-        r.font.size = Pt(14)
+        r = p.add_run(clean_name)
+        r.font.size = Pt(16)
         r.font.bold = True
-        if target_company:
+        if clean_role and clean_role.lower() != "candidate":
             p2 = doc.add_paragraph()
-            r2 = p2.add_run(f"Target Employer: {target_company} | Confidential Submission")
-            r2.font.size = Pt(10)
-            r2.font.italic = True
+            r2 = p2.add_run(clean_role)
+            r2.font.size = Pt(11)
+            r2.font.color.rgb = RGBColor(29, 78, 216)
 
     clean_content = _clean_markdown(content_text)
     paragraphs = clean_content.split("\n\n")
