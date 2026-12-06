@@ -255,27 +255,32 @@ class NetworkBot:
         candidate_skills: Union[str, list[str]] = "",
     ) -> str:
         """
-        Generates a concise 3-sentence direct outreach message to the line manager via Gemini.
-        References the specific role and why the candidate is an immediate fit (not a generic cover letter).
+        Generates a humanized, anti-AI-slop 3-sentence direct outreach note (45-65 words).
+        Leads with a concrete hook + real skill/outcome proof + low-friction 15-min ask.
         """
         if isinstance(candidate_skills, list):
-            skills_str = ", ".join(candidate_skills[:5])
+            skills_str = ", ".join(candidate_skills[:4])
         else:
-            skills_str = str(candidate_skills)[:200]
+            skills_str = str(candidate_skills)[:180]
+
+        first_name = (manager_name or "there").split()[0]
+        if first_name.lower() in ("hiring", "department", "decision"):
+            first_name = "there"
 
         prompt = (
-            f"You are an expert executive networking coach for FLEXIR.AI.\n"
-            f"Write a high-converting, professional 3-sentence direct LinkedIn/Email outreach message.\n"
+            f"You are an expert career outreach writer for FLEXIR.AI.\n"
+            f"Write a short, genuinely human direct email/DM (45 to 65 words, strictly 3 short sentences).\n"
             f"Recipient: {manager_name}, {manager_title} at {company}.\n"
-            f"Sender: {candidate_name}, applying for the {job_title} role.\n"
-            f"Candidate Key Strengths: {skills_str}.\n\n"
-            f"CRITICAL REQUIREMENTS:\n"
-            f"1. Exactly THREE sentences long. No more, no less.\n"
-            f"2. Sentence 1: Personalized hook referencing the {job_title} role and their team at {company}.\n"
-            f"3. Sentence 2: Concise value proposition highlighting how candidate's core strengths solve a direct need for this position.\n"
-            f"4. Sentence 3: Professional, low-friction call to action to connect.\n"
-            f"5. Do NOT write a generic cover letter, markdown headers, or placeholder brackets like [Your Name].\n"
-            f"Output ONLY the 3-sentence message text."
+            f"Sender: {candidate_name}, targeting {job_title}.\n"
+            f"Candidate Proof / Skills: {skills_str}.\n\n"
+            f"ANTI-AI-SLOP RULES (STRICT):\n"
+            f"1. Exactly 3 short sentences, natural conversational tone (like a sharp operator texting a peer).\n"
+            f"2. NEVER use robotic phrases: 'I hope this finds you well', 'I am writing to express my interest', "
+            f"'closely aligns with the outcomes', 'specialized expertise', 'welcome an introductory conversation', or [brackets].\n"
+            f"3. Sentence 1: Direct hook naming {company} and the {job_title} work.\n"
+            f"4. Sentence 2: Concrete hands-on proof using the candidate's skills ({skills_str}).\n"
+            f"5. Sentence 3: Low-friction ask for a quick 15-minute chat next week.\n"
+            f"Output ONLY the message body."
         )
 
         api_key = getattr(settings, "GEMINI_API_KEY", "")
@@ -283,7 +288,7 @@ class NetworkBot:
             try:
                 from google import genai
                 client = genai.Client(api_key=api_key)
-                
+
                 for model_name in GEMINI_MODELS:
                     try:
                         response = client.models.generate_content(
@@ -299,12 +304,32 @@ class NetworkBot:
             except Exception as exc:
                 logger.warning(f"Gemini generation failed: {exc}")
 
-        # Fallback high-impact 3-sentence message
-        skill_mention = f"leveraging {skills_str}" if skills_str else "delivering measurable results"
+        skill_mention = skills_str if skills_str else "hands-on execution and measurable delivery"
         return (
-            f"Hi {manager_name}, I saw the {job_title} role with your team at {company} and wanted to introduce myself directly. "
-            f"My background in {skill_mention} closely aligns with the outcomes your department is driving this quarter. "
-            f"I would welcome the opportunity to connect briefly to explore how my experience can add immediate value to your team."
+            f"Hey {first_name}, saw your team at {company} is hiring for {job_title}. "
+            f"In my recent work, I've focused heavily on {skill_mention} and shipping practical improvements fast. "
+            f"Would you be open to a quick 15-minute chat next week?"
+        )
+
+    def draft_followup_email(
+        self,
+        manager_name: str,
+        company: str,
+        job_title: str,
+        candidate_name: str = "",
+    ) -> str:
+        """
+        Generates a concise Day-3 same-thread follow-up bump (25-40 words).
+        Designed to be sent in the original Gmail thread 3 days after initial outreach.
+        """
+        first_name = (manager_name or "there").split()[0]
+        if first_name.lower() in ("hiring", "department", "decision"):
+            first_name = "there"
+        sign_off = f"\n\nBest,\n{candidate_name}" if candidate_name else ""
+        return (
+            f"Hey {first_name}, quick bump on my note below in case it got buried. "
+            f"Still very keen on helping {company} with {job_title} — happy to share a 2-minute overview or jump on a quick call this week."
+            f"{sign_off}"
         )
 
 

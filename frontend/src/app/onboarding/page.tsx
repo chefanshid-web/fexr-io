@@ -62,6 +62,28 @@ export default function OnboardingPage() {
       router.replace("/login");
       return;
     }
+    // Pre-fill any instant match handoff captured on /match prior to OTP login
+    if (typeof window !== "undefined") {
+      try {
+        const rawHandoff = sessionStorage.getItem("flexir_match_handoff");
+        if (rawHandoff) {
+          const handoff = JSON.parse(rawHandoff);
+          const nameParts = String(handoff.candidate_name || "").trim().split(/\s+/);
+          setForm((prev) => ({
+            ...prev,
+            first_name: prev.first_name || nameParts[0] || "",
+            last_name: prev.last_name || nameParts.slice(1).join(" ") || "",
+            linkedin_url: prev.linkedin_url || normalizeLinkedInUrl(handoff.linkedin_url) || "",
+            target_job_title: prev.target_job_title || handoff.target_job_title || "",
+            skills_raw:
+              prev.skills_raw ||
+              (Array.isArray(handoff.skills) ? handoff.skills.join(", ") : ""),
+          }));
+        }
+      } catch {
+        // Ignore malformed handoff payload
+      }
+    }
     // Auto-load existing saved profile if available
     api.getProfile().then((existing) => {
       if (existing && existing.completion_percentage && existing.completion_percentage > 0) {

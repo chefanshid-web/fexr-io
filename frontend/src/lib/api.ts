@@ -172,6 +172,29 @@ export interface LineManagerFindResponse {
   note?: string | null;
 }
 
+export interface InstantMatchItem {
+  job_title: string;
+  company_name: string;
+  location: string;
+  platform: string;
+  ats_fit_estimate: number;
+  decision_maker_title: string;
+  decision_maker_preview: string;
+  outreach_subject: string;
+  outreach_preview: string;
+  why_fit: string;
+}
+
+export interface InstantMatchResponse {
+  source: string;
+  candidate_name?: string | null;
+  inferred_role: string;
+  inferred_skills: string[];
+  linkedin_url?: string | null;
+  total_matches: number;
+  matches: InstantMatchItem[];
+}
+
 export interface ManagerUnlockResponse {
   name: string;
   title: string;
@@ -916,6 +939,40 @@ class ApiClient {
     if (params?.location) searchParams.set("location", params.location);
     const qs = searchParams.toString();
     return this.request<MatchedJobsResponse>(`/applications/matched-jobs${qs ? `?${qs}` : ""}`);
+  }
+
+  async publicInstantMatch(payload: {
+    linkedin_url?: string;
+    target_role: string;
+    experience_level?: string;
+    work_mode?: string;
+    country?: string;
+    skills?: string[];
+  }): Promise<InstantMatchResponse> {
+    return this.request<InstantMatchResponse>("/public/instant-match", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async publicInstantMatchFromResume(
+    file: File,
+    country: string = "ae",
+    workMode: string = "either"
+  ): Promise<InstantMatchResponse> {
+    const formData = new FormData();
+    formData.append("file", file);
+    formData.append("country", country);
+    formData.append("work_mode", workMode);
+    const res = await fetch(`${API_BASE_URL}/public/instant-match/from-resume`, {
+      method: "POST",
+      body: formData,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.detail || `Request failed with status ${res.status}`);
+    }
+    return data as InstantMatchResponse;
   }
 }
 

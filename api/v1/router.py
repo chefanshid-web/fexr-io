@@ -14,6 +14,7 @@ from api.v1.admin import router as admin_router
 from api.v1.community import router as community_router
 from api.v1.support import router as support_router
 from api.v1.users import router as users_router
+from api.v1.public import router as public_router
 
 api_router = APIRouter()
 
@@ -25,3 +26,4 @@ api_router.include_router(admin_router)
 api_router.include_router(community_router)
 api_router.include_router(support_router)
 api_router.include_router(users_router)
+api_router.include_router(public_router)

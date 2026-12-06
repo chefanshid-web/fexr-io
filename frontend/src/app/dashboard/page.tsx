@@ -1538,26 +1538,37 @@ My background closely aligns with the deliverables and core challenges your grou
 Best regards,
 ${user?.email?.split("@")[0] || "Candidate"}`;
 
-                // 3. Executive Email Draft (< 150 words)
-                const emailSubject = `Application for ${jobTitle} - Direct Inquiry`;
-                const emailBody = `Dear ${managerName},
+                // 3. Humanized Direct Email Pitch (< 75 words, Anti-AI-Slop) + Day-3 Same-Thread Follow-Up
+                const mgrFirstName =
+                  managerName && !/^(hiring|department|decision)/i.test(managerName)
+                    ? managerName.split(" ")[0]
+                    : "there";
+                const senderSignOff =
+                  user?.email?.split("@")[0]?.replace(/[._]/g, " ") || "Candidate";
+                const matchedTop =
+                  (selectedApp.matched_skills || []).slice(0, 3).join(", ") ||
+                  "delivering reliable, measurable results";
+                const emailSubject = `quick note re: ${jobTitle} at ${company}`;
+                const emailBody =
+                  (activeUnlocked as any)?.drafted_message?.trim() ||
+                  `Hey ${mgrFirstName},\n\nSaw ${company} is hiring for ${jobTitle}. In my recent work, I've focused on ${matchedTop} and shipping practical improvements fast.\n\nOpen to a quick 15-minute chat next week?\n\nBest,\n${senderSignOff}`;
+                const followUpSubject = `Re: ${emailSubject}`;
+                const followUpBody = `Hey ${mgrFirstName},\n\nQuick bump on my note below in case it got buried. Still keen on helping ${company} with ${jobTitle} — happy to share a quick overview or jump on a call this week.\n\nBest,\n${senderSignOff}`;
 
-I am writing to express my strong interest in the ${jobTitle} position at ${company}.
+                const gmailComposeUrl = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(
+                  email || ""
+                )}&su=${encodeURIComponent(emailSubject)}&body=${encodeURIComponent(emailBody)}`;
+                const gmailFollowUpUrl = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(
+                  email || ""
+                )}&su=${encodeURIComponent(followUpSubject)}&body=${encodeURIComponent(followUpBody)}`;
 
-Having followed ${company}'s growth across the GCC, I have developed specialized expertise that directly addresses the operational requirements of this role. My background allows me to onboard rapidly and contribute from day one.
-
-I have attached my tailored ATS-optimized CV for your review and would welcome an introductory conversation this week.
-
-Sincerely,
-${user?.email || "Candidate"}`;
-
-                // Cadence calculation
+                // Day-3 Cadence calculation (Backdoor study: majority of founder replies arrive after Day-3 bump)
                 const isSent = selectedApp.status === "outreach_sent";
                 const sentAtStr = selectedApp.line_manager_info?.outreach_sent_at || selectedApp.created_at;
                 const diffDays = isSent
                   ? Math.floor((Date.now() - new Date(sentAtStr).getTime()) / (1000 * 60 * 60 * 24))
                   : 0;
-                const isFollowUpDue = isSent && diffDays >= 5;
+                const isFollowUpDue = isSent && diffDays >= 3;
 
                 return (
                   <div className="space-y-6 max-w-3xl mx-auto animate-in fade-in duration-300">
@@ -1581,13 +1592,13 @@ ${user?.email || "Candidate"}`;
                               </span>
                             ) : (
                               <span className="text-xs font-semibold text-emerald-800 bg-emerald-100 border border-emerald-200 px-3 py-1 rounded-full">
-                                ✓ Outreach Logged {diffDays} day(s) ago • Next check-in due in {5 - diffDays} day(s)
+                                ✓ Outreach Logged {diffDays} day(s) ago • Day-3 follow-up in {Math.max(1, 3 - diffDays)} day(s)
                               </span>
                             )}
                           </div>
                         ) : (
                           <p className="text-[11px] text-gray-500 pt-0.5">
-                            Send via your choice of channel, then click <strong>Mark as Sent</strong> to activate your 5-day cadence tracker.
+                            Send from your own Gmail, then click <strong>Mark as Sent</strong> to activate your Day-3 same-thread follow-up tracker.
                           </p>
                         )}
                       </div>
@@ -1707,19 +1718,19 @@ ${user?.email || "Candidate"}`;
                         </div>
                       </div>
 
-                      {/* CARD 3: Executive Email Sniper (< 150 words) */}
+                      {/* CARD 3: Humanized Gmail Pitch + Day-3 Same-Thread Follow-Up */}
                       <div className="bg-white border border-purple-200 rounded-3xl p-5 shadow-xs space-y-3 hover:border-purple-400 transition-colors">
                         <div className="flex items-center justify-between pb-2 border-b border-gray-100">
                           <div className="flex items-center gap-2">
                             <span className="text-lg">✉️</span>
                             <div>
-                              <h4 className="text-xs font-bold text-gray-900">Executive Email Pitch</h4>
+                              <h4 className="text-xs font-bold text-gray-900">Humanized Direct Email (Your Gmail)</h4>
                               <span className="text-[10px] text-purple-700 font-semibold bg-purple-50 px-2 py-0.5 rounded-full">
-                                &lt; 150 Words • High Impact
+                                &lt; 75 Words • Anti-AI-Slop
                               </span>
                             </div>
                           </div>
-                          <span className="text-[11px] text-gray-400 font-mono">mailto: Deep Link</span>
+                          <span className="text-[11px] text-gray-400 font-mono">Gmail Compose + mailto:</span>
                         </div>
 
                         <div className="text-[11px] font-semibold text-purple-900 bg-purple-50 px-3 py-1.5 rounded-xl border border-purple-100">
@@ -1730,11 +1741,11 @@ ${user?.email || "Candidate"}`;
                           {emailBody}
                         </pre>
 
-                        <div className="flex items-center justify-between pt-1">
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                           <span className="text-[11px] text-gray-500">
-                            Delivers to {email || "decision maker"} via default email client
+                            Sends from your own Gmail to {email || "decision maker"}
                           </span>
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <button
                               type="button"
                               onClick={() => {
@@ -1747,10 +1758,54 @@ ${user?.email || "Candidate"}`;
                               {copiedDraft === "email" ? "✓ Copied" : "Copy Draft"}
                             </button>
                             <a
-                              href={`mailto:${email || "hiring@company.com"}?subject=${encodeURIComponent(emailSubject)}&body=${encodeURIComponent(emailBody)}`}
-                              className="px-4 py-1.5 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-bold shadow-md hover:scale-105 active:scale-95 transition-all inline-flex items-center gap-1.5 cursor-pointer"
+                              href={gmailComposeUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="px-4 py-1.5 bg-gradient-to-r from-purple-600 to-blue-600 hover:from-purple-700 hover:to-blue-700 text-white rounded-xl text-xs font-bold shadow-md hover:scale-105 active:scale-95 transition-all inline-flex items-center gap-1.5 cursor-pointer"
                             >
-                              <span>✉️</span> Send via Email
+                              <span>✉️</span> Open in Gmail
+                            </a>
+                            <a
+                              href={`mailto:${email || "hiring@company.com"}?subject=${encodeURIComponent(emailSubject)}&body=${encodeURIComponent(emailBody)}`}
+                              className="px-3 py-1.5 bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 rounded-xl text-xs font-bold transition-all inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              Mail App
+                            </a>
+                          </div>
+                        </div>
+
+                        {/* Day-3 Same-Thread Follow-Up Bump */}
+                        <div className="mt-3 pt-3 border-t border-purple-100 space-y-2">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[11px] font-bold text-gray-800">
+                              Day-3 Same-Thread Follow-Up Draft
+                            </span>
+                            <span className="text-[10px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">
+                              Send 3 days later in same thread
+                            </span>
+                          </div>
+                          <pre className="p-3 bg-amber-50/40 rounded-xl border border-amber-100 text-xs text-gray-700 leading-relaxed font-sans whitespace-pre-wrap">
+                            {followUpBody}
+                          </pre>
+                          <div className="flex items-center justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                navigator.clipboard.writeText(`Subject: ${followUpSubject}\n\n${followUpBody}`);
+                                setCopiedDraft("followup");
+                                setTimeout(() => setCopiedDraft(null), 2000);
+                              }}
+                              className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-xs font-semibold cursor-pointer"
+                            >
+                              {copiedDraft === "followup" ? "✓ Copied Bump" : "Copy Follow-Up"}
+                            </button>
+                            <a
+                              href={gmailFollowUpUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="px-3.5 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold shadow-sm inline-flex items-center gap-1.5 cursor-pointer"
+                            >
+                              Send Day-3 Bump in Gmail
                             </a>
                           </div>
                         </div>

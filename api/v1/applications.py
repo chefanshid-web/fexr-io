@@ -566,9 +566,16 @@ def draft_direct_manager_message(
         candidate_name=candidate_name,
         candidate_skills=candidate_skills,
     )
+    followup_message = network_bot.draft_followup_email(
+        manager_name=manager.get("name", "Hiring Manager"),
+        company=job.company_name if job else "Company",
+        job_title=job.job_title if job else "Role",
+        candidate_name=candidate_name,
+    )
 
     return ManagerMessageResponse(
         message=message,
+        followup_message=followup_message,
         line_manager=manager,
     )
 

@@ -348,7 +348,10 @@ function LoginContent() {
           )}
         </div>
 
-        <div className="flex items-center justify-end text-xs text-slate-400 pt-2 border-t border-slate-800">
+        <div className="flex items-center justify-between text-xs text-slate-400 pt-2 border-t border-slate-800">
+          <a href="/match" className="text-[11px] font-semibold text-blue-400 hover:text-blue-300 hover:underline">
+            Preview matches first (60s) &rarr;
+          </a>
           <span className="text-[11px] text-emerald-400 font-semibold bg-emerald-950/60 border border-emerald-800/80 px-2.5 py-0.5 rounded-full">
             🎁 1st Job Application FREE
           </span>

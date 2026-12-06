@@ -318,7 +318,44 @@ class LineManagerFindResponse(BaseModel):
 
 class ManagerMessageResponse(BaseModel):
     message: str
+    followup_message: Optional[str] = None
     line_manager: Optional[dict[str, Any]] = None
+
+
+# ==============================================================================
+# PUBLIC 60-SECOND INSTANT MATCH SCHEMAS
+# ==============================================================================
+
+class InstantMatchRequest(BaseModel):
+    linkedin_url: Optional[str] = Field(None, max_length=500)
+    target_role: str = Field(..., min_length=2, max_length=150)
+    experience_level: Optional[str] = Field(default="mid", max_length=60)
+    work_mode: Optional[str] = Field(default="either", max_length=40)
+    country: Optional[str] = Field(default="ae", max_length=10)
+    skills: List[str] = Field(default_factory=list)
+
+
+class InstantMatchItem(BaseModel):
+    job_title: str
+    company_name: str
+    location: str
+    platform: str
+    ats_fit_estimate: int
+    decision_maker_title: str
+    decision_maker_preview: str
+    outreach_subject: str
+    outreach_preview: str
+    why_fit: str
+
+
+class InstantMatchResponse(BaseModel):
+    source: str
+    candidate_name: Optional[str] = None
+    inferred_role: str
+    inferred_skills: List[str] = Field(default_factory=list)
+    linkedin_url: Optional[str] = None
+    total_matches: int
+    matches: List[InstantMatchItem] = Field(default_factory=list)
 
 
 # ==============================================================================
