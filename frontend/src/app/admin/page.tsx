@@ -33,9 +33,18 @@ export default function AdminDashboardPage() {
   );
 
   useEffect(() => {
+    if (!api.isAuthenticated()) {
+      router.replace("/login");
+      return;
+    }
+
     async function loadData() {
       try {
         const me = await api.getMe();
+        if (!me.is_admin && !me.is_super_admin && me.role !== "admin") {
+          router.replace("/dashboard");
+          return;
+        }
         setCurrentUser(me);
 
         // Fetch live users and support tickets concurrently
@@ -64,7 +73,7 @@ export default function AdminDashboardPage() {
     }
 
     loadData();
-  }, []);
+  }, [router]);
 
   const handleAddCredits = async (userId: string) => {
     try {

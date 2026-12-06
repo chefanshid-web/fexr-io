@@ -57,6 +57,11 @@ export default function LiveVoiceChatPage() {
 
   // Load application details & initial tough question
   useEffect(() => {
+    if (!api.isAuthenticated()) {
+      router.replace("/login");
+      return;
+    }
+
     async function initChat() {
       try {
         const detail = await api.getApplicationDetail(applicationId).catch(() => null);
@@ -86,7 +91,7 @@ export default function LiveVoiceChatPage() {
     }
 
     initChat();
-  }, [applicationId]);
+  }, [applicationId, router]);
 
   // Scroll to bottom
   useEffect(() => {

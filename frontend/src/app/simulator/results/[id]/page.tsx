@@ -31,6 +31,11 @@ export default function SimulatorResultsPage() {
 
   // Animate progress rings on mount
   useEffect(() => {
+    if (!api.isAuthenticated()) {
+      router.replace("/login");
+      return;
+    }
+
     async function loadData() {
       try {
         const detail = await api.getApplicationDetail(applicationId).catch(() => null);
@@ -48,7 +53,7 @@ export default function SimulatorResultsPage() {
     }, 200);
 
     return () => clearTimeout(timeout);
-  }, [applicationId]);
+  }, [applicationId, router]);
 
   const handlePreviewManager = async () => {
     setPreviewingManager(true);
