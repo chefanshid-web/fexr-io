@@ -391,7 +391,11 @@ export default function DashboardPage() {
           name: detail.line_manager_info.name,
           title: detail.line_manager_info.title,
           linkedin_url: detail.line_manager_info.linkedin_url,
+          linkedin_search_url: detail.line_manager_info.linkedin_search_url || null,
           email: detail.line_manager_info.email || "",
+          mx_valid: detail.line_manager_info.mx_valid ?? null,
+          email_pattern: detail.line_manager_info.email_pattern || null,
+          verification_status: detail.line_manager_info.verification_status || null,
           drafted_message: "",
           is_fallback: Boolean(detail.line_manager_info.is_fallback),
         });
@@ -423,7 +427,11 @@ export default function DashboardPage() {
           name: res.name,
           title: res.title,
           linkedin_url: res.linkedin_url,
+          linkedin_search_url: res.linkedin_search_url || null,
           email: res.email || "",
+          mx_valid: res.mx_valid ?? null,
+          email_pattern: res.email_pattern || null,
+          verification_status: res.verification_status || null,
           drafted_message: draftedMessage || "",
           is_fallback: Boolean(res.is_fallback),
         });
@@ -463,8 +471,8 @@ export default function DashboardPage() {
     const contactCredits = user?.contact_credits ?? 0;
     const vacancyCredits = user?.vacancy_credits ?? user?.credits ?? 0;
 
-    // If no contact credits and no vacancy credits, prompt payment modal
-    if (contactCredits < 1 && vacancyCredits < 1) {
+    // Admins bypass credit checks; standard users need 1 contact or vacancy credit
+    if (!isAdmin && contactCredits < 1 && vacancyCredits < 1) {
       setShowPaymentModal(true);
       return;
     }
@@ -482,7 +490,11 @@ export default function DashboardPage() {
             name: res.name,
             title: res.title,
             linkedin_url: res.linkedin_url,
+            linkedin_search_url: res.linkedin_search_url,
             email: res.email,
+            mx_valid: res.mx_valid,
+            email_pattern: res.email_pattern,
+            verification_status: res.verification_status,
             is_fallback: res.is_fallback,
           },
           has_unlocked_manager: true,
@@ -1371,8 +1383,13 @@ export default function DashboardPage() {
                         name: selectedApp.line_manager_info.name,
                         title: selectedApp.line_manager_info.title,
                         linkedin_url: selectedApp.line_manager_info.linkedin_url,
+                        linkedin_search_url: selectedApp.line_manager_info.linkedin_search_url || null,
                         email: selectedApp.line_manager_info.email || "",
+                        mx_valid: selectedApp.line_manager_info.mx_valid ?? null,
+                        email_pattern: selectedApp.line_manager_info.email_pattern || null,
+                        verification_status: selectedApp.line_manager_info.verification_status || null,
                         drafted_message: draftedMessage || "",
+                        followup_message: null,
                         is_fallback: Boolean(selectedApp.line_manager_info.is_fallback),
                       }
                     : null
@@ -1389,22 +1406,67 @@ export default function DashboardPage() {
                       }
                     : null);
 
-                // If linkedin_url is not null (paid), show the actual URL and the "Copy" button
+                // If linkedin_url is not null (paid), show contact details, MX badge, LinkedIn People search, and Open in Gmail
                 if (isPaid && activeUnlocked?.linkedin_url) {
+                  const companyLabel = selectedApp.job_posting?.company_name || "the company";
+                  const roleLabel = selectedApp.job_posting?.job_title || "the open role";
+                  const linkedInPeopleUrl =
+                    activeUnlocked.linkedin_search_url ||
+                    `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(
+                      `${activeUnlocked.title || ""} ${companyLabel}`.trim()
+                    )}`;
+                  const outreachText =
+                    (activeUnlocked as any).drafted_message ||
+                    draftedMessage ||
+                    `Hi ${(activeUnlocked.name || "there").split(" ")[0]}, saw ${companyLabel} is hiring for ${roleLabel}. Would love to connect for a quick 15-minute chat next week.`;
+                  const emailSubject = `quick note re: ${roleLabel} at ${companyLabel}`;
+                  const directGmailUrl = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(
+                    activeUnlocked.email || ""
+                  )}&su=${encodeURIComponent(emailSubject)}&body=${encodeURIComponent(outreachText)}`;
+                  const day3Text =
+                    (activeUnlocked as any).followup_message ||
+                    `Hey ${(activeUnlocked.name || "there").split(" ")[0]}, quick bump on my note below in case it got buried. Still very keen on helping ${companyLabel} with ${roleLabel} - happy to share a brief overview this week.`;
+                  const day3GmailUrl = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(
+                    activeUnlocked.email || ""
+                  )}&su=${encodeURIComponent(`Re: ${emailSubject}`)}&body=${encodeURIComponent(day3Text)}`;
+
                   return (
                     <div className="space-y-5 max-w-2xl mx-auto animate-in fade-in duration-300">
                       <div className="bg-white border border-purple-100 rounded-3xl p-6 shadow-sm space-y-4">
-                        <div className="pb-3 border-b border-gray-100">
-                          <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100 px-2.5 py-0.5 rounded-full uppercase">
-                            ✓ Direct Line Unlocked
-                          </span>
-                          <h3 className="text-base font-bold text-gray-900 mt-1">{activeUnlocked.name}</h3>
-                          <p className="text-xs text-gray-600">{activeUnlocked.title} at {selectedApp.job_posting?.company_name}</p>
+                        <div className="pb-3 border-b border-gray-100 flex flex-wrap items-start justify-between gap-2">
+                          <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100 px-2.5 py-0.5 rounded-full uppercase">
+                                Direct Line Unlocked
+                              </span>
+                              {activeUnlocked.mx_valid === true && (
+                                <span className="text-[10px] font-bold text-blue-700 bg-blue-100 px-2.5 py-0.5 rounded-full uppercase">
+                                  MX Mail Server Active
+                                </span>
+                              )}
+                              {activeUnlocked.email_pattern && (
+                                <span className="text-[10px] font-semibold text-gray-600 bg-gray-100 px-2 py-0.5 rounded-full">
+                                  Pattern: {activeUnlocked.email_pattern}
+                                </span>
+                              )}
+                            </div>
+                            <h3 className="text-base font-bold text-gray-900 mt-1.5">{activeUnlocked.name}</h3>
+                            <p className="text-xs text-gray-600">{activeUnlocked.title} at {companyLabel}</p>
+                          </div>
+
+                          <a
+                            href={linkedInPeopleUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-700 text-[11px] font-bold transition-colors"
+                          >
+                            Find Decision-Makers on LinkedIn ↗
+                          </a>
                         </div>
 
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                           <div className="bg-gray-50 p-3.5 rounded-2xl border border-gray-200 space-y-1">
-                            <span className="text-[10px] font-bold uppercase text-gray-400 block">LinkedIn URL</span>
+                            <span className="text-[10px] font-bold uppercase text-gray-400 block">LinkedIn Lookup URL</span>
                             <a href={activeUnlocked.linkedin_url} target="_blank" rel="noreferrer" className="text-blue-600 font-semibold break-all hover:underline">
                               {activeUnlocked.linkedin_url}
                             </a>
@@ -1416,12 +1478,12 @@ export default function DashboardPage() {
                               }}
                               className="text-[11px] text-gray-700 hover:text-gray-900 font-medium block pt-1 cursor-pointer"
                             >
-                              {copiedLinkedIn ? "✓ Copied" : "Copy Profile URL"}
+                              {copiedLinkedIn ? "Copied" : "Copy Profile URL"}
                             </button>
                           </div>
 
                           <div className="bg-gray-50 p-3.5 rounded-2xl border border-gray-200 space-y-1">
-                            <span className="text-[10px] font-bold uppercase text-gray-400 block">Verified Email</span>
+                            <span className="text-[10px] font-bold uppercase text-gray-400 block">Target Work Email</span>
                             <a href={`mailto:${activeUnlocked.email || ''}`} className="text-purple-700 font-semibold break-all hover:underline">
                               {activeUnlocked.email || "Available via LinkedIn"}
                             </a>
@@ -1434,28 +1496,53 @@ export default function DashboardPage() {
                                 }}
                                 className="text-[11px] text-gray-700 hover:text-gray-900 font-medium block pt-1 cursor-pointer"
                               >
-                                {copiedEmail ? "✓ Copied" : "Copy Email"}
+                                {copiedEmail ? "Copied" : "Copy Email"}
                               </button>
                             )}
                           </div>
                         </div>
 
-                        {/* Tailored 3-Sentence Message */}
-                        <div className="bg-purple-50/70 p-4 rounded-2xl border border-purple-200 space-y-2">
-                          <div className="flex items-center justify-between">
-                            <span className="text-xs font-bold text-purple-900">Tailored 3-Sentence Hook (Gemini):</span>
-                            <button
-                              onClick={() => {
-                                const msg = (activeUnlocked as any).drafted_message || draftedMessage;
-                                if (msg) copyToClipboard(msg);
-                              }}
-                              className="px-3 py-1 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-xs font-bold shadow-2xs hover:scale-105 active:scale-95 transition-all cursor-pointer"
-                            >
-                              {copied ? "✓ Copied" : "Copy Message"}
-                            </button>
+                        {/* Tailored 3-Sentence Message + 1-Click Open in Gmail */}
+                        <div className="bg-purple-50/70 p-4 rounded-2xl border border-purple-200 space-y-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-purple-900">Humanized Direct Note (Send from Your Gmail):</span>
+                            <div className="flex items-center gap-2">
+                              <button
+                                onClick={() => copyToClipboard(outreachText)}
+                                className="px-3 py-1 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-xs font-bold shadow-2xs transition-all cursor-pointer"
+                              >
+                                {copied ? "Copied" : "Copy Message"}
+                              </button>
+                              <a
+                                href={directGmailUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="px-3 py-1 bg-red-600 hover:bg-red-700 text-white rounded-lg text-xs font-bold shadow-2xs transition-all"
+                              >
+                                Open in Gmail ↗
+                              </a>
+                            </div>
                           </div>
                           <p className="text-xs text-gray-800 italic bg-white p-3 rounded-xl border border-purple-100">
-                            &quot;{(activeUnlocked as any).drafted_message || draftedMessage || 'Ready to reach out directly.'}&quot;
+                            &quot;{outreachText}&quot;
+                          </p>
+                        </div>
+
+                        {/* Day-3 Follow-Up Draft */}
+                        <div className="bg-gray-50 p-4 rounded-2xl border border-gray-200 space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-gray-800">Day-3 Same-Thread Follow-Up Bump:</span>
+                            <a
+                              href={day3GmailUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="px-3 py-1 bg-white hover:bg-gray-100 border border-gray-300 text-gray-800 rounded-lg text-[11px] font-bold"
+                            >
+                              Open Follow-Up in Gmail ↗
+                            </a>
+                          </div>
+                          <p className="text-xs text-gray-700 bg-white p-3 rounded-xl border border-gray-100">
+                            {day3Text}
                           </p>
                         </div>
 
@@ -1467,7 +1554,7 @@ export default function DashboardPage() {
                             onClick={() => setShowSupportModal(true)}
                             className="text-xs font-semibold text-amber-700 hover:text-amber-900 underline cursor-pointer"
                           >
-                            ⚠️ Report an Issue / Request Refund
+                            Report an Issue / Request Refund
                           </button>
                         </div>
                       </div>

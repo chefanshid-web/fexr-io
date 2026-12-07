@@ -129,7 +129,11 @@ export interface JobApplication {
     name: string;
     title: string;
     linkedin_url?: string | null;
+    linkedin_search_url?: string | null;
     email?: string | null;
+    mx_valid?: boolean | null;
+    email_pattern?: string | null;
+    verification_status?: string | null;
     whatsapp?: string | null;
     outreach_sent_at?: string | null;
     is_fallback?: boolean;
@@ -165,7 +169,11 @@ export interface LineManagerFindResponse {
   name: string;
   title: string;
   linkedin_url: string | null;
+  linkedin_search_url?: string | null;
   email: string | null;
+  mx_valid?: boolean | null;
+  email_pattern?: string | null;
+  verification_status?: string | null;
   is_fallback?: boolean;
   requires_payment?: boolean;
   price?: number;
@@ -226,8 +234,13 @@ export interface ManagerUnlockResponse {
   name: string;
   title: string;
   linkedin_url: string;
+  linkedin_search_url?: string | null;
   email: string;
+  mx_valid?: boolean | null;
+  email_pattern?: string | null;
+  verification_status?: string | null;
   drafted_message: string;
+  followup_message?: string | null;
   is_fallback: boolean;
   transaction_id?: string;
 }

@@ -299,8 +299,13 @@ class ManagerUnlockResponse(BaseModel):
     name: str
     title: str
     linkedin_url: str
+    linkedin_search_url: Optional[str] = None
     email: str
+    mx_valid: Optional[bool] = None
+    email_pattern: Optional[str] = None
+    verification_status: Optional[str] = None
     drafted_message: str
+    followup_message: Optional[str] = None
     is_fallback: bool = False
     transaction_id: Optional[str] = None
 

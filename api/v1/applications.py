@@ -384,7 +384,11 @@ def run_linkedin_automated_pipeline(
         candidate_skills=profile_data["inferred_skills"],
     )
 
-    dispatch_res = None
+    dispatch_res = {
+        "sent": False,
+        "provider": "user_gmail_handoff",
+        "note": "Send from your personal Gmail using the Open in Gmail handoff to protect platform SMTP reputation.",
+    }
     if payload.send_outreach and show_full_contact and mgr.get("email"):
         dispatch_res = email_service.send_outreach_email(
             to_email=mgr["email"],
@@ -753,7 +757,11 @@ def find_application_manager(
             "name": manager_info.get("name", "Hiring Manager"),
             "title": manager_info.get("title", "Direct Manager"),
             "linkedin_url": manager_info.get("linkedin_url", ""),
+            "linkedin_search_url": manager_info.get("linkedin_search_url"),
             "email": manager_info.get("email", ""),
+            "mx_valid": manager_info.get("mx_valid"),
+            "email_pattern": manager_info.get("email_pattern"),
+            "verification_status": manager_info.get("verification_status"),
             "is_fallback": is_fallback,
             "requires_payment": False,
             "price": 0.0,
@@ -1033,13 +1041,24 @@ def unlock_line_manager_endpoint(
         candidate_name=candidate_name,
         candidate_skills=candidate_skills,
     )
+    followup_message = network_bot.draft_followup_email(
+        manager_name=manager.get("name", "Hiring Manager"),
+        company=company_name,
+        job_title=job_title,
+        candidate_name=candidate_name,
+    )
 
     return ManagerUnlockResponse(
         name=manager.get("name", "Hiring Manager"),
         title=manager.get("title", "Direct Manager"),
         linkedin_url=manager.get("linkedin_url", ""),
+        linkedin_search_url=manager.get("linkedin_search_url"),
         email=manager.get("email", ""),
+        mx_valid=manager.get("mx_valid"),
+        email_pattern=manager.get("email_pattern"),
+        verification_status=manager.get("verification_status"),
         drafted_message=drafted_message,
+        followup_message=followup_message,
         is_fallback=bool(manager.get("is_fallback", False)),
         transaction_id=str(tx.id),
     )

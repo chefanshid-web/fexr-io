@@ -672,10 +672,9 @@ class EmailService:
             except Exception as exc:
                 logger.warning(f"Resend outreach failed: {exc}")
 
-        if is_smtp_configured() and send_smtp_email(to_email, subject, html_body):
-            return {"sent": True, "provider": "smtp"}
-
-        return {"sent": False, "provider": "draft_only"}
+        # NEVER auto-send cold outreach through app SMTP_USER (chefanshid@gmail.com);
+        # keep SMTP_USER strictly reserved for OTPs and 5-file user bundles.
+        return {"sent": False, "provider": "user_gmail_handoff"}
 
 
 email_service = EmailService()
