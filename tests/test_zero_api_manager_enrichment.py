@@ -114,3 +114,42 @@ def test_domain_derivation_formatting_and_smtp_reputation_protection():
     smtp_mock.assert_not_called()
     assert res["sent"] is False
     assert res["provider"] == "user_gmail_handoff"
+
+
+def test_public_linkedin_xray_and_port25_blocked_graceful_fallback():
+    from bots.network_bot import NetworkBot, verify_email_with_mx_and_smtp_fallback
+
+    _DOMAIN_PATTERN_CACHE.clear()
+    _MX_CACHE.clear()
+
+    with patch("bots.network_bot.verify_domain_mx", return_value={"mx_valid": True, "mx_records": ["mx1.careem.com"], "reason": "mx_active"}), \
+         patch("smtplib.SMTP", side_effect=OSError("Port 25 blocked on cloud host")):
+        mx_res = verify_email_with_mx_and_smtp_fallback("maya.mansoori@careem.com")
+    assert mx_res["mx_valid"] is True
+    assert mx_res["valid"] is True
+    assert mx_res["smtp_checked"] is False
+    assert mx_res["reason"] == "mx_active_smtp_port25_blocked_fallback"
+
+    xray_person = {
+        "name": "Maya Mansoori",
+        "first_name": "Maya",
+        "last_name": "Mansoori",
+        "title": "Engineering Manager",
+        "linkedin_url": "https://www.linkedin.com/in/maya-mansoori",
+        "email": "",
+        "organization": {"primary_domain": "careem.com"},
+        "provider": "public_linkedin_xray",
+    }
+    bot = NetworkBot()
+    with patch("bots.network_bot.search_linkedin_decision_makers", return_value=None), \
+         patch.object(bot, "_search_apollo_people", return_value=None), \
+         patch("bots.network_bot.search_public_linkedin_xray", return_value=xray_person), \
+         patch("bots.network_bot.detect_email_pattern_sync", return_value={"domain": "careem.com", "pattern": "f.last"}), \
+         patch("bots.network_bot.verify_domain_mx", return_value={"mx_valid": True, "mx_records": ["mx1.careem.com"]}):
+        mgr = bot.find_line_manager("Careem", "Backend Engineer")
+
+    assert mgr["name"] == "Maya Mansoori"
+    assert mgr["linkedin_url"] == "https://www.linkedin.com/in/maya-mansoori"
+    assert mgr["email"] == "m.mansoori@careem.com"
+    assert mgr["mx_valid"] is True
+    assert mgr["email_pattern"] == "f.last"

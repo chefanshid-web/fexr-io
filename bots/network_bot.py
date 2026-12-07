@@ -13,11 +13,14 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import smtplib
+import socket
 import time
 import xml.etree.ElementTree as ET
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Optional, Union
-from urllib.parse import quote_plus, urlparse
+from urllib.parse import quote_plus, unquote, urlparse
 
 import dns.exception
 import dns.resolver
@@ -190,6 +193,110 @@ def verify_domain_mx(domain: str, timeout: float = 2.0) -> dict[str, Any]:
     return res
 
 
+def verify_email_with_mx_and_smtp_fallback(email_address: str, timeout: float = 2.0) -> dict[str, Any]:
+    """
+    Validates target domain via DNS MX lookup, then attempts a fast non-blocking SMTP
+    handshake (`VRFY`) on port 25 with graceful fallback when cloud hosts (e.g. Render)
+    block outbound port 25.
+    """
+    addr = (email_address or "").strip().lower()
+    if "@" not in addr:
+        return {"valid": False, "mx_valid": False, "mx_records": [], "smtp_checked": False, "reason": "invalid_syntax"}
+
+    domain = addr.rsplit("@", 1)[1]
+    mx_info = verify_domain_mx(domain, timeout=timeout)
+    if not mx_info.get("mx_valid"):
+        return {
+            "valid": False,
+            "mx_valid": False,
+            "mx_records": [],
+            "smtp_checked": False,
+            "reason": mx_info.get("reason", "no_mx_records"),
+        }
+
+    mx_host = mx_info["mx_records"][0]
+    smtp_checked = False
+    reason = "mx_active_pattern_inferred"
+    try:
+        with smtplib.SMTP(mx_host, 25, timeout=min(timeout, 1.5)) as server:
+            server.ehlo_or_helo_if_needed()
+            code, _ = server.verify(addr)
+            smtp_checked = True
+            if code in (250, 251):
+                reason = "smtp_vrfy_verified"
+            elif code in (550, 551, 553, 554):
+                return {
+                    "valid": False,
+                    "mx_valid": True,
+                    "mx_records": mx_info["mx_records"],
+                    "smtp_checked": True,
+                    "reason": f"smtp_vrfy_rejected_{code}",
+                }
+            else:
+                reason = "mx_active_smtp_reachable"
+    except (smtplib.SMTPException, socket.timeout, OSError):
+        # Expected on PaaS containers like Render where outbound port 25 is restricted
+        reason = "mx_active_smtp_port25_blocked_fallback"
+
+    return {
+        "valid": True,
+        "mx_valid": True,
+        "mx_records": mx_info["mx_records"],
+        "smtp_checked": smtp_checked,
+        "reason": reason,
+    }
+
+
+def search_public_linkedin_xray(
+    company_name: str,
+    titles: list[str],
+    timeout: float = 2.5,
+) -> Optional[dict[str, Any]]:
+    """
+    Lightweight public LinkedIn People X-Ray lookup via httpx + BeautifulSoup4 (no Chromium).
+    Gracefully skips if rate-limited, offline, or captcha-gated.
+    """
+    clean_company = (company_name or "").strip()
+    if not clean_company or clean_company.lower() in {"fail_company", "unfindable_corp", "no_manager_found"}:
+        return None
+
+    target_title = titles[0] if titles else "Hiring Manager"
+    xray_query = f'site:linkedin.com/in/ "{clean_company}" "{target_title}"'
+    try:
+        with httpx.Client(
+            timeout=timeout,
+            follow_redirects=True,
+            headers={"User-Agent": "Mozilla/5.0 (compatible; FLEXIRBot/1.0)"},
+        ) as client:
+            resp = client.get("https://html.duckduckgo.com/html/", params={"q": xray_query})
+            if resp.status_code != 200 or "captcha" in resp.text.lower():
+                return None
+            soup = BeautifulSoup(resp.text, "html.parser")
+            for link in soup.select("a.result__a, a[href*='linkedin.com/in/']"):
+                href = unquote(link.get("href") or "")
+                match = re.search(r"(https?://(?:[a-z]+\.)?linkedin\.com/in/[A-Za-z0-9\-_%]+)", href)
+                if not match:
+                    continue
+                li_url = match.group(1).split("?")[0]
+                title_text = re.sub(r"\s+", " ", link.get_text(" ", strip=True)).strip()
+                raw_name = title_text.split(" - ")[0].split("|")[0].strip()
+                name_parts = [p for p in raw_name.split() if re.match(r"^[A-Za-z'\-]+$", p)]
+                if 2 <= len(name_parts) <= 3:
+                    return {
+                        "name": " ".join(name_parts),
+                        "first_name": name_parts[0],
+                        "last_name": name_parts[-1],
+                        "title": target_title,
+                        "linkedin_url": li_url,
+                        "email": "",
+                        "organization": {"primary_domain": derive_domain_from_company(clean_company)},
+                        "provider": "public_linkedin_xray",
+                    }
+    except Exception as exc:
+        logger.debug("Public LinkedIn X-Ray skipped for %s: %s", clean_company, exc)
+    return None
+
+
 async def detect_email_pattern_async(domain: str, max_pages: int = 5, timeout: float = 2.5) -> dict[str, Any]:
     """
     Lightweight async httpx + BeautifulSoup4 crawler (zero Chromium memory overhead)
@@ -306,8 +413,9 @@ def detect_email_pattern_sync(domain: str, max_pages: int = 5, timeout: float = 
         return dict(cached[1])
     try:
         asyncio.get_running_loop()
-        # Inside an active event loop: run a clean one-shot HTTP probe on threadpool fallback
-        return {"domain": clean_domain, "pattern": "first.last", "emails_found": [], "pages_scanned": 0}
+        # Inside an active event loop: run isolated asyncio.run inside a worker thread
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            return pool.submit(asyncio.run, detect_email_pattern_async(clean_domain, max_pages=max_pages, timeout=timeout)).result(timeout=timeout + 2.0)
     except RuntimeError:
         return asyncio.run(detect_email_pattern_async(clean_domain, max_pages=max_pages, timeout=timeout))
 
@@ -404,10 +512,12 @@ class NetworkBot:
         if clean_company.lower() in {"fail_company", "unfindable_corp", "no_manager_found"}:
             return None
 
-        # 1. Run primary Apollo / Apify search with specific niche or direct titles
+        # 1. Run primary Apify -> Apollo -> Public X-Ray search with specific niche or direct titles
         person = search_linkedin_decision_makers(clean_company, primary_titles)
         if not person:
             person = self._search_apollo_people(clean_company, primary_titles)
+        if not person and not preview_mode:
+            person = search_public_linkedin_xray(clean_company, primary_titles)
         if person:
             is_fallback = False
             title = person.get("title") or primary_target_title
@@ -418,6 +528,8 @@ class NetworkBot:
             person = search_linkedin_decision_makers(clean_company, fallback_titles)
             if not person:
                 person = self._search_apollo_people(clean_company, fallback_titles)
+            if not person and not preview_mode:
+                person = search_public_linkedin_xray(clean_company, fallback_titles)
             if person:
                 is_fallback = True
                 title = person.get("title") or fallback_target_title
@@ -437,10 +549,19 @@ class NetworkBot:
                 domain=domain,
                 apollo_person=person,
             )
-            email = email_lookup.get("email") or format_email_by_pattern(first_name, last_name, domain)
-            mx_info = verify_domain_mx(domain) if not preview_mode else {"mx_valid": None, "mx_records": []}
-            mx_valid = mx_info.get("mx_valid")
-            verification_status = str(email_lookup.get("verification_status") or ("mx_active" if mx_valid else "unverified"))
+            if email_lookup.get("verified"):
+                email = email_lookup["email"]
+                mx_info = verify_domain_mx(domain) if not preview_mode else {"mx_valid": None, "mx_records": []}
+                mx_valid = mx_info.get("mx_valid")
+                verification_status = str(email_lookup.get("verification_status") or "verified")
+            else:
+                pattern_info = detect_email_pattern_sync(domain) if not preview_mode else {"pattern": "first.last"}
+                email_pattern = str(pattern_info.get("pattern") or "first.last")
+                email = format_email_by_pattern(first_name, last_name, domain, pattern=email_pattern)
+                mx_smtp = verify_email_with_mx_and_smtp_fallback(email) if not preview_mode else {"mx_valid": None, "mx_records": [], "reason": "skipped_in_preview"}
+                mx_info = mx_smtp
+                mx_valid = mx_smtp.get("mx_valid")
+                verification_status = str(mx_smtp.get("reason") or ("mx_active" if mx_valid else "unverified"))
             raw_hunter_data = email_lookup.get("hunter_data") or {}
             if isinstance(raw_hunter_data, dict):
                 raw_hunter_data = {
@@ -448,6 +569,7 @@ class NetworkBot:
                     "verification_status": verification_status,
                     "email_verified": email_lookup.get("verified"),
                     "email_provider": email_lookup.get("provider"),
+                    "email_pattern": email_pattern,
                     "mx_valid": mx_valid,
                     "mx_records": mx_info.get("mx_records", []),
                     "linkedin_search_url": linkedin_search_url,
