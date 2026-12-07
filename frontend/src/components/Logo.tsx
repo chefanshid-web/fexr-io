@@ -34,7 +34,7 @@ export function LogoIcon({
   size?: number | string;
   className?: string;
 }) {
-  const uniqueId = React.useId ? React.useId().replace(/:/g, "") : "main";
+  const uniqueId = React.useId().replace(/:/g, "");
   const gradId = `flexir-grad-${uniqueId}`;
 
   return (

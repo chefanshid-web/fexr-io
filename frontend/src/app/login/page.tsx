@@ -2,6 +2,7 @@
 "use client";
 
 import React, { Suspense, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { GoogleLogin, CredentialResponse } from "@react-oauth/google";
 import Logo from "@/components/Logo";
@@ -349,12 +350,22 @@ function LoginContent() {
         </div>
 
         <div className="flex items-center justify-between text-xs text-slate-400 pt-2 border-t border-slate-800">
-          <a href="/match" className="text-[11px] font-semibold text-blue-400 hover:text-blue-300 hover:underline">
+          <Link href="/match" className="text-[11px] font-semibold text-blue-400 hover:text-blue-300 hover:underline">
             Preview matches first (60s) &rarr;
-          </a>
+          </Link>
           <span className="text-[11px] text-emerald-400 font-semibold bg-emerald-950/60 border border-emerald-800/80 px-2.5 py-0.5 rounded-full">
-            🎁 1st Job Application FREE
+            1st Job Application FREE
           </span>
+        </div>
+
+        <div className="flex items-center justify-center gap-4 text-[11px] text-slate-500 pt-1">
+          <Link href="/privacy" className="hover:text-slate-300 transition-colors">
+            Privacy Policy
+          </Link>
+          <span>•</span>
+          <Link href="/terms" className="hover:text-slate-300 transition-colors">
+            Terms of Service
+          </Link>
         </div>
       </div>
     </div>

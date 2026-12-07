@@ -616,6 +616,23 @@ export default function InstantMatchPage() {
           </div>
         </section>
       </main>
+
+      <footer className="border-t border-slate-800/80 py-6 mt-12 text-xs text-slate-500">
+        <div className="max-w-5xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-2">
+          <span>FLEXIR.AI • UAE &amp; GCC AI Career Co-Pilot</span>
+          <div className="flex items-center gap-4">
+            <Link href="/login" className="hover:text-slate-300 transition-colors">
+              Sign In
+            </Link>
+            <Link href="/privacy" className="hover:text-slate-300 transition-colors">
+              Privacy Policy
+            </Link>
+            <Link href="/terms" className="hover:text-slate-300 transition-colors">
+              Terms of Service
+            </Link>
+          </div>
+        </div>
+      </footer>
     </div>
   );
 }

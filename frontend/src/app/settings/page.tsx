@@ -236,6 +236,16 @@ export default function SettingsPage() {
             Sign Out
           </button>
         </section>
+
+        <footer className="pt-2 flex items-center justify-center gap-4 text-[11px] text-gray-500">
+          <Link href="/privacy" className="hover:text-gray-800 hover:underline transition-colors">
+            Privacy Policy (UAE PDPL)
+          </Link>
+          <span>•</span>
+          <Link href="/terms" className="hover:text-gray-800 hover:underline transition-colors">
+            Terms of Service
+          </Link>
+        </footer>
       </main>
     </div>
   );
