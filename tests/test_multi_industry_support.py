@@ -6,7 +6,7 @@ Healthcare, Civil/MEP Engineering, Sales, Supply Chain, HR, and Hospitality)
 without locking fallback results, CV parsing, or hierarchy lookup to hospitality.
 """
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from bots.hunter_bot import clear_jsearch_cache, search_jobs
 from bots.questionnaire_bot import QuestionnaireBot
@@ -20,9 +20,51 @@ def _mock_jsearch_unavailable():
     return mock_resp
 
 
+def _mock_guest_for_query(url, params=None, headers=None, **kwargs):
+    q = ((params or {}).get("keywords") or "").lower()
+    if "nurse" in q or "pharmacist" in q:
+        comp, title, jid = "Cleveland Clinic Abu Dhabi", (params or {}).get("keywords", "Registered Nurse"), "40911001"
+    elif "accountant" in q or "finance" in q:
+        comp, title, jid = "Emirates NBD", "Senior Accountant", "40911002"
+    elif "civil" in q or "project" in q:
+        comp, title, jid = "ADNOC", "Civil Project Engineer", "40911003"
+    elif "software" in q:
+        comp, title, jid = "Careem", "Software Engineer", "40911004"
+    else:
+        comp, title, jid = "DP World", "Operations Specialist", "40911005"
+
+    html = f"""
+    <ul>
+      <li><div class="base-card" data-entity-urn="urn:li:jobPosting:{jid}">
+        <a class="base-card__full-link" href="https://ae.linkedin.com/jobs/view/{jid}">Link</a>
+        <h3 class="base-search-card__title">{title}</h3>
+        <h4 class="base-search-card__subtitle">{comp}</h4>
+        <span class="job-search-card__location">Dubai, UAE</span>
+      </div></li>
+      <li><div class="base-card" data-entity-urn="urn:li:jobPosting:{jid}9">
+        <a class="base-card__full-link" href="https://ae.linkedin.com/jobs/view/{jid}9">Link</a>
+        <h3 class="base-search-card__title">Lead {title}</h3>
+        <h4 class="base-search-card__subtitle">Majid Al Futtaim</h4>
+        <span class="job-search-card__location">Dubai, UAE</span>
+      </div></li>
+      <li><div class="base-card" data-entity-urn="urn:li:jobPosting:{jid}8">
+        <a class="base-card__full-link" href="https://ae.linkedin.com/jobs/view/{jid}8">Link</a>
+        <h3 class="base-search-card__title">Senior {title}</h3>
+        <h4 class="base-search-card__subtitle">Careem</h4>
+        <span class="job-search-card__location">Abu Dhabi, UAE</span>
+      </div></li>
+    </ul>
+    """
+    resp = MagicMock()
+    resp.status_code = 200
+    resp.text = html
+    return resp
+
+
 def test_hunter_bot_adapts_to_every_industry():
     clear_jsearch_cache()
-    with patch("httpx.Client.get", return_value=_mock_jsearch_unavailable()):
+    with patch("httpx.Client.get", return_value=_mock_jsearch_unavailable()), \
+         patch("httpx.AsyncClient.get", new=AsyncMock(side_effect=_mock_guest_for_query)):
         tech_jobs = search_jobs("Software Engineer", "ae")
         nurse_jobs = search_jobs("Registered Nurse", "ae")
         finance_jobs = search_jobs("Senior Accountant", "ae")
@@ -49,7 +91,8 @@ def test_matched_jobs_endpoint_is_multi_industry_and_searchable(client, auth_hea
     assert "Cleveland Clinic Abu Dhabi" in companies
     assert "Emaar Properties" in companies
 
-    with patch("httpx.Client.get", return_value=_mock_jsearch_unavailable()):
+    with patch("httpx.Client.get", return_value=_mock_jsearch_unavailable()), \
+         patch("httpx.AsyncClient.get", new=AsyncMock(side_effect=_mock_guest_for_query)):
         nurse_resp = client.get("/api/v1/applications/matched-jobs?query=Registered%20Nurse", headers=auth_headers)
         assert nurse_resp.status_code == 200
         nurse_titles = " ".join(v["job_title"].lower() for v in nurse_resp.json()["vacancies"])
@@ -63,7 +106,8 @@ def test_matched_jobs_endpoint_is_multi_industry_and_searchable(client, auth_hea
 
 def test_public_instant_match_non_hospitality_resume_and_quiz(client, db_session):
     clear_jsearch_cache()
-    with patch("httpx.Client.get", return_value=_mock_jsearch_unavailable()):
+    with patch("httpx.Client.get", return_value=_mock_jsearch_unavailable()), \
+         patch("httpx.AsyncClient.get", new=AsyncMock(side_effect=_mock_guest_for_query)):
         quiz_resp = client.post(
             "/api/v1/public/instant-match",
             json={

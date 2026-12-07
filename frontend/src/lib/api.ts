@@ -571,6 +571,8 @@ export interface HunterJob {
   company_name: string;
   job_url?: string;
   apply_url?: string;
+  external_job_id?: string | null;
+  source_board?: string | null;
   job_description: string;
   publisher: string;
   posted_date?: string;

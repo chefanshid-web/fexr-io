@@ -1118,7 +1118,7 @@ export default function DashboardPage() {
               ) : hunterJobs.length === 0 ? (
                 <div className="text-center py-12 bg-white rounded-3xl border border-gray-200 space-y-3">
                   <span className="text-3xl">🔍</span>
-                  <p className="text-gray-700 text-xs font-semibold">No vacancies found for your search. Try adjusting the target job title or country.</p>
+                  <p className="text-gray-700 text-xs font-semibold">No live vacancies found right now — try broadening your job title or switching GCC country.</p>
                 </div>
               ) : (
                 <div className="grid grid-cols-1 gap-4">
@@ -1181,11 +1181,21 @@ export default function DashboardPage() {
                           <div className="space-y-1">
                             <div className="flex items-center gap-2 flex-wrap">
                               <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${publisherBadge}`}>
-                                via {job.publisher || "Web"}
+                                via {job.source_board || job.publisher || "Web"}
                               </span>
-                              <span className="text-xs font-bold text-gray-600">
+                              <span className="text-xs font-extrabold text-gray-900">
                                 {job.company_name}
                               </span>
+                              {job.location && (
+                                <span className="text-[11px] text-gray-500 font-medium">
+                                  • {job.location}
+                                </span>
+                              )}
+                              {job.external_job_id && (
+                                <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-800 border border-slate-300">
+                                  ID: {job.external_job_id} ({job.source_board || job.publisher || "Board"})
+                                </span>
+                              )}
                               {job.posted_date && (
                                 <span className="text-[11px] text-gray-400 font-medium">
                                   • {job.posted_date}

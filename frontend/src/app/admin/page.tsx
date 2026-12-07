@@ -740,11 +740,16 @@ export default function AdminDashboardPage() {
                           <div className="flex items-center gap-2 flex-wrap">
                             <h3 className="text-sm font-extrabold text-gray-900">{job.job_title}</h3>
                             <span className="text-[10px] font-bold bg-gray-100 text-gray-700 px-2 py-0.5 rounded-full">
-                              {job.publisher}
+                              {job.source_board || job.publisher}
                             </span>
+                            {job.external_job_id && (
+                              <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-800 border border-slate-300">
+                                ID: {job.external_job_id} ({job.source_board || job.publisher})
+                              </span>
+                            )}
                           </div>
-                          <p className="text-xs text-gray-600 mt-0.5">
-                            {job.company_name} • {job.location || "UAE"}
+                          <p className="text-xs font-bold text-gray-900 mt-0.5">
+                            {job.company_name} <span className="font-normal text-gray-500">• {job.location || "UAE"}</span>
                           </p>
                         </div>
 

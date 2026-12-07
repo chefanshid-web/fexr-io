@@ -118,20 +118,54 @@ def test_expat_filtering_and_enrichment_badges(client, db_session, test_user, te
         },
     ]
 
-    # Expats should NOT see Emiratisation-only postings
+    # Expats should NOT see Emiratisation-only postings or placeholder companies
+    sample_raw_jobs_with_placeholders = sample_raw_jobs + [
+        {
+            "job_title": "Placeholder Resort Role",
+            "company_name": "Emirates Palace Mandarin Oriental",
+            "job_description": "Placeholder.",
+            "publisher": "LinkedIn",
+            "location": "Abu Dhabi, UAE",
+            "job_url": "https://www.linkedin.com/jobs/view/999001",
+            "apply_url": "https://www.linkedin.com/jobs/view/999001",
+        },
+        {
+            "job_title": "Unknown Employer Role",
+            "company_name": "Unknown Company",
+            "job_description": "Missing company.",
+            "publisher": "Indeed",
+            "location": "Dubai, UAE",
+            "job_url": "https://ae.indeed.com/viewjob?jk=abc12345",
+            "apply_url": "https://ae.indeed.com/viewjob?jk=abc12345",
+        },
+    ]
+    for item in sample_raw_jobs_with_placeholders:
+        item.setdefault("apply_url", item.get("job_url"))
+
     expat_jobs = search_jobs_for_user(
         target_job_title="Engineer",
         country="ae",
         skills=["Python", "FastAPI"],
         nationality="Indian",
         visa_status="inside_uae_visit",
-        search_fn=lambda **kwargs: sample_raw_jobs,
+        mask_links=False,
+        search_fn=lambda **kwargs: sample_raw_jobs_with_placeholders,
     )
     titles = [j["job_title"] for j in expat_jobs]
+    companies = {j["company_name"] for j in expat_jobs}
     assert "Emiratisation Finance Officer (UAE Nationals Only)" not in titles
+    assert "Emirates Palace Mandarin Oriental" not in companies
+    assert "Unknown Company" not in companies
     assert "Senior Backend Engineer" in titles
+    for j in expat_jobs:
+        assert j["company_name"] and j["company_name"].strip()
+        assert j["external_job_id"]
+        assert j["source_board"]
+        assert str(j.get("apply_url") or "").startswith("https://")
 
     backend_card = next(j for j in expat_jobs if j["company_name"] == "Noon")
+    assert backend_card["external_job_id"] == "LI-222"
+    assert backend_card["source_board"] == "LinkedIn"
     assert backend_card["verified_live_label"].startswith("Verified Live")
     assert "UAE Driving License Required" in backend_card["warning_flags"]
     assert backend_card["expat_eligibility_badge"] in {

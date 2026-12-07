@@ -571,6 +571,8 @@ class HunterJobItem(BaseModel):
     company_name: str
     job_url: Optional[str] = None
     apply_url: Optional[str] = None
+    external_job_id: Optional[str] = None
+    source_board: Optional[str] = None
     job_description: str
     publisher: str
     posted_date: Optional[str] = "Recently Posted"

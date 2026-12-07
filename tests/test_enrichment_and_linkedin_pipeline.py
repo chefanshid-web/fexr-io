@@ -9,7 +9,7 @@ End-to-end tests for the unified API enrichment architecture:
   - LinkedIn-ID public instant-match (with optional target_role) & /applications/pipeline
 """
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from config import settings
 from services.email_service import EmailService
@@ -50,10 +50,21 @@ def test_linkedin_id_enrichment_with_apify_and_public_search(client):
     mock_jsearch_fail = MagicMock()
     mock_jsearch_fail.status_code = 403
     mock_jsearch_fail.text = "mock"
+    mock_guest_ai = MagicMock()
+    mock_guest_ai.status_code = 200
+    mock_guest_ai.text = (
+        '<ul><li><div class="base-card" data-entity-urn="urn:li:jobPosting:4091555111">'
+        '<a class="base-card__full-link" href="https://ae.linkedin.com/jobs/view/ai-systems-engineer-4091555111">Link</a>'
+        '<h3 class="base-search-card__title">Lead AI Systems Engineer</h3>'
+        '<h4 class="base-search-card__subtitle">G42</h4>'
+        '<span class="job-search-card__location">Abu Dhabi, UAE</span>'
+        '</div></li></ul>'
+    )
 
     with patch.object(settings, "APIFY_API_TOKEN", "apify_live_test_token_12345"), \
          patch("services.enrichment_pipeline.requests.post", return_value=mock_apify_resp), \
-         patch("httpx.Client.get", return_value=mock_jsearch_fail):
+         patch("httpx.Client.get", return_value=mock_jsearch_fail), \
+         patch("httpx.AsyncClient.get", new=AsyncMock(return_value=mock_guest_ai)):
         resp = client.post(
             "/api/v1/public/instant-match",
             json={
@@ -110,7 +121,22 @@ def test_authenticated_linkedin_pipeline_and_search_endpoint(client, auth_header
     mock_jsearch_fail.status_code = 403
     mock_jsearch_fail.text = "mock"
 
-    with patch("httpx.Client.get", return_value=mock_jsearch_fail):
+    mock_jsearch_fail = MagicMock()
+    mock_jsearch_fail.status_code = 403
+    mock_jsearch_fail.text = "mock"
+    mock_guest_shipa = MagicMock()
+    mock_guest_shipa.status_code = 200
+    mock_guest_shipa.text = (
+        '<ul><li><div class="base-card" data-entity-urn="urn:li:jobPosting:4091555222">'
+        '<a class="base-card__full-link" href="https://ae.linkedin.com/jobs/view/ai-lead-4091555222">Link</a>'
+        '<h3 class="base-search-card__title">AI &amp; Supply Chain Lead</h3>'
+        '<h4 class="base-search-card__subtitle">Shipa</h4>'
+        '<span class="job-search-card__location">Dubai, UAE</span>'
+        '</div></li></ul>'
+    )
+
+    with patch("httpx.Client.get", return_value=mock_jsearch_fail), \
+         patch("httpx.AsyncClient.get", new=AsyncMock(return_value=mock_guest_shipa)):
         search_resp = client.get(
             "/api/v1/applications/search?linkedin_id=linkedin.com/in/truthfilter-byanshid-2b3966454&company=Shipa&country=ae",
             headers=auth_headers,

@@ -10,7 +10,7 @@ Unit & integration tests for:
 """
 
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from bots.hunter_bot import clear_jsearch_cache, search_jobs_for_user
 from bots.matcher_bot import extract_secondary_bonus_skills
@@ -71,7 +71,18 @@ def test_sales_cv_with_python_parses_and_searches_strictly_sales_executive(clien
     mock_fail = MagicMock()
     mock_fail.status_code = 403
     mock_fail.text = "fallback"
-    with patch("httpx.Client.get", return_value=mock_fail):
+    mock_guest_sales = MagicMock()
+    mock_guest_sales.status_code = 200
+    mock_guest_sales.text = (
+        '<ul><li><div class="base-card" data-entity-urn="urn:li:jobPosting:4091888999">'
+        '<a class="base-card__full-link" href="https://ae.linkedin.com/jobs/view/sales-executive-4091888999">Link</a>'
+        '<h3 class="base-search-card__title">Sales Executive - Enterprise</h3>'
+        '<h4 class="base-search-card__subtitle">Property Finder</h4>'
+        '<span class="job-search-card__location">Dubai, UAE</span>'
+        '</div></li></ul>'
+    )
+    with patch("httpx.Client.get", return_value=mock_fail), \
+         patch("httpx.AsyncClient.get", new=AsyncMock(return_value=mock_guest_sales)):
         res = client.get("/api/v1/applications/search?country=ae", headers=headers)
     assert res.status_code == 200, res.text
     jobs = res.json()

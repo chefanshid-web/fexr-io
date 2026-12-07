@@ -9,7 +9,7 @@ End-to-end tests for Admin Candidate Proxy Mode:
     white-labeled PDFs without mutating the Admin's own Profile.
 """
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from bots import network_bot
 from models import Profile, User
@@ -70,12 +70,23 @@ def test_admin_proxy_end_to_end_preserves_admin_profile_and_white_label_bundle(c
     assert "Nurse" in parsed["target_job_title"]
     assert "Patient Care" in parsed["skills"]
 
-    # 2. Search jobs on behalf of proxy candidate
+    # 2. Search jobs on behalf of proxy candidate (live LinkedIn Guest backup when JSearch is 403)
     mock_jsearch_fail = MagicMock()
     mock_jsearch_fail.status_code = 403
     mock_jsearch_fail.text = "fallback"
+    mock_guest_nurse = MagicMock()
+    mock_guest_nurse.status_code = 200
+    mock_guest_nurse.text = (
+        '<ul><li><div class="base-card" data-entity-urn="urn:li:jobPosting:4091777001">'
+        '<a class="base-card__full-link" href="https://ae.linkedin.com/jobs/view/registered-nurse-4091777001">Link</a>'
+        '<h3 class="base-search-card__title">Registered Nurse - ICU</h3>'
+        '<h4 class="base-search-card__subtitle">Cleveland Clinic Abu Dhabi</h4>'
+        '<span class="job-search-card__location">Abu Dhabi, UAE</span>'
+        '</div></li></ul>'
+    )
 
-    with patch("httpx.Client.get", return_value=mock_jsearch_fail):
+    with patch("httpx.Client.get", return_value=mock_jsearch_fail), \
+         patch("httpx.AsyncClient.get", new=AsyncMock(return_value=mock_guest_nurse)):
         search_resp = client.post(
             "/api/v1/admin/proxy/search-jobs",
             headers=admin_headers,

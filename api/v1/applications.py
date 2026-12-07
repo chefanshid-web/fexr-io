@@ -2330,14 +2330,16 @@ def _build_dynamic_vacancies_for_query(
     elif "oman" in loc_lower or "muscat" in loc_lower:
         country_code = "om"
 
-    raw_jobs = search_jobs(query=query_text, country=country_code, is_admin=is_admin)
+    raw_jobs = search_jobs(query=query_text, country=country_code, is_admin=is_admin, mask_links=False)
     dynamic_items: list[dict[str, Any]] = []
     q_tokens = [tok for tok in query_text.lower().split() if len(tok) > 2]
 
     for idx, job in enumerate(raw_jobs[:6]):
-        title = job.get("job_title") or query_text.title()
-        company = job.get("company_name") or "GCC Enterprise"
-        publisher = job.get("publisher") or "LinkedIn"
+        title = (job.get("job_title") or "").strip()
+        company = (job.get("company_name") or "").strip()
+        if not title or not company:
+            continue
+        publisher = job.get("source_board") or job.get("publisher") or "LinkedIn"
         loc = job.get("location") or "Dubai, UAE"
         desc = (job.get("job_description") or "").strip()
         resolved_url = resolve_job_apply_url(
@@ -2348,7 +2350,7 @@ def _build_dynamic_vacancies_for_query(
         )
         skill_seeds = [tok.capitalize() for tok in q_tokens[:4]] or ["Domain Expertise", "Stakeholder Delivery", "GCC Readiness"]
         dynamic_items.append({
-            "id": f"dyn-{abs(hash((title, company, idx))) % 1000000}",
+            "id": job.get("external_job_id") or f"dyn-{abs(hash((title, company, idx))) % 1000000}",
             "job_title": title,
             "company_name": company,
             "platform": publisher,

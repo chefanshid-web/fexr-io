@@ -6,12 +6,16 @@ Aggregates live job postings across LinkedIn, Bayt, Indeed, CatererGlobal, etc.
 using the JSearch API (via RapidAPI).
 """
 
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+import hashlib
 import logging
 import re
 import time
 from typing import Any, Dict, List, Optional, Tuple
-from urllib.parse import quote_plus
+from urllib.parse import parse_qs, quote_plus, urlencode, urlparse, urlunparse
+from bs4 import BeautifulSoup
 import httpx
 
 from config import settings
@@ -98,341 +102,303 @@ def _detect_job_domain(query: str) -> str:
     return "general"
 
 
-_INDUSTRY_EMPLOYERS: Dict[str, List[Dict[str, str]]] = {
-    "tech": [
-        {
-            "company_name": "Careem",
-            "publisher": "LinkedIn",
-            "team": "Platform & Engineering",
-            "desc": "building scalable distributed systems, clean APIs, and reliable customer-facing products across the MENA region.",
-            "slug": "careem-dubai",
-        },
-        {
-            "company_name": "Noon",
-            "publisher": "Bayt",
-            "team": "Commerce Technology",
-            "desc": "shipping high-throughput e-commerce workflows, real-time analytics, and resilient cloud services.",
-            "slug": "noon-dubai",
-        },
-        {
-            "company_name": "G42",
-            "publisher": "LinkedIn",
-            "team": "AI & Cloud Solutions",
-            "desc": "deploying enterprise AI infrastructure, secure data pipelines, and mission-critical software.",
-            "slug": "g42-abudhabi",
-        },
-        {
-            "company_name": "Talabat",
-            "publisher": "Indeed",
-            "team": "Core Product & Logistics Tech",
-            "desc": "optimizing delivery routing, high-concurrency services, and cross-functional agile execution.",
-            "slug": "talabat-dubai",
-        },
-        {
-            "company_name": "Tabby",
-            "publisher": "LinkedIn",
-            "team": "Fintech Engineering",
-            "desc": "developing low-latency payment rails, risk scoring pipelines, and seamless merchant integrations.",
-            "slug": "tabby-dubai",
-        },
-    ],
-    "finance": [
-        {
-            "company_name": "Emirates NBD",
-            "publisher": "LinkedIn",
-            "team": "Corporate Finance & Risk",
-            "desc": "managing financial reporting, IFRS compliance, treasury controls, and executive variance analysis.",
-            "slug": "emirates-nbd-dubai",
-        },
-        {
-            "company_name": "PwC Middle East",
-            "publisher": "Indeed",
-            "team": "Assurance & Tax Advisory",
-            "desc": "delivering GCC VAT/corporate tax advisory, statutory audits, and enterprise financial modeling.",
-            "slug": "pwc-middle-east",
-        },
-        {
-            "company_name": "First Abu Dhabi Bank (FAB)",
-            "publisher": "Bayt",
-            "team": "Finance & Audit",
-            "desc": "overseeing reconciliations, regulatory filings, capital planning, and cross-border banking operations.",
-            "slug": "fab-abudhabi",
-        },
-        {
-            "company_name": "Deloitte Middle East",
-            "publisher": "LinkedIn",
-            "team": "Financial Advisory",
-            "desc": "supporting M&A due diligence, budgeting, financial controls, and stakeholder reporting.",
-            "slug": "deloitte-dubai",
-        },
-        {
-            "company_name": "Mubadala",
-            "publisher": "LinkedIn",
-            "team": "Portfolio Finance",
-            "desc": "driving investment analytics, quarterly valuation reviews, and institutional governance.",
-            "slug": "mubadala-abudhabi",
-        },
-    ],
-    "healthcare": [
-        {
-            "company_name": "Cleveland Clinic Abu Dhabi",
-            "publisher": "LinkedIn",
-            "team": "Clinical Care & Operations",
-            "desc": "delivering evidence-based patient care, DOH/DHA clinical compliance, and multidisciplinary coordination.",
-            "slug": "ccad-abudhabi",
-        },
-        {
-            "company_name": "Mediclinic Middle East",
-            "publisher": "Bayt",
-            "team": "Medical Services",
-            "desc": "maintaining JCI clinical quality standards, electronic medical record accuracy, and patient safety.",
-            "slug": "mediclinic-dubai",
-        },
-        {
-            "company_name": "Burjeel Holdings",
-            "publisher": "Indeed",
-            "team": "Hospital Care Division",
-            "desc": "supporting inpatient/outpatient workflows, diagnostics coordination, and compassionate clinical excellence.",
-            "slug": "burjeel-uae",
-        },
-        {
-            "company_name": "Aster DM Healthcare",
-            "publisher": "Naukrigulf",
-            "team": "Healthcare Network",
-            "desc": "managing clinical protocols, patient triage, pharmacy/care compliance, and quality audits.",
-            "slug": "aster-dubai",
-        },
-        {
-            "company_name": "American Hospital Dubai",
-            "publisher": "LinkedIn",
-            "team": "Specialist Clinical Unit",
-            "desc": "upholding international healthcare benchmarks and seamless specialist patient support.",
-            "slug": "american-hospital-dubai",
-        },
-    ],
-    "engineering": [
-        {
-            "company_name": "ADNOC",
-            "publisher": "LinkedIn",
-            "team": "Capital Projects & Engineering",
-            "desc": "leading HSE-compliant engineering execution, technical design reviews, and contractor coordination.",
-            "slug": "adnoc-abudhabi",
-        },
-        {
-            "company_name": "Aldar Properties",
-            "publisher": "Bayt",
-            "team": "Development & Construction",
-            "desc": "overseeing site delivery, QA/QC inspections, MEP/civil coordination, and schedule adherence.",
-            "slug": "aldar-abudhabi",
-        },
-        {
-            "company_name": "Emaar Properties",
-            "publisher": "Indeed",
-            "team": "Infrastructure & Projects",
-            "desc": "managing structural/MEP packages, BIM reviews, vendor milestones, and handover quality.",
-            "slug": "emaar-dubai",
-        },
-        {
-            "company_name": "AtkinsRealis Middle East",
-            "publisher": "LinkedIn",
-            "team": "Design & Engineering Consultancy",
-            "desc": "delivering AutoCAD/Revit technical packages, load calculations, and multidisciplinary compliance.",
-            "slug": "atkinsrealis-mena",
-        },
-        {
-            "company_name": "Dar Al-Handasah",
-            "publisher": "Naukrigulf",
-            "team": "Engineering Operations",
-            "desc": "supervising large-scale infrastructure designs, BOQ evaluations, and site quality control.",
-            "slug": "dar-dubai",
-        },
-    ],
-    "sales_marketing": [
-        {
-            "company_name": "Majid Al Futtaim",
-            "publisher": "LinkedIn",
-            "team": "Commercial & Growth",
-            "desc": "driving revenue targets, omnichannel customer acquisition, campaign ROI, and B2B/B2C partnerships.",
-            "slug": "maf-dubai",
-        },
-        {
-            "company_name": "Property Finder",
-            "publisher": "LinkedIn",
-            "team": "Growth & Revenue",
-            "desc": "scaling enterprise account pipelines, CRM conversion funnels, and performance marketing.",
-            "slug": "propertyfinder-dubai",
-        },
-        {
-            "company_name": "Amazon MENA",
-            "publisher": "Indeed",
-            "team": "Marketplace & Brand Growth",
-            "desc": "expanding merchant acquisition, category merchandising, and data-backed campaign optimization.",
-            "slug": "amazon-mena",
-        },
-        {
-            "company_name": "Chalhoub Group",
-            "publisher": "Bayt",
-            "team": "Brand Marketing & Retail Growth",
-            "desc": "executing digital campaigns, VIP client retention, and regional market expansion.",
-            "slug": "chalhoub-dubai",
-        },
-        {
-            "company_name": "Kitopi",
-            "publisher": "LinkedIn",
-            "team": "Commercial Partnerships",
-            "desc": "closing strategic enterprise partnerships, optimizing funnel velocity, and hitting quarterly quotas.",
-            "slug": "kitopi-dubai",
-        },
-    ],
-    "operations": [
-        {
-            "company_name": "DP World",
-            "publisher": "LinkedIn",
-            "team": "Supply Chain & Operations",
-            "desc": "optimizing freight workflows, SLA compliance, ERP inventory visibility, and vendor coordination.",
-            "slug": "dpworld-dubai",
-        },
-        {
-            "company_name": "Aramex",
-            "publisher": "Bayt",
-            "team": "Logistics & Fleet Operations",
-            "desc": "streamlining last-mile dispatch, customs compliance, warehouse KPIs, and cross-team SLAs.",
-            "slug": "aramex-dubai",
-        },
-        {
-            "company_name": "Emirates Group",
-            "publisher": "Indeed",
-            "team": "Enterprise Operations & People",
-            "desc": "supporting high-volume operations, policy governance, scheduling, and cross-departmental delivery.",
-            "slug": "emirates-group-dubai",
-        },
-        {
-            "company_name": "e& (Etisalat)",
-            "publisher": "LinkedIn",
-            "team": "Corporate Operations & Governance",
-            "desc": "driving cross-functional project delivery, procurement governance, and stakeholder alignment.",
-            "slug": "etisalat-uae",
-        },
-        {
-            "company_name": "Al-Futtaim Group",
-            "publisher": "Naukrigulf",
-            "team": "Operations & Talent",
-            "desc": "managing multi-unit business processes, KPI tracking, and continuous operational improvement.",
-            "slug": "alfuttaim-dubai",
-        },
-    ],
-    "hospitality": [
-        {
-            "company_name": "Emirates Palace Mandarin Oriental",
-            "publisher": "LinkedIn",
-            "team": "Culinary & Guest Experience",
-            "desc": "delivering five-star service, HACCP hygiene standards, and coordinated venue operations.",
-            "slug": "mandarin-oriental-auh",
-        },
-        {
-            "company_name": "Burj Al Arab Jumeirah",
-            "publisher": "Bayt",
-            "team": "Luxury Venue Operations",
-            "desc": "executing VIP dining, bespoke floor service, and luxury hospitality standards.",
-            "slug": "jumeirah-dubai",
-        },
-        {
-            "company_name": "Atlantis The Royal",
-            "publisher": "Indeed",
-            "team": "Resort & Culinary Operations",
-            "desc": "maintaining high-volume service precision, POS/cost discipline, and guest satisfaction.",
-            "slug": "atlantis-royal-dubai",
-        },
-        {
-            "company_name": "Zuma Dubai / DIFC",
-            "publisher": "CatererGlobal",
-            "team": "Contemporary Dining Team",
-            "desc": "managing fast-paced fine-dining service, station readiness, and team coordination.",
-            "slug": "zuma-dubai",
-        },
-        {
-            "company_name": "Four Seasons Resort Dubai at Jumeirah Beach",
-            "publisher": "LinkedIn",
-            "team": "Resort Operations",
-            "desc": "delivering attentive international guest engagement and consistent daily operational standards.",
-            "slug": "fourseasons-dubai",
-        },
-    ],
-    "general": [
-        {
-            "company_name": "Careem",
-            "publisher": "LinkedIn",
-            "team": "Core Business & Product",
-            "desc": "driving measurable execution, cross-functional collaboration, and high-growth delivery across MENA.",
-            "slug": "careem-dubai",
-        },
-        {
-            "company_name": "Emirates NBD",
-            "publisher": "LinkedIn",
-            "team": "Enterprise Services",
-            "desc": "delivering structured analysis, stakeholder alignment, and operational reliability.",
-            "slug": "emirates-nbd-dubai",
-        },
-        {
-            "company_name": "Majid Al Futtaim",
-            "publisher": "Bayt",
-            "team": "Regional Operations",
-            "desc": "leading customer-focused initiatives, KPI execution, and commercial growth across GCC markets.",
-            "slug": "maf-dubai",
-        },
-        {
-            "company_name": "DP World",
-            "publisher": "Indeed",
-            "team": "Global Trade & Operations",
-            "desc": "managing end-to-end process optimization, reporting, and international stakeholder delivery.",
-            "slug": "dpworld-dubai",
-        },
-        {
-            "company_name": "Aldar Properties",
-            "publisher": "Naukrigulf",
-            "team": "Corporate & Projects",
-            "desc": "supporting high-impact regional projects, compliance, and cross-departmental execution.",
-            "slug": "aldar-abudhabi",
-        },
-    ],
+_INDUSTRY_EMPLOYERS: Dict[str, List[Dict[str, str]]] = {}
+
+_BLOCKED_COMPANY_NAMES = {
+    "",
+    "unknown",
+    "unknown company",
+    "confidential",
+    "confidential employer",
+    "confidential company",
+    "hiring company",
+    "gcc enterprise",
+    "target company",
+    "company",
+    "n/a",
+    "na",
+    "none",
+    "tbd",
+    "placeholder",
+    "sample company",
+    "emirates palace mandarin oriental",
+    "burj al arab jumeirah",
+    "atlantis the royal",
+    "zuma dubai / difc",
+    "four seasons resort dubai at jumeirah beach",
+}
+
+_BLOCKED_COMPANY_SUBSTRINGS = (
+    "unknown company",
+    "confidential employer",
+    "confidential company",
+    "placeholder",
+    "sample company",
+)
+
+_COUNTRY_LOCATION_LABELS: Dict[str, str] = {
+    "ae": "United Arab Emirates",
+    "sa": "Saudi Arabia",
+    "qa": "Qatar",
+    "kw": "Kuwait",
+    "bh": "Bahrain",
+    "om": "Oman",
+    "us": "United States",
+    "uk": "United Kingdom",
+    "gb": "United Kingdom",
+    "in": "India",
+    "pk": "Pakistan",
+    "eg": "Egypt",
 }
 
 
-def _generate_fallback_jobs(query: str, country: str, mask_links: bool = True) -> List[Dict[str, Any]]:
-    """
-    Industry-aware fallback generator when RapidAPI JSearch is unavailable or unconfigured.
-    Dynamically adapts employers, teams, and descriptions to ANY career field.
-    """
-    country_upper = country.upper()
-    location_label = "Dubai, UAE" if country.lower() == "ae" else f"{country_upper} Region"
-    q = query.strip() or "Operations & Growth Specialist"
-    domain = _detect_job_domain(q)
-    employers = _INDUSTRY_EMPLOYERS.get(domain, _INDUSTRY_EMPLOYERS["general"])
-    posted_labels = ["2 days ago", "1 day ago", "3 days ago", "Just now", "4 days ago"]
+def canonicalize_job_url(url: Optional[str]) -> str:
+    """Normalizes a job URL and strips tracking noise while keeping essential posting query params."""
+    raw = (url or "").strip()
+    if not raw or not (raw.startswith("https://") or raw.startswith("http://")):
+        return ""
+    try:
+        parsed = urlparse(raw)
+        host = (parsed.netloc or "").lower()
+        if not host or "." not in host:
+            return ""
+        qs = parse_qs(parsed.query, keep_blank_values=False)
+        kept_params: Dict[str, List[str]] = {}
+        for k, v in qs.items():
+            kl = k.lower()
+            if kl in {"jk", "vjk", "currentjobid", "id", "jobid", "gh_jid", "lever-via"}:
+                kept_params[k] = v
+        clean_query = urlencode(kept_params, doseq=True) if kept_params else ""
+        return urlunparse((parsed.scheme, parsed.netloc, parsed.path, "", clean_query, ""))
+    except Exception:
+        return raw
 
-    raw_list: List[Dict[str, Any]] = []
-    for idx, emp in enumerate(employers):
-        title = f"Senior {q}" if idx == 2 and "senior" not in q.lower() else f"{q} - {emp['team']}"
-        real_url = f"https://www.linkedin.com/jobs/search/?keywords={quote_plus(q + ' ' + emp['company_name'])}"
-        raw_list.append(
-            {
-                "job_title": title,
-                "company_name": emp["company_name"],
-                "job_url": None if mask_links else real_url,
-                "apply_url": None if mask_links else real_url,
-                "job_description": (
-                    f"{emp['company_name']} in {location_label} is hiring a {q} for its {emp['team']} group, "
-                    f"focused on {emp['desc']}"
-                ),
-                "publisher": emp["publisher"],
-                "location": location_label,
-                "posted_date": posted_labels[idx % len(posted_labels)],
-                "is_unlocked": not mask_links,
-            }
-        )
-        _register_job_url(emp["company_name"], title, real_url)
 
-    return raw_list
+def is_valid_real_job(company_name: Optional[str], apply_url: Optional[str]) -> bool:
+    """
+    Validates that a vacancy has a genuine employer name and a real direct/board posting URL
+    (rejecting placeholders, unknown/confidential companies, and synthetic search-query links).
+    """
+    comp = re.sub(r"\s+", " ", (company_name or "")).strip()
+    if len(comp) < 2:
+        return False
+    comp_lower = comp.lower()
+    if comp_lower in _BLOCKED_COMPANY_NAMES:
+        return False
+    if any(sub in comp_lower for sub in _BLOCKED_COMPANY_SUBSTRINGS):
+        return False
+
+    url = (apply_url or "").strip()
+    if not (url.startswith("https://") or url.startswith("http://")):
+        return False
+    try:
+        parsed = urlparse(url)
+        host = (parsed.netloc or "").lower()
+        if not host or "." not in host:
+            return False
+        path_lower = (parsed.path or "").lower()
+        query_lower = (parsed.query or "").lower()
+        # Reject synthetic search-result URLs (except Indeed viewjob/jk or LinkedIn currentJobId)
+        if "/jobs/search" in path_lower and "currentjobid=" not in query_lower:
+            return False
+        if "indeed." in host and path_lower in {"/jobs", "/jobs/"} and "jk=" not in query_lower and "vjk=" not in query_lower:
+            return False
+        if "bayt.com" in host and "keyword=" in query_lower:
+            return False
+    except Exception:
+        return False
+
+    return True
+
+
+def extract_source_board_and_id(
+    url: Optional[str],
+    publisher: str = "",
+    raw_job_id: str = "",
+) -> Tuple[str, str]:
+    """
+    Extracts canonical Source Board name and standardized Vacancy ID
+    (e.g., ('LinkedIn', 'LI-4091827364'), ('Indeed', 'IN-8f92a1c4'), ('Bayt', 'BY-5123456')).
+    """
+    clean_url = (url or "").strip()
+    pub_lower = (publisher or "").strip().lower()
+    url_lower = clean_url.lower()
+    host = ""
+    if clean_url:
+        try:
+            host = (urlparse(clean_url).netloc or "").lower()
+        except Exception:
+            host = ""
+
+    if "linkedin.com" in host or "linkedin" in pub_lower:
+        board, prefix = "LinkedIn", "LI"
+    elif "indeed." in host or "indeed" in pub_lower:
+        board, prefix = "Indeed", "IN"
+    elif "naukrigulf" in host or "naukrigulf" in pub_lower:
+        board, prefix = "Naukrigulf", "NG"
+    elif "bayt.com" in host or "bayt" in pub_lower:
+        board, prefix = "Bayt", "BY"
+    elif "gulftalent" in host or "gulftalent" in pub_lower:
+        board, prefix = "GulfTalent", "GT"
+    elif "catererglobal" in host or "catererglobal" in pub_lower:
+        board, prefix = "CatererGlobal", "CG"
+    else:
+        clean_pub = re.sub(r"\s*\([^)]*\)", "", publisher or "").strip()
+        if not clean_pub or clean_pub.lower() == "web":
+            clean_pub = host.replace("www.", "").split(".")[0].capitalize() if host else "Careers Portal"
+        board, prefix = clean_pub, "EXT"
+
+    # Extract board-specific vacancy ID from URL first, then raw_job_id
+    combined = f"{clean_url} {raw_job_id or ''}".strip()
+    if prefix == "LI":
+        m = re.search(r"(?:/jobs/view/(?:[^/?#\s]*-)?)(\d{3,})|currentJobId=(\d{3,})|jobPosting:(\d{3,})", combined, flags=re.IGNORECASE)
+        if m:
+            vid = m.group(1) or m.group(2) or m.group(3)
+            return board, f"LI-{vid}"
+    elif prefix == "IN":
+        m = re.search(r"[?&](?:jk|vjk)=([a-zA-Z0-9_-]{4,})", clean_url, flags=re.IGNORECASE)
+        if m:
+            return board, f"IN-{m.group(1)[:16]}"
+    elif prefix == "NG":
+        m = re.search(r"(?:-jid-|/job-listings-[^/?#]*-)(\d{4,})", clean_url, flags=re.IGNORECASE)
+        if m:
+            return board, f"NG-{m.group(1)}"
+    elif prefix == "BY":
+        m = re.search(r"(?:/jobs/(?:[^/?#]*-)?)(\d{3,})/?(?:$|\?)", clean_url, flags=re.IGNORECASE)
+        if m:
+            return board, f"BY-{m.group(1)}"
+    elif prefix == "GT":
+        m = re.search(r"/jobs/[^/?#]*-(\d{3,})", clean_url, flags=re.IGNORECASE)
+        if m:
+            return board, f"GT-{m.group(1)}"
+
+    # Generic real path ID (e.g. careers.jumeirah.com/jobs/123 -> EXT-123)
+    if clean_url:
+        path = urlparse(clean_url).path or ""
+        slug_match = re.search(r"/(?:jobs|job|positions|requisitions|careers)/[^/?#]*?([0-9]{3,}|[a-zA-Z0-9_-]{6,})/?$", path, flags=re.IGNORECASE)
+        if slug_match:
+            token = re.sub(r"[^a-zA-Z0-9_-]", "", slug_match.group(1))[:14]
+            if token:
+                return board, f"{prefix}-{token}"
+
+    if raw_job_id:
+        clean_raw = re.sub(r"[^a-zA-Z0-9]", "", str(raw_job_id))[:10]
+        if len(clean_raw) >= 4:
+            return board, f"{prefix}-{clean_raw}"
+
+    digest = hashlib.sha1((clean_url or combined or board).encode("utf-8")).hexdigest()[:8].upper()
+    return board, f"{prefix}-{digest}"
+
+
+def _run_coro_sync(coro: Any) -> Any:
+    """Safely runs an async coroutine from synchronous code inside or outside FastAPI's loop."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coro)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(asyncio.run, coro).result(timeout=20)
+
+
+async def fetch_linkedin_guest_jobs_async(
+    query: str,
+    country: str = "ae",
+    limit: int = 10,
+) -> List[Dict[str, Any]]:
+    """
+    Live zero-cost backup via LinkedIn's public Guest Jobs endpoint + BeautifulSoup4.
+    Extracts real company names, canonical /jobs/view/<id> URLs, and LI-<id> identifiers.
+    Returns [] if blocked or no real vacancies exist (never generates fake/placeholder jobs).
+    """
+    q = (query or "").strip()
+    if not q:
+        return []
+    loc_label = _COUNTRY_LOCATION_LABELS.get((country or "ae").strip().lower(), "United Arab Emirates")
+    url = "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search"
+    params = {"keywords": q, "location": loc_label, "start": "0"}
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+        ),
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
+    }
+
+    try:
+        async with httpx.AsyncClient(timeout=12.0, follow_redirects=True) as client:
+            resp = await client.get(url, params=params, headers=headers)
+            if resp.status_code != 200 or not (resp.text or "").strip():
+                logger.info(f"LinkedIn Guest API returned status={resp.status_code} for query='{q}'.")
+                return []
+    except Exception as exc:
+        logger.warning(f"LinkedIn Guest API request failed for query='{q}': {exc}")
+        return []
+
+    soup = BeautifulSoup(resp.text, "html.parser")
+    cards = soup.select("li") or soup.select("div.base-card")
+    fetched_iso = datetime.now(timezone.utc).isoformat()
+    results: List[Dict[str, Any]] = []
+    seen_ids: set[str] = set()
+
+    for card in cards:
+        title_el = card.select_one("h3.base-search-card__title") or card.select_one("h3")
+        comp_el = card.select_one("h4.base-search-card__subtitle") or card.select_one("h4")
+        link_el = card.select_one("a.base-card__full-link") or card.select_one("a[href*='/jobs/view/']")
+        loc_el = card.select_one("span.job-search-card__location")
+        time_el = card.select_one("time")
+
+        title = re.sub(r"\s+", " ", title_el.get_text(" ", strip=True) if title_el else "").strip()
+        company = re.sub(r"\s+", " ", comp_el.get_text(" ", strip=True) if comp_el else "").strip()
+        raw_href = (link_el.get("href") or "").strip() if link_el else ""
+        canonical_url = canonicalize_job_url(raw_href)
+        urn_holder = card.select_one("[data-entity-urn]") or card
+        raw_urn = str(urn_holder.get("data-entity-urn") or "") if hasattr(urn_holder, "get") else ""
+
+        if not title or not is_valid_real_job(company, canonical_url):
+            continue
+
+        board, ext_id = extract_source_board_and_id(canonical_url, "LinkedIn", raw_job_id=raw_urn)
+        if ext_id in seen_ids:
+            continue
+        seen_ids.add(ext_id)
+
+        loc_text = re.sub(r"\s+", " ", loc_el.get_text(" ", strip=True) if loc_el else loc_label).strip()
+        posted_dt = (time_el.get("datetime") or time_el.get_text(" ", strip=True)) if time_el else "Active on LinkedIn"
+        posted_str = str(posted_dt).strip()[:20] or "Active on LinkedIn"
+
+        results.append({
+            "job_title": title,
+            "company_name": company,
+            "real_url": canonical_url,
+            "external_job_id": ext_id,
+            "source_board": board,
+            "job_description": (
+                f"{company} is hiring a {title} in {loc_text}. "
+                f"Verified live LinkedIn vacancy (Ref: {ext_id})."
+            ),
+            "publisher": "LinkedIn",
+            "posted_date": posted_str,
+            "location": loc_text,
+            "verified_live_at": fetched_iso,
+        })
+        if len(results) >= limit:
+            break
+
+    return results
+
+
+def fetch_linkedin_guest_jobs(
+    query: str,
+    country: str = "ae",
+    limit: int = 10,
+) -> List[Dict[str, Any]]:
+    """Synchronous entry point for the public LinkedIn Guest Jobs lookup."""
+    try:
+        return _run_coro_sync(fetch_linkedin_guest_jobs_async(query=query, country=country, limit=limit))
+    except Exception as exc:
+        logger.warning(f"LinkedIn Guest API sync wrapper failed: {exc}")
+        return []
 
 
 def search_jobs(
@@ -467,11 +433,19 @@ def search_jobs(
             cached_result = []
             for item in cached_items:
                 real_url = item.get("real_url") or ""
+                if not is_valid_real_job(item.get("company_name"), real_url):
+                    continue
+                board = item.get("source_board")
+                ext_id = item.get("external_job_id")
+                if not board or not ext_id:
+                    board, ext_id = extract_source_board_and_id(real_url, item.get("publisher", ""))
                 cached_result.append({
                     "job_title": item["job_title"],
                     "company_name": item["company_name"],
                     "job_url": None if mask_links else real_url,
                     "apply_url": None if mask_links else real_url,
+                    "external_job_id": ext_id,
+                    "source_board": board,
                     "job_description": item["job_description"],
                     "publisher": item["publisher"],
                     "posted_date": item["posted_date"],
@@ -505,15 +479,23 @@ def search_jobs(
             raw_cache_items: List[Dict[str, Any]] = []
 
             for item in raw_jobs:
-                title = item.get("job_title") or "Target Position"
-                company = item.get("employer_name") or "Confidential Employer"
-                real_url = (
+                title = (item.get("job_title") or "").strip()
+                company = re.sub(r"\s+", " ", (item.get("employer_name") or "").strip())
+                real_url = canonicalize_job_url(
                     item.get("job_apply_link")
                     or item.get("job_google_link")
                     or ""
                 )
+                if not title or not is_valid_real_job(company, real_url):
+                    continue
+
                 desc = item.get("job_description") or ""
                 pub = item.get("job_publisher") or "Web"
+                board, ext_id = extract_source_board_and_id(
+                    real_url,
+                    pub,
+                    raw_job_id=str(item.get("job_id") or ""),
+                )
                 posted_at = item.get("job_posted_at_datetime_utc") or "Recently Posted"
                 loc = f"{item.get('job_city', '')}, {item.get('job_country', '')}".strip(", ") or "UAE"
 
@@ -524,6 +506,8 @@ def search_jobs(
                     "job_title": title,
                     "company_name": company,
                     "real_url": real_url,
+                    "external_job_id": ext_id,
+                    "source_board": board,
                     "job_description": desc,
                     "publisher": pub,
                     "posted_date": str(posted_at)[:10] if str(posted_at).startswith("20") else "Recently Posted",
@@ -536,6 +520,8 @@ def search_jobs(
                     "company_name": company,
                     "job_url": None if mask_links else real_url,
                     "apply_url": None if mask_links else real_url,
+                    "external_job_id": ext_id,
+                    "source_board": board,
                     "job_description": desc,
                     "publisher": pub,
                     "posted_date": str(posted_at)[:10] if str(posted_at).startswith("20") else "Recently Posted",
@@ -550,32 +536,74 @@ def search_jobs(
                 return cleaned_jobs
 
         logger.warning(
-            f"JSearch API returned {response.status_code} ({response.text[:150]}). Checking Apify/fallback opportunities."
+            f"JSearch API returned {response.status_code} ({response.text[:150]}). Checking Apify/Guest live backups."
         )
     except Exception as exc:
-        logger.warning(f"JSearch API request exception: {exc}. Checking Apify/fallback opportunities.")
+        logger.warning(f"JSearch API request exception: {exc}. Checking Apify/Guest live backups.")
 
     apify_raw = search_apify_jobs(search_query, country_code=country_code)
     if apify_raw:
         apify_cleaned: List[Dict[str, Any]] = []
+        valid_cache_items: List[Dict[str, Any]] = []
         for item in apify_raw:
-            real_url = item.get("real_url") or ""
-            _register_job_url(item["company_name"], item["job_title"], real_url)
+            real_url = canonicalize_job_url(item.get("real_url") or "")
+            comp = item.get("company_name") or ""
+            if not is_valid_real_job(comp, real_url):
+                continue
+            board, ext_id = extract_source_board_and_id(real_url, item.get("publisher", ""))
+            _register_job_url(comp, item["job_title"], real_url)
+            fetched_iso = item.get("verified_live_at") or datetime.now(timezone.utc).isoformat()
+            cache_item = dict(item)
+            cache_item.update({
+                "real_url": real_url,
+                "external_job_id": ext_id,
+                "source_board": board,
+                "verified_live_at": fetched_iso,
+            })
+            valid_cache_items.append(cache_item)
             apify_cleaned.append({
                 "job_title": item["job_title"],
-                "company_name": item["company_name"],
+                "company_name": comp,
                 "job_url": None if mask_links else real_url,
                 "apply_url": None if mask_links else real_url,
+                "external_job_id": ext_id,
+                "source_board": board,
                 "job_description": item["job_description"],
                 "publisher": item["publisher"],
                 "posted_date": item["posted_date"],
                 "location": item["location"],
                 "is_unlocked": not mask_links,
+                "verified_live_at": fetched_iso,
             })
-        _JSEARCH_CACHE[cache_key] = (now, apify_raw)
-        return apify_cleaned
+        if apify_cleaned:
+            _JSEARCH_CACHE[cache_key] = (now, valid_cache_items)
+            return apify_cleaned
 
-    return _generate_fallback_jobs(search_query, country_code, mask_links=mask_links)
+    guest_raw = fetch_linkedin_guest_jobs(search_query, country=country_code, limit=10)
+    if guest_raw:
+        guest_cleaned: List[Dict[str, Any]] = []
+        for item in guest_raw:
+            real_url = item["real_url"]
+            _register_job_url(item["company_name"], item["job_title"], real_url)
+            guest_cleaned.append({
+                "job_title": item["job_title"],
+                "company_name": item["company_name"],
+                "job_url": None if mask_links else real_url,
+                "apply_url": None if mask_links else real_url,
+                "external_job_id": item["external_job_id"],
+                "source_board": item["source_board"],
+                "job_description": item["job_description"],
+                "publisher": item["publisher"],
+                "posted_date": item["posted_date"],
+                "location": item["location"],
+                "is_unlocked": not mask_links,
+                "verified_live_at": item["verified_live_at"],
+            })
+        _JSEARCH_CACHE[cache_key] = (now, guest_raw)
+        return guest_cleaned
+
+    logger.info(f"No live verified vacancies returned for query='{search_query}', country='{country_code}'.")
+    return []
 _LOCATION_COUNTRY_MAP: Dict[str, str] = {
     "saudi": "sa",
     "ksa": "sa",
@@ -687,6 +715,12 @@ def enrich_expat_job_listing(
     loc = str(enriched.get("location") or "UAE").strip()
     combined_lower = f"{title} {desc}".lower()
 
+    if not enriched.get("external_job_id") or not enriched.get("source_board"):
+        raw_link = enriched.get("apply_url") or enriched.get("job_url") or ""
+        board, ext_id = extract_source_board_and_id(raw_link, str(enriched.get("publisher") or ""))
+        enriched["source_board"] = enriched.get("source_board") or board
+        enriched["external_job_id"] = enriched.get("external_job_id") or ext_id
+
     verified_iso = enriched.get("verified_live_at") or datetime.now(timezone.utc).isoformat()
     enriched["verified_live_at"] = verified_iso
     enriched["verified_live_label"] = _format_verified_live_label(verified_iso)
@@ -771,6 +805,14 @@ def search_jobs_for_user(
     allow_national_only = is_gcc_national(nationality)
     filtered_jobs: List[Dict[str, Any]] = []
     for item in raw_jobs:
+        comp = re.sub(r"\s+", " ", str(item.get("company_name") or "")).strip()
+        if not comp or comp.lower() in _BLOCKED_COMPANY_NAMES or any(
+            sub in comp.lower() for sub in _BLOCKED_COMPANY_SUBSTRINGS
+        ):
+            continue
+        explicit_url = item.get("apply_url") or item.get("job_url")
+        if not mask_links and not is_valid_real_job(comp, explicit_url):
+            continue
         if not allow_national_only and is_nationalization_restricted(
             item.get("job_title", ""),
             item.get("job_description", ""),
