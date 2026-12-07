@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Optional, Tuple
 from uuid import UUID
 
@@ -183,23 +184,30 @@ def grant_credits_package(
     return (locked_user.vacancy_credits or 0, locked_user.contact_credits or 0)
 
 
-def reward_referrer_on_first_unlock(db: Session, referred_user: User) -> bool:
+def reward_referrer_on_first_paid_tx(
+    db: Session,
+    referred_user: User,
+    paid_amount_aed: Decimal | float = Decimal("0.00"),
+    tx_id: Optional[str] = None,
+) -> bool:
     """
-    'Give 1, Get 1 Free' referral wallet reward:
-    When a referred user claims their 1st free unlock, credits +10 vacancy credits (1 unlock)
-    to the referring user once (strictly idempotent).
+    Option A Paid-Only Referral Wallet Loop:
+    Awards +10 vacancy credits (1 free unlock) to user.referred_by_user_id ONCE when
+    the referred user completes their FIRST confirmed paid AED transaction (>= 10 AED).
     """
     referrer_id = getattr(referred_user, "referred_by_user_id", None)
     if not referrer_id or referrer_id == referred_user.id:
         return False
     if getattr(referred_user, "referral_rewarded", False):
         return False
+    if Decimal(str(paid_amount_aed or 0)) < Decimal("10.00"):
+        return False
 
     already_logged = (
         db.query(CreditLedger)
         .filter(
             CreditLedger.user_id == referrer_id,
-            CreditLedger.reason == "referral_reward",
+            CreditLedger.reason.in_(["referral_reward", "referral_paid_reward"]),
             CreditLedger.reference_id == str(referred_user.id),
         )
         .first()
@@ -219,11 +227,20 @@ def reward_referrer_on_first_unlock(db: Session, referred_user: User) -> bool:
         user=referrer,
         vacancy_amount=10,
         contact_amount=0,
-        reason="referral_reward",
+        reason="referral_paid_reward",
         reference_id=str(referred_user.id),
     )
-    logger.info(f"Granted +10 referral vacancy credits to {referrer.email} for {referred_user.email}")
+    logger.info(
+        f"Granted +10 paid-only referral vacancy credits to {referrer.email} "
+        f"after {referred_user.email} completed AED {paid_amount_aed} tx {tx_id or ''}"
+    )
     return True
+
+
+def reward_referrer_on_first_unlock(db: Session, referred_user: User) -> bool:
+    """Option A: Free 1st unlocks do NOT trigger referral credits; paid AED transactions do."""
+    _ = (db, referred_user)
+    return False
 
 
 def deduct_credits(
@@ -298,6 +315,15 @@ class CreditService:
     @staticmethod
     def reward_referrer_on_first_unlock(db: Session, referred_user: User) -> bool:
         return reward_referrer_on_first_unlock(db, referred_user)
+
+    @staticmethod
+    def reward_referrer_on_first_paid_tx(
+        db: Session,
+        referred_user: User,
+        paid_amount_aed: Decimal | float = Decimal("0.00"),
+        tx_id: Optional[str] = None,
+    ) -> bool:
+        return reward_referrer_on_first_paid_tx(db, referred_user, paid_amount_aed=paid_amount_aed, tx_id=tx_id)
 
 
 credit_service = CreditService()

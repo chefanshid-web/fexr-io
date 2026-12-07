@@ -15,6 +15,21 @@ const GCC_COUNTRIES = [
   { id: "oman", label: "Oman 🇴🇲" },
 ];
 
+const TARGET_COUNTRY_CODES = [
+  { code: "AE", label: "United Arab Emirates (AE)" },
+  { code: "SA", label: "Saudi Arabia (SA)" },
+  { code: "QA", label: "Qatar (QA)" },
+  { code: "KW", label: "Kuwait (KW)" },
+  { code: "BH", label: "Bahrain (BH)" },
+  { code: "OM", label: "Oman (OM)" },
+];
+
+const VISA_STATUS_OPTIONS = [
+  { value: "transferable_residence", label: "Inside GCC - Transferable Residence / Employment Visa" },
+  { value: "inside_uae_visit", label: "Inside UAE / GCC - Visit Visa (Immediate Joiner)" },
+  { value: "outside_gcc_needs_sponsorship", label: "Outside GCC - Needs Visa Sponsorship" },
+];
+
 export default function OnboardingPage() {
   const router = useRouter();
   const [step, setStep] = useState<1 | 2>(1);
@@ -43,7 +58,9 @@ export default function OnboardingPage() {
     current_location: "Dubai, UAE",
     linkedin_url: "",
     target_countries: ["uae", "saudi_arabia"],
-    visa_status: "Employment Visa (Transferable)",
+    target_country: "AE",
+    nationality: "",
+    visa_status: "transferable_residence",
     notice_period_days: 30,
     is_fresher: false,
     target_job_title: "",
@@ -190,6 +207,9 @@ export default function OnboardingPage() {
           current_location: parsed.current_location || prev.current_location,
           phone: parsed.phone || prev.phone,
           linkedin_url: extractedLinkedIn || prev.linkedin_url,
+          nationality: parsed.nationality || prev.nationality,
+          visa_status: parsed.visa_status || prev.visa_status,
+          target_country: parsed.target_country || prev.target_country,
           target_job_title: detectedRole,
           target_industry: detectedIndustry,
           skills_raw: Array.isArray(parsed.skills) ? parsed.skills.join(", ") : parsed.skills || prev.skills_raw,
@@ -215,7 +235,9 @@ export default function OnboardingPage() {
       current_location: "Dubai, UAE",
       linkedin_url: "",
       target_countries: ["uae", "saudi_arabia"],
-      visa_status: "Employment Visa (Transferable)",
+      target_country: "AE",
+      nationality: "",
+      visa_status: "transferable_residence",
       notice_period_days: 30,
       is_fresher: false,
       target_job_title: "",
@@ -539,6 +561,61 @@ export default function OnboardingPage() {
               {fieldErrors.linkedin_url && (
                 <p className="text-[11px] text-red-600 mt-1">{fieldErrors.linkedin_url}</p>
               )}
+            </div>
+
+            {/* Primary GCC Country, Nationality & Visa Status (Expat Filtering & Feasibility) */}
+            <div className="bg-blue-50/70 p-4 rounded-2xl border border-blue-100 space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 mb-1">
+                    Primary Target GCC Country
+                  </label>
+                  <select
+                    value={form.target_country || "AE"}
+                    onChange={(e) => updateField("target_country", e.target.value)}
+                    className="w-full px-3 py-2.5 border border-gray-300 bg-white rounded-xl text-xs focus:ring-2 focus:ring-blue-600 outline-none"
+                  >
+                    {TARGET_COUNTRY_CODES.map((c) => (
+                      <option key={c.code} value={c.code}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 mb-1">
+                    Nationality <span className="text-gray-400 font-normal">(for expat filtering)</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={form.nationality || ""}
+                    onChange={(e) => updateField("nationality", e.target.value)}
+                    placeholder="e.g. Indian, Egyptian, British, Emirati"
+                    className="w-full px-3 py-2.5 border border-gray-300 bg-white rounded-xl text-xs focus:ring-2 focus:ring-blue-600 outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 mb-1">
+                    Current Visa Status
+                  </label>
+                  <select
+                    value={form.visa_status || "transferable_residence"}
+                    onChange={(e) => updateField("visa_status", e.target.value)}
+                    className="w-full px-3 py-2.5 border border-gray-300 bg-white rounded-xl text-xs focus:ring-2 focus:ring-blue-600 outline-none"
+                  >
+                    {VISA_STATUS_OPTIONS.map((v) => (
+                      <option key={v.value} value={v.value}>
+                        {v.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <p className="text-[11px] text-blue-800">
+                Used to automatically filter restricted Emiratisation / Saudization roles and show realistic visa sponsorship guidance on every vacancy.
+              </p>
             </div>
 
             {/* Target GCC Countries Multi-Select */}

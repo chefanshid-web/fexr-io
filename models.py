@@ -152,6 +152,8 @@ class Profile(Base):
     linkedin_url: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     portfolio_url: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     target_countries: Mapped[list[str]] = mapped_column(JSONB, default=list, nullable=False)
+    target_country: Mapped[str] = mapped_column(String(10), default="AE", nullable=False)
+    nationality: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     visa_status: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     notice_period_days: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     is_fresher: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
@@ -216,6 +218,7 @@ class JobApplication(Base):
     unlocked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     application_status: Mapped[str] = mapped_column(String(30), default="unlocked", nullable=False)
     applied_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    revision_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     has_manager_addon: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     apply_url: Mapped[Optional[str]] = mapped_column(String(1024), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
@@ -467,4 +470,21 @@ class InterviewSession(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class CompanyBriefCache(Base):
+    """14-day employer intelligence brief cache keyed by (normalized_company, country_code)."""
+    __tablename__ = "company_brief_caches"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    normalized_company: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    country_code: Mapped[str] = mapped_column(String(10), default="AE", nullable=False, index=True)
+    company_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    brief_text: Mapped[str] = mapped_column(Text, nullable=False)
+    cached_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (
+        Index("ix_company_brief_lookup", "normalized_company", "country_code"),
     )

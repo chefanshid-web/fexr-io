@@ -12,7 +12,7 @@ Concurrently generates 4 application package assets via ThreadPoolExecutor:
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import re
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -35,7 +35,7 @@ from bots.matcher_bot import (
 )
 from config import settings
 from enums import ApplicationStatus
-from models import JobApplication, PreparedAsset, Profile, User
+from models import CompanyBriefCache, JobApplication, PreparedAsset, Profile, User
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +48,65 @@ class PrepBot:
 
     def __init__(self, db: Session):
         self.db = db
+        self.last_brief_cached: bool = False
+
+    @staticmethod
+    def _normalize_company_key(company: str, country_code: str = "AE") -> tuple[str, str]:
+        norm_comp = re.sub(r"[^a-z0-9]+", " ", (company or "").strip().lower()).strip() or "employer"
+        norm_country = (country_code or "AE").strip().upper()[:10] or "AE"
+        return norm_comp, norm_country
+
+    def _get_cached_company_brief(self, company: str, country_code: str = "AE") -> Optional[str]:
+        """Returns 14-day cached employer briefing for (normalized_company, country_code) if unexpired."""
+        norm_comp, norm_country = self._normalize_company_key(company, country_code)
+        row = (
+            self.db.query(CompanyBriefCache)
+            .filter(
+                CompanyBriefCache.normalized_company == norm_comp,
+                CompanyBriefCache.country_code == norm_country,
+            )
+            .order_by(CompanyBriefCache.cached_at.desc())
+            .first()
+        )
+        if not row or not row.expires_at:
+            return None
+        exp = row.expires_at
+        if exp.tzinfo is None:
+            exp = exp.replace(tzinfo=timezone.utc)
+        if exp > datetime.now(timezone.utc) and row.brief_text:
+            return row.brief_text
+        return None
+
+    def _save_company_brief_cache(self, company: str, country_code: str, brief_text: str) -> None:
+        """Persists or refreshes a 14-day employer intelligence brief in DB."""
+        if not brief_text or not brief_text.strip():
+            return
+        norm_comp, norm_country = self._normalize_company_key(company, country_code)
+        now = datetime.now(timezone.utc)
+        row = (
+            self.db.query(CompanyBriefCache)
+            .filter(
+                CompanyBriefCache.normalized_company == norm_comp,
+                CompanyBriefCache.country_code == norm_country,
+            )
+            .first()
+        )
+        if row:
+            row.company_name = (company or row.company_name).strip()[:255]
+            row.brief_text = brief_text
+            row.cached_at = now
+            row.expires_at = now + timedelta(days=14)
+        else:
+            row = CompanyBriefCache(
+                normalized_company=norm_comp,
+                country_code=norm_country,
+                company_name=(company or "Employer").strip()[:255],
+                brief_text=brief_text,
+                cached_at=now,
+                expires_at=now + timedelta(days=14),
+            )
+            self.db.add(row)
+        self.db.commit()
 
     def generate_package(
         self,
@@ -56,12 +115,32 @@ class PrepBot:
         application: JobApplication,
         language: str = "en",
     ) -> None:
-        """Runs concurrent asset synthesis across threads incorporating smart AI enhancements and document language."""
+        """Runs concurrent asset synthesis across threads incorporating smart AI enhancements, 14-day brief cache, and document language."""
         doc_lang = normalize_document_language(language)
         job = application.job_posting
         target_role = profile.target_job_title or job.job_title
         keywords = getattr(job, "extracted_keywords", None) or application.matched_skills or []
         secondary_skills = extract_secondary_bonus_skills(profile, target_role, job.description_text)
+
+        country_code = str(getattr(profile, "target_country", None) or "AE").strip().upper()
+        cached_brief = self._get_cached_company_brief(job.company_name, country_code=country_code)
+        self.last_brief_cached = bool(cached_brief)
+
+        # Pre-load ORM scalars cleanly before spawning worker threads
+        visa_status = getattr(profile, "visa_status", None) or "transferable_residence"
+        notice_days = getattr(profile, "notice_period_days", None)
+        _ = (
+            profile.first_name,
+            profile.last_name,
+            profile.phone,
+            profile.current_location,
+            profile.linkedin_url,
+            profile.skills,
+            profile.transferable_skills,
+            profile.experience,
+            profile.education,
+            profile.target_industry,
+        )
 
         tasks = {
             "cv": lambda: self._generate_cv(
@@ -85,10 +164,15 @@ class PrepBot:
                 target_role,
                 job.description_text,
                 matched_skills=application.matched_skills,
+                visa_status=visa_status,
+                notice_period_days=notice_days,
+                target_country=country_code,
             ),
-            "brief": lambda: self._generate_brief(
-                job.company_name,
-                job.description_text,
+            "brief": (lambda: cached_brief) if cached_brief else (
+                lambda: self._generate_brief(
+                    job.company_name,
+                    job.description_text,
+                )
             ),
         }
 
@@ -103,6 +187,12 @@ class PrepBot:
         cv_clean = self._clean_latex_formatting(results.get("cv", ""))
         cl_clean = self._clean_latex_formatting(results.get("cover_letter", ""))
         brief_clean = self._clean_latex_formatting(results.get("brief", ""))
+
+        if not cached_brief and brief_clean:
+            try:
+                self._save_company_brief_cache(job.company_name, country_code, brief_clean)
+            except Exception as cache_exc:
+                logger.warning(f"Could not persist company brief cache: {cache_exc}")
 
         prep_data = results.get("prep_pack", "")
         if isinstance(prep_data, str):
@@ -195,6 +285,7 @@ class PrepBot:
             f"Create a 100% white-label, strictly text-only, single-column ATS-optimized CV in clean Markdown format.\n"
             f"START DIRECTLY WITH:\n# {candidate_name}\n{contact_line}\n\n"
             f"CRITICAL RULES:\n"
+            f"- FACT-LOCK RULE: STRICTLY preserve the candidate's real companies, job titles, employment dates, degrees, and universities verbatim. NEVER invent fake employers, inflated tenure dates, or unattained credentials.\n"
             f"- NEVER include any platform name, watermark, 'ATS Fit Rating', 'Confidential', 'admin' role tag, or 'Role / Project:' / 'Degree / Education -' prefixes.\n"
             f"- NEVER include photos, image placeholders, icons, or complex tables.\n"
             f"- Deduplicate section headings (never write 'Degree / Education - EDUCATION').\n\n"
@@ -361,9 +452,20 @@ class PrepBot:
         role: str,
         jd: str,
         matched_skills: Optional[list[str]] = None,
+        visa_status: Optional[str] = None,
+        notice_period_days: Optional[int] = None,
+        target_country: str = "AE",
     ) -> dict[str, Any]:
-        """Runs smart AI prep generation incorporating candidate transferable skills, STAR responses, and assessment simulations."""
-        return self._generate_prep_pack(profile, role, jd, matched_skills=matched_skills)
+        """Runs smart AI prep generation incorporating transferable skills, STAR answers, and UAE/GCC visa & notice questions."""
+        return self._generate_prep_pack(
+            profile,
+            role,
+            jd,
+            matched_skills=matched_skills,
+            visa_status=visa_status,
+            notice_period_days=notice_period_days,
+            target_country=target_country,
+        )
 
     def _generate_prep_pack(
         self,
@@ -371,13 +473,23 @@ class PrepBot:
         role: str,
         jd: str,
         matched_skills: Optional[list[str]] = None,
+        visa_status: Optional[str] = None,
+        notice_period_days: Optional[int] = None,
+        target_country: str = "AE",
     ) -> dict[str, Any]:
         target_role = profile.target_job_title or role
         transferable = getattr(profile, "transferable_skills", None) or []
+        visa_label = visa_status or "transferable_residence"
+        notice_label = f"{notice_period_days} days" if notice_period_days is not None else "30 days (negotiable)"
+        visa_q = (
+            f"What is your current {target_country}/GCC visa status ({visa_label}), notice period ({notice_label}), "
+            f"and earliest joining availability?"
+        )
         prompt = (
             f"You are a top executive interview coach for GCC recruitment.\n"
-            f"Generate STAR interview preparation questions, structured answers, and assessment simulations for candidate "
+            f"Generate STAR interview preparation questions, structured answers, and UAE/GCC Visa & Notice-Period interview questions for candidate "
             f"{profile.first_name} {profile.last_name} interviewing for {target_role}.\n"
+            f"Candidate Visa Status: {visa_label} | Notice Period: {notice_label} | Target Country: {target_country}\n"
             f"Target JD: {jd[:1500]}\n"
             f"Candidate Skills: {', '.join(profile.skills or [])}\n"
             f"Candidate Transferable Skills: {', '.join(transferable)}\n"
@@ -387,12 +499,26 @@ class PrepBot:
         )
         text = self._call_llm(prompt)
         clean_text = text.strip().strip("```json").strip("```").strip()
+        parsed_pack: Optional[dict[str, Any]] = None
         try:
             if clean_text:
-                return json.loads(clean_text)
+                cand_obj = json.loads(clean_text)
+                if isinstance(cand_obj, dict):
+                    parsed_pack = cand_obj
         except Exception:
             if clean_text:
-                return {"prep_notes": clean_text}
+                return {
+                    "prep_notes": clean_text,
+                    "mock_assessment_questions": [visa_q],
+                }
+
+        if parsed_pack is not None:
+            mq = list(parsed_pack.get("mock_assessment_questions") or [])
+            if not any("visa" in str(q).lower() or "notice" in str(q).lower() for q in mq):
+                mq.append(visa_q)
+            parsed_pack["mock_assessment_questions"] = mq
+            return parsed_pack
+
         return {
             "star_interview_answers": [
                 {
@@ -406,10 +532,11 @@ class PrepBot:
             "mock_assessment_questions": [
                 f"How would you handle a high-stakes deadline or escalation as a {target_role}?",
                 "Describe a time you solved a complex cross-team blocker using data or structured execution.",
+                visa_q,
             ],
             "coaching_tips": [
                 f"Highlight domain-relevant skills, measurable impact metrics, and adaptability for {target_role}.",
-                "Quantify throughput, revenue/cost impact, or quality consistency in every STAR answer.",
+                f"State your {target_country} visa status ({visa_label}) and {notice_label} joining timeline clearly to remove HR friction.",
             ],
         }
 

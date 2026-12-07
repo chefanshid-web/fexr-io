@@ -41,6 +41,9 @@ export interface CVParseResult {
   current_location?: string;
   phone?: string;
   linkedin_url?: string;
+  nationality?: string;
+  visa_status?: string;
+  target_country?: string;
   skills: string[];
   experience: string;
   education: string;
@@ -67,7 +70,8 @@ export interface ProfileIntakePayload {
   linkedin_url?: string;
   portfolio_url?: string;
   target_countries: string[];
-  target_country?: "uae" | "saudi_arabia" | "qatar" | "kuwait" | "bahrain" | "oman";
+  target_country?: string;
+  nationality?: string;
   visa_status?: string;
   notice_period_days?: number;
   is_fresher?: boolean;
@@ -91,6 +95,9 @@ export interface ProfileResponse {
   portfolio_url?: string;
   target_countries?: string[];
   target_country?: string;
+  nationality?: string;
+  visa_status?: string;
+  notice_period_days?: number;
   target_job_title?: string;
   target_company_type?: string;
   target_industry?: string;
@@ -152,6 +159,7 @@ export interface JobApplication {
   application_status?: "unlocked" | "applied" | "followup_sent" | "interview" | "offer";
   applied_at?: string | null;
   followup_due?: boolean;
+  revision_count?: number;
   has_manager_addon?: boolean;
   apply_url?: string | null;
   job_posting?: {
@@ -465,9 +473,16 @@ export interface DiscoveryGenerateResponse {
   baseline_ats_score?: number;
   tailored_ats_score?: number;
   matched_keywords?: string[];
+  added_keywords?: string[];
+  diff_highlights?: string[];
   matched_skills: string[];
   missing_skills: string[];
   assets: PreparedAsset[];
+  revision_count?: number;
+  revisions_remaining?: number;
+  unlocked_at?: string | null;
+  visa_feasibility_note?: string | null;
+  company_brief_cached?: boolean;
   line_manager?: {
     name?: string;
     title?: string;
@@ -561,6 +576,12 @@ export interface HunterJob {
   posted_date?: string;
   location?: string;
   is_unlocked?: boolean;
+  verified_live_at?: string | null;
+  verified_live_label?: string | null;
+  expat_eligibility_badge?: string | null;
+  visa_feasibility_note?: string | null;
+  warning_flags?: string[];
+  match_rationale?: string | null;
 }
 
 class ApiClient {
@@ -1130,6 +1151,16 @@ class ApiClient {
     return this.request<JobApplication>(`/applications/${appId}/status`, {
       method: "PATCH",
       body: JSON.stringify({ application_status: applicationStatus }),
+    });
+  }
+
+  async reviseApplication(
+    appId: string,
+    language: "en" | "ar" | "bilingual" = "en"
+  ): Promise<DiscoveryGenerateResponse> {
+    return this.request<DiscoveryGenerateResponse>(`/applications/${appId}/revise`, {
+      method: "POST",
+      body: JSON.stringify({ language }),
     });
   }
 

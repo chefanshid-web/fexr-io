@@ -429,4 +429,13 @@ class PaymentGateway:
         tx.completed_at = datetime.now(timezone.utc)
         tx.raw_payload = payload
         self.db.commit()
+
+        # Option A Paid-Only Referral Reward: trigger +10 credits to referrer on first confirmed AED >= 10 payment
+        if (tx.currency or "").upper() == "AED" and (tx.amount or Decimal("0.00")) >= Decimal("10.00"):
+            credit_service.reward_referrer_on_first_paid_tx(
+                db=self.db,
+                referred_user=user,
+                paid_amount_aed=tx.amount,
+                tx_id=str(tx.id),
+            )
         return True

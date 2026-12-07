@@ -27,6 +27,70 @@ from models import Profile, User
 logger = logging.getLogger(__name__)
 
 
+def _normalize_target_country_code(raw: Any) -> str:
+    """Normalizes GCC country names/codes into uppercase 2-letter codes (AE, SA, QA, KW, BH, OM)."""
+    val = str(raw or "").strip().lower()
+    mapping = {
+        "uae": "AE", "ae": "AE", "united arab emirates": "AE", "dubai": "AE", "abu dhabi": "AE",
+        "sa": "SA", "ksa": "SA", "saudi": "SA", "saudi_arabia": "SA", "saudi arabia": "SA", "riyadh": "SA",
+        "qa": "QA", "qatar": "QA", "doha": "QA",
+        "kw": "KW", "kuwait": "KW",
+        "bh": "BH", "bahrain": "BH",
+        "om": "OM", "oman": "OM", "muscat": "OM",
+    }
+    for key, code in mapping.items():
+        if val == key or key in val:
+            return code
+    return "AE"
+
+
+def _normalize_visa_status(raw: Any) -> str:
+    """Maps raw CV or user-provided visa status to canonical expat buckets."""
+    val = str(raw or "").strip().lower()
+    if any(k in val for k in ("visit", "tourist", "inside_uae_visit", "on visit", "grace period")):
+        return "inside_uae_visit"
+    if any(k in val for k in ("outside", "needs_sponsorship", "need sponsorship", "relocat", "overseas", "offshore")):
+        return "outside_gcc_needs_sponsorship"
+    if any(k in val for k in ("transferable", "residence", "employment visa", "golden visa", "iqama", "noc", "sponsored")):
+        return "transferable_residence"
+    return str(raw).strip() if raw and str(raw).strip() else "transferable_residence"
+
+
+def _extract_nationality_and_visa(text: str) -> tuple[Optional[str], str, str]:
+    """Extracts nationality, visa_status, and inferred target_country from CV text."""
+    nat_match = re.search(
+        r"(?:Nationality|Citizenship|Passport)\s*[:\-]\s*([A-Za-z][A-Za-z\s\-]{1,40}?)(?:\n|\r|\||,|;|$)",
+        text or "",
+        re.IGNORECASE,
+    )
+    nationality: Optional[str] = None
+    if nat_match:
+        nationality = nat_match.group(1).strip().title()
+    else:
+        for known_nat in (
+            "Indian", "Pakistani", "Filipino", "Egyptian", "British", "Jordanian",
+            "Lebanese", "Syrian", "Bangladeshi", "Sri Lankan", "Nepali",
+            "American", "Canadian", "Australian", "South African", "Moroccan",
+            "Tunisian", "Emirati", "Saudi",
+        ):
+            if re.search(rf"\b{re.escape(known_nat)}\b", text or "", re.IGNORECASE):
+                nationality = known_nat
+                break
+
+    visa_match = re.search(
+        r"(?:Visa\s*Status|Residency|Work\s*Authorization|Visa)\s*[:\-]\s*([^\n\r|]{3,60})",
+        text or "",
+        re.IGNORECASE,
+    )
+    if visa_match:
+        visa_status = _normalize_visa_status(visa_match.group(1))
+    else:
+        visa_status = _normalize_visa_status(text or "")
+
+    target_country = _normalize_target_country_code(text or "AE")
+    return nationality, visa_status, target_country
+
+
 class QuestionnaireBot:
     """Guides the user to build a structured, ATS-ready profile."""
 
@@ -215,6 +279,8 @@ class QuestionnaireBot:
             raw_slice = text[edu_pos:end_pos].strip()
             edu_text = raw_slice[:2500].rsplit("\n", 1)[0].strip() if len(raw_slice) > 2500 else raw_slice
 
+        nationality, visa_status, target_country = _extract_nationality_and_visa(text)
+
         return {
             "first_name": first_name or "Candidate",
             "last_name": last_name or "",
@@ -222,6 +288,9 @@ class QuestionnaireBot:
             "phone": phone or "+971 50 123 4567",
             "current_location": current_location,
             "linkedin_url": linkedin_url or None,
+            "nationality": nationality,
+            "visa_status": visa_status,
+            "target_country": target_country,
             "target_job_title": target_job_title or None,
             "skills": found_skills or ["Professional Communications", "Problem Solving", "Team Leadership"],
             "experience": exp_text or "Verified professional experience in candidate CV",
@@ -297,6 +366,9 @@ class QuestionnaireBot:
             '  "phone": "+971...",\n'
             '  "current_location": "City, Country",\n'
             '  "linkedin_url": "https://linkedin.com/in/username (or null if absent)",\n'
+            '  "nationality": "Candidate nationality (or null)",\n'
+            '  "visa_status": "inside_uae_visit | transferable_residence | outside_gcc_needs_sponsorship",\n'
+            '  "target_country": "AE | SA | QA | KW | BH | OM",\n'
             '  "target_job_title": "Primary Target Role Title",\n'
             '  "skills": ["Skill 1", "Skill 2"],\n'
             '  "experience": [{"title": "Role", "company": "Company", "duration": "Dates", "details": "Summary"}],\n'
@@ -363,6 +435,9 @@ class QuestionnaireBot:
                 "phone": parsed_data.get("phone") or baseline.get("phone", "+971 50 123 4567"),
                 "current_location": parsed_data.get("current_location") or baseline.get("current_location", "Dubai, UAE"),
                 "linkedin_url": raw_linkedin or None,
+                "nationality": parsed_data.get("nationality") or baseline.get("nationality"),
+                "visa_status": _normalize_visa_status(parsed_data.get("visa_status") or baseline.get("visa_status")),
+                "target_country": _normalize_target_country_code(parsed_data.get("target_country") or baseline.get("target_country") or "AE"),
                 "target_job_title": parsed_data.get("target_job_title") or baseline.get("target_job_title"),
                 "skills": parsed_data.get("skills") if isinstance(parsed_data.get("skills"), list) and parsed_data.get("skills") else baseline.get("skills", []),
                 "experience": exp_str or baseline.get("experience", ""),
@@ -440,7 +515,16 @@ class QuestionnaireBot:
 
         profile.is_fresher = answers.get("is_fresher", profile.is_fresher)
         profile.notice_period_days = answers.get("notice_period_days", profile.notice_period_days)
-        profile.visa_status = answers.get("visa_status", profile.visa_status)
+        if "nationality" in answers and answers["nationality"] is not None:
+            profile.nationality = str(answers["nationality"]).strip() or None
+        if "visa_status" in answers and answers["visa_status"]:
+            profile.visa_status = _normalize_visa_status(answers["visa_status"])
+
+        raw_tc = answers.get("target_country") or (
+            answers.get("target_countries")[0] if isinstance(answers.get("target_countries"), list) and answers.get("target_countries") else None
+        )
+        if raw_tc:
+            profile.target_country = _normalize_target_country_code(raw_tc)
 
         edited_target_title = answers.get("target_job_title")
         if isinstance(edited_target_title, str):

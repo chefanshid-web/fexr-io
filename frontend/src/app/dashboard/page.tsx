@@ -93,6 +93,14 @@ export default function DashboardPage() {
   const [docLanguage, setDocLanguage] = useState<"en" | "ar" | "bilingual">("en");
   const [copiedReferral, setCopiedReferral] = useState(false);
   const [updatingStatusId, setUpdatingStatusId] = useState<string | null>(null);
+  const [revisingAppId, setRevisingAppId] = useState<string | null>(null);
+  const [packPreviewTarget, setPackPreviewTarget] = useState<{
+    job: HunterJob;
+    cardIndex?: number;
+  } | null>(null);
+  const [packSearchQuery, setPackSearchQuery] = useState("");
+  const [packDateFilter, setPackDateFilter] = useState<"all" | "7d" | "30d">("all");
+  const [profileSummary, setProfileSummary] = useState<import("@/lib/api").ProfileResponse | null>(null);
 
   const [jdText, setJdText] = useState("");
   const [jobTitle, setJobTitle] = useState("");
@@ -135,8 +143,10 @@ export default function DashboardPage() {
           setMatchedVacancies(matchedRes.vacancies);
           if (matchedRes.candidate_name) setCandidateName(matchedRes.candidate_name);
         }
+        if (profileRes) setProfileSummary(profileRes);
         const preferredRole = profileRes?.target_job_title?.trim() || profileRes?.target_industry?.trim() || "";
         const savedLinkedIn = profileRes?.linkedin_url?.trim() || "";
+        const savedCountry = (profileRes?.target_country || "ae").trim().toLowerCase();
         let initialQuery = preferredRole;
         let initialLinkedIn = savedLinkedIn;
 
@@ -158,8 +168,9 @@ export default function DashboardPage() {
         }
 
         setTargetJobTitle(initialQuery);
+        setTargetCountry(savedCountry);
         if (initialLinkedIn) setLinkedInSearchId(initialLinkedIn);
-        api.searchJobs(initialQuery, "ae", initialLinkedIn || undefined)
+        api.searchJobs(initialQuery, savedCountry, initialLinkedIn || undefined)
           .then((jobs) => setHunterJobs(jobs))
           .catch((err) => console.warn("Hunter jobs load error:", err));
       } catch (err: any) {
@@ -350,6 +361,38 @@ export default function DashboardPage() {
       setError(msg);
     } finally {
       setGeneratingJobId(null);
+    }
+  };
+
+  const handleReviseApplication = async (appId: string) => {
+    setRevisingAppId(appId);
+    setError("");
+    try {
+      const res = await api.reviseApplication(appId, docLanguage);
+      setAppliedJobToast(
+        res.message || "30-day revision complete! Your updated white-label application bundle has been emailed."
+      );
+      setTimeout(() => setAppliedJobToast(null), 9000);
+      const [updatedApps, me] = await Promise.all([
+        api.listApplications().catch(() => null),
+        api.getMe().catch(() => null),
+      ]);
+      if (updatedApps) setApplications(updatedApps);
+      if (me) setUser(me);
+      triggerWalletPulse();
+    } catch (err: any) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (
+        msg.toLowerCase().includes("402") ||
+        msg.toLowerCase().includes("10 credits") ||
+        msg.toLowerCase().includes("top up")
+      ) {
+        setPaymentModalTier("tier_single_unlock_10");
+        setShowPaymentModal(true);
+      }
+      setError(msg || "Failed to revise application package.");
+    } finally {
+      setRevisingAppId(null);
     }
   };
 
@@ -819,7 +862,7 @@ export default function DashboardPage() {
                 </span>
               </div>
               <p className="text-xs text-slate-300">
-                Share your invite link. When a friend claims their 1st free unlock, you automatically earn{" "}
+                Share your invite link. When a friend completes their first paid unlock (10 AED+) or wallet top-up, you automatically earn{" "}
                 <strong className="text-emerald-300">+10 vacancy credits (1 free unlock)</strong>.
               </p>
               <div className="text-[11px] font-mono text-blue-200 bg-slate-950/70 border border-slate-800 rounded-xl px-3 py-1.5 inline-block max-w-full truncate">
@@ -1148,6 +1191,24 @@ export default function DashboardPage() {
                                   • {job.posted_date}
                                 </span>
                               )}
+                              {job.verified_live_label && (
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-50 text-teal-700 border border-teal-200">
+                                  {job.verified_live_label}
+                                </span>
+                              )}
+                              {job.expat_eligibility_badge && (
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
+                                  {job.expat_eligibility_badge}
+                                </span>
+                              )}
+                              {job.warning_flags?.map((flag) => (
+                                <span
+                                  key={flag}
+                                  className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200"
+                                >
+                                  {flag}
+                                </span>
+                              ))}
                               {isCardUnlocked && (
                                 <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
                                   {cardBaselineScore && cardBaselineScore > 0
@@ -1180,8 +1241,61 @@ export default function DashboardPage() {
                           </p>
                         )}
 
+                        {(job.visa_feasibility_note || job.match_rationale) && (
+                          <div className="rounded-2xl bg-slate-50 border border-slate-200/80 px-3.5 py-2.5 space-y-1 text-[11px] text-slate-700">
+                            {job.match_rationale && (
+                              <p>
+                                <span className="font-bold text-slate-900">Why it fits: </span>
+                                {job.match_rationale}
+                              </p>
+                            )}
+                            {job.visa_feasibility_note && (
+                              <p className="text-slate-600">
+                                <span className="font-semibold text-slate-800">Visa Guidance: </span>
+                                {job.visa_feasibility_note}
+                              </p>
+                            )}
+                          </div>
+                        )}
+
                         {isCardUnlocked && activeAppId ? (
                           <div className="pt-3 border-t border-emerald-100 space-y-3">
+                            {((sessionUnlocked?.added_keywords && sessionUnlocked.added_keywords.length > 0) ||
+                              (sessionUnlocked?.diff_highlights && sessionUnlocked.diff_highlights.length > 0)) && (
+                              <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3 space-y-1.5">
+                                <div className="flex items-center justify-between gap-2 flex-wrap">
+                                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-700">
+                                    Truth-Lock Diff (Fact-Checked Against Your Profile)
+                                  </span>
+                                  {typeof sessionUnlocked.revisions_remaining === "number" && (
+                                    <span className="text-[10px] font-semibold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-full">
+                                      {sessionUnlocked.revisions_remaining > 0
+                                        ? `${sessionUnlocked.revisions_remaining} Free Revision (30d)`
+                                        : "Free 30d revision used"}
+                                    </span>
+                                  )}
+                                </div>
+                                {sessionUnlocked.added_keywords && sessionUnlocked.added_keywords.length > 0 && (
+                                  <div className="flex flex-wrap gap-1">
+                                    {sessionUnlocked.added_keywords.map((kw) => (
+                                      <span
+                                        key={kw}
+                                        className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200"
+                                      >
+                                        + {kw}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+                                {sessionUnlocked.diff_highlights && sessionUnlocked.diff_highlights.length > 0 && (
+                                  <ul className="space-y-0.5 text-[11px] text-slate-600 list-disc pl-4">
+                                    {sessionUnlocked.diff_highlights.map((item, dIdx) => (
+                                      <li key={dIdx}>{item}</li>
+                                    ))}
+                                  </ul>
+                                )}
+                              </div>
+                            )}
                             {cardKeywords.length > 0 && (
                               <div className="flex flex-wrap items-center gap-1.5 bg-emerald-50/70 border border-emerald-200/80 rounded-xl px-3 py-2">
                                 <span className="text-[10px] font-bold uppercase tracking-wide text-emerald-800 mr-1">
@@ -1316,7 +1430,7 @@ export default function DashboardPage() {
                             <button
                               type="button"
                               disabled={isGenerating}
-                              onClick={() => handleGenerateApplication(job, idx)}
+                              onClick={() => setPackPreviewTarget({ job, cardIndex: idx })}
                               className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:bg-blue-300 text-white rounded-xl text-xs font-bold shadow-xs hover:scale-105 active:scale-95 transition-all flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
                             >
                               {isGenerating ? (
@@ -1337,11 +1451,30 @@ export default function DashboardPage() {
               )}
             </section>
 
-            {/* Application Cards List */}
+            {/* Application Cards List ("My Packs") */}
             <section className="space-y-4">
-              <div className="flex items-center justify-between">
-                <h2 className="text-base font-bold text-gray-900">Your Application Pipeline</h2>
-                <div className="flex items-center gap-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-base font-bold text-gray-900">Your Application Pipeline &amp; My Packs</h2>
+                  <p className="text-[11px] text-gray-500">Search saved packs by company, role title, or date window and use your free 30-day revision.</p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    value={packSearchQuery}
+                    onChange={(e) => setPackSearchQuery(e.target.value)}
+                    placeholder="Filter My Packs (company or role)..."
+                    className="px-3 py-1.5 border border-gray-300 bg-white rounded-xl text-xs focus:ring-2 focus:ring-blue-600 outline-none w-52"
+                  />
+                  <select
+                    value={packDateFilter}
+                    onChange={(e) => setPackDateFilter(e.target.value as "all" | "7d" | "30d")}
+                    className="px-3 py-1.5 border border-gray-300 bg-white rounded-xl text-xs focus:ring-2 focus:ring-blue-600 outline-none"
+                  >
+                    <option value="all">All Dates</option>
+                    <option value="7d">Last 7 Days</option>
+                    <option value="30d">Last 30 Days</option>
+                  </select>
                   {applications.some((a) => a.status === "preparing" || a.status === "analyzing") && (
                     <div className="flex items-center gap-2 text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 px-3 py-1 rounded-full animate-pulse">
                       <span className="w-2 h-2 rounded-full bg-blue-600 animate-ping" />
@@ -1358,7 +1491,23 @@ export default function DashboardPage() {
                 </div>
               ) : (
                 <div className="space-y-4">
-                  {applications.map((app) => {
+                  {applications
+                    .filter((app) => {
+                      const q = packSearchQuery.trim().toLowerCase();
+                      if (q) {
+                        const title = (app.job_posting?.job_title || "").toLowerCase();
+                        const comp = (app.job_posting?.company_name || "").toLowerCase();
+                        if (!title.includes(q) && !comp.includes(q)) return false;
+                      }
+                      if (packDateFilter !== "all") {
+                        const refStr = app.unlocked_at || app.created_at;
+                        const ageDays = (Date.now() - new Date(refStr).getTime()) / (1000 * 60 * 60 * 24);
+                        if (packDateFilter === "7d" && ageDays > 7) return false;
+                        if (packDateFilter === "30d" && ageDays > 30) return false;
+                      }
+                      return true;
+                    })
+                    .map((app) => {
                     const radius = 22;
                     const circumference = 2 * Math.PI * radius;
                     const ringColor =
@@ -1531,6 +1680,26 @@ export default function DashboardPage() {
                               >
                                 <span>View Package</span>
                               </button>
+                              {app.is_unlocked && (() => {
+                                const revCount = app.revision_count || 0;
+                                const refStr = app.unlocked_at || app.created_at;
+                                const ageDays = (Date.now() - new Date(refStr).getTime()) / (1000 * 60 * 60 * 24);
+                                const freeRevAvailable = isAdmin || (ageDays <= 30 && revCount < 1);
+                                return (
+                                  <button
+                                    type="button"
+                                    disabled={revisingAppId === app.id}
+                                    onClick={() => handleReviseApplication(app.id)}
+                                    className="px-3.5 py-2 bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 rounded-xl text-xs font-bold transition-all cursor-pointer disabled:opacity-60"
+                                  >
+                                    {revisingAppId === app.id
+                                      ? "Revising Pack..."
+                                      : freeRevAvailable
+                                      ? "Revise Free (30d)"
+                                      : "Revise Pack (10 Credits)"}
+                                  </button>
+                                );
+                              })()}
                             </div>
                           ) : (
                             <button
@@ -2458,6 +2627,89 @@ ${user?.email?.split("@")[0] || "Candidate"}`;
           >
             ✕
           </button>
+        </div>
+      )}
+
+      {/* Pre-Generation "What Your Pack Includes" Transparency Modal */}
+      {packPreviewTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl border border-gray-200 shadow-2xl max-w-lg w-full p-6 space-y-4 animate-in zoom-in-95 duration-200">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <span className="text-[10px] font-black uppercase tracking-wider text-blue-700 bg-blue-50 border border-blue-200 px-2.5 py-0.5 rounded-full">
+                  Pack Preview
+                </span>
+                <h3 className="text-base font-extrabold text-gray-900 mt-2">
+                  What Your Pack Includes
+                </h3>
+                <p className="text-xs text-gray-600">
+                  {packPreviewTarget.job.job_title} at <span className="font-bold">{packPreviewTarget.job.company_name}</span>
+                  {packPreviewTarget.job.location ? ` (${packPreviewTarget.job.location})` : ""}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPackPreviewTarget(null)}
+                className="text-gray-400 hover:text-gray-700 text-sm font-bold cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="bg-gray-50 rounded-2xl border border-gray-200 p-4 space-y-2 text-xs text-gray-700">
+              <div className="font-bold text-gray-900">100% White-Labeled 5-File Bundle ({docLanguage.toUpperCase()}):</div>
+              <ul className="space-y-1.5 list-disc pl-4">
+                <li><strong>Fact-Locked Tailored ATS CV</strong> (PDF + editable DOCX, strictly verified against your profile).</li>
+                <li><strong>STAR Cover Letter</strong> (PDF + editable DOCX tailored to {packPreviewTarget.job.company_name}).</li>
+                <li><strong>Employer Intelligence Brief</strong> (GCC hiring &amp; market brief with 14-day freshness cache).</li>
+                <li><strong>Assessment &amp; Visa Prep Pack</strong> (Role questions + GCC visa &amp; notice-period interview answers).</li>
+                <li><strong>Direct Portal Apply Link + 1 Free Revision</strong> within 30 days of unlock.</li>
+              </ul>
+            </div>
+
+            {packPreviewTarget.job.visa_feasibility_note && (
+              <div className="bg-blue-50 border border-blue-200 rounded-2xl p-3 text-xs text-blue-900">
+                <strong>Visa Feasibility ({profileSummary?.target_country || targetCountry.toUpperCase()}): </strong>
+                {packPreviewTarget.job.visa_feasibility_note}
+              </div>
+            )}
+
+            <div className="flex items-center justify-between gap-3 pt-2 border-t border-gray-100">
+              <div className="text-xs text-gray-600">
+                {isAdmin ? (
+                  <span className="font-bold text-emerald-700">Cost: 0 AED (Admin Mode)</span>
+                ) : (user?.free_unlocks_used ?? 0) === 0 ? (
+                  <span className="font-bold text-emerald-700">Cost: 0 AED (Your 1st Pack is Free)</span>
+                ) : hasSub ? (
+                  <span className="font-bold text-emerald-700">Cost: Included in Active Plan</span>
+                ) : vacancyCreditsLeft >= 10 ? (
+                  <span className="font-bold text-blue-700">Cost: 10 Wallet Credits (Balance: {vacancyCreditsLeft})</span>
+                ) : (
+                  <span className="font-bold text-amber-700">Cost: 10 AED (+ 1.50 AED gateway fee)</span>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPackPreviewTarget(null)}
+                  className="px-4 py-2 border border-gray-300 text-gray-700 hover:bg-gray-50 rounded-xl text-xs font-semibold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = packPreviewTarget;
+                    setPackPreviewTarget(null);
+                    if (target) handleGenerateApplication(target.job, target.cardIndex);
+                  }}
+                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-xs cursor-pointer"
+                >
+                  Confirm &amp; Generate Pack
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
 

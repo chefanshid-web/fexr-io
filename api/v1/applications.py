@@ -24,8 +24,8 @@ from sqlalchemy.orm import Session
 
 from api.deps import get_current_user, get_current_user_profile
 from bots.head_bot import HeadBot
-from bots.matcher_bot import MatcherBot, compute_ats_breakdown
-from bots.hunter_bot import search_jobs, search_jobs_for_user, resolve_job_apply_url
+from bots.matcher_bot import MatcherBot, compute_ats_breakdown, compute_truth_lock_diff
+from bots.hunter_bot import enrich_expat_job_listing, search_jobs, search_jobs_for_user, resolve_job_apply_url
 from bots.prep_bot import PrepBot
 from bots.network_bot import NetworkBot, draft_manager_intro, find_line_manager
 from config import settings
@@ -38,6 +38,7 @@ from database import SessionLocal, get_db
 from enums import ApplicationStatus, PaymentProvider, PlanType
 from models import JobApplication, Profile, UnlockTransaction, User
 from schemas import (
+    ApplicationReviseRequest,
     ApplicationStatusUpdateRequest,
     ApplicationUnlockRequest,
     ApplicationUnlockResponse,
@@ -63,7 +64,7 @@ from services.email_service import EmailService
 from services.pdf_service import generate_asset_pdf
 from services.docx_service import generate_cover_letter_docx, generate_cv_docx
 from services.payment_service import PaymentGateway, PRICING_TIERS
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 logger = logging.getLogger(__name__)
 
@@ -244,7 +245,7 @@ def list_applications(
 @router.get("/search", response_model=List[HunterJobItem])
 def search_jobs_endpoint(
     query: Optional[str] = None,
-    country: Optional[str] = "ae",
+    country: Optional[str] = None,
     linkedin_id: Optional[str] = None,
     company: Optional[str] = None,
     current_user: User = Depends(get_current_user),
@@ -253,14 +254,19 @@ def search_jobs_endpoint(
     """
     Bot 6 (Hunter): Searches live vacancies across LinkedIn, Bayt, Indeed, etc.
     Accepts an optional LinkedIn ID/URL to resolve role/skills automatically,
-    plus optional target company filter. Geo-fenced to GCC for regular users.
+    plus optional target company filter. Geo-fenced to GCC for regular users
+    and automatically filtered for expat eligibility.
     """
     is_admin = getattr(current_user, "is_admin", False) or getattr(current_user, "role", "") == "admin"
-    country_code = country or "ae"
     search_query = (query or "").strip()
 
     explicit_linkedin = (linkedin_id or "").strip()
     user_profile = db.query(Profile).filter(Profile.user_id == current_user.id).first()
+    country_code = (
+        country
+        or (getattr(user_profile, "target_country", None) if user_profile else None)
+        or "ae"
+    ).strip().lower()
 
     # 1. Explicit LinkedIn ID query parameter takes precedence over profile defaults
     if explicit_linkedin and not search_query:
@@ -288,6 +294,8 @@ def search_jobs_endpoint(
         country=country_code,
         company=company,
         skills=getattr(user_profile, "skills", None) if user_profile else None,
+        nationality=getattr(user_profile, "nationality", None) if user_profile else None,
+        visa_status=getattr(user_profile, "visa_status", None) if user_profile else None,
         is_admin=is_admin,
         mask_links=True,
         search_fn=search_jobs,
@@ -679,7 +687,6 @@ def generate_discovery_application(
     elif is_first_free:
         current_user.free_unlocks_used = 1
         is_free_unlock = True
-        credit_service.reward_referrer_on_first_unlock(db, current_user)
     elif not has_sub:
         credit_service.deduct_vacancy_credits(
             db=db,
@@ -747,6 +754,7 @@ def generate_discovery_application(
     db.refresh(current_user)
 
     # Synthesize all 4 assets synchronously and dispatch 5-attachment email bundle
+    prep_bot: Optional[PrepBot] = None
     try:
         prep_bot = PrepBot(db)
         prep_bot.generate_package(current_user, profile, application, language=payload.language)
@@ -767,15 +775,38 @@ def generate_discovery_application(
         if getattr(a, "is_current", True)
     ]
     cv_asset_obj = next((a for a in current_assets if getattr(a, "asset_type", "") == "cv"), None)
+    tailored_cv_str = (getattr(cv_asset_obj, "content_text", "") or "") if cv_asset_obj else ""
+    raw_cv_str = override.raw_cv_text if (override and override.raw_cv_text) else ""
     ats_breakdown = compute_ats_breakdown(
         profile=profile,
         job_title=payload.job_title,
         jd_text=jd_text,
         matched_skills=list(application.matched_skills or []),
         missing_skills=list(application.missing_skills or []),
-        tailored_cv_text=(getattr(cv_asset_obj, "content_text", "") or "") if cv_asset_obj else "",
-        raw_cv_text=(override.raw_cv_text if override and override.raw_cv_text else ""),
+        tailored_cv_text=tailored_cv_str,
+        raw_cv_text=raw_cv_str,
     )
+    truth_lock = compute_truth_lock_diff(
+        profile=profile,
+        job_title=payload.job_title,
+        jd_text=jd_text,
+        matched_skills=list(application.matched_skills or []),
+        missing_skills=list(application.missing_skills or []),
+        tailored_cv_text=tailored_cv_str,
+        raw_cv_text=raw_cv_str,
+    )
+    visa_feas = enrich_expat_job_listing(
+        {
+            "job_title": payload.job_title,
+            "job_description": jd_text,
+            "location": payload.location or "UAE",
+        },
+        candidate_role=payload.job_title,
+        candidate_skills=list(getattr(profile, "skills", None) or []),
+        visa_status=getattr(profile, "visa_status", None),
+        nationality=getattr(profile, "nationality", None),
+    ).get("visa_feasibility_note")
+
     if cv_asset_obj is not None and cv_asset_obj.ats_score != ats_breakdown["tailored_ats_score"]:
         cv_asset_obj.ats_score = ats_breakdown["tailored_ats_score"]
         db.commit()
@@ -804,9 +835,16 @@ def generate_discovery_application(
         baseline_ats_score=ats_breakdown["baseline_ats_score"],
         tailored_ats_score=ats_breakdown["tailored_ats_score"],
         matched_keywords=ats_breakdown["matched_keywords"],
+        added_keywords=truth_lock["added_keywords"],
+        diff_highlights=truth_lock["diff_highlights"],
         matched_skills=list(application.matched_skills or []),
         missing_skills=list(application.missing_skills or []),
         assets=assets_payload,
+        revision_count=int(getattr(application, "revision_count", 0) or 0),
+        revisions_remaining=max(0, 1 - int(getattr(application, "revision_count", 0) or 0)),
+        unlocked_at=application.unlocked_at,
+        visa_feasibility_note=visa_feas,
+        company_brief_cached=bool(getattr(prep_bot, "last_brief_cached", False)),
         line_manager=line_manager_payload,
         drafted_message=drafted_intro,
         followup_message=followup_intro,
@@ -1284,7 +1322,6 @@ def unlock_application_bundle(
         application.unlocked_at = datetime.now(timezone.utc)
         application.application_status = "unlocked"
         application.apply_url = apply_url
-        credit_service.reward_referrer_on_first_unlock(db, current_user)
         
         # Check if user requested manager add-on
         if payload.add_manager:
@@ -1724,6 +1761,171 @@ def update_application_pipeline_status(
     return application
 
 
+@router.post("/{application_id}/revise", response_model=DiscoveryGenerateResponse)
+def revise_application_bundle(
+    application_id: UUID,
+    payload: ApplicationReviseRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> DiscoveryGenerateResponse:
+    """
+    Regenerates an unlocked application bundle using the user's latest Profile/CV.
+    Policy: 1 free revision allowed within 30 days of unlocked_at; subsequent
+    revisions or revisions after 30 days cost 10 vacancy credits (or 402 payment).
+    """
+    is_admin = (
+        bool(getattr(current_user, "is_admin", False))
+        or bool(getattr(current_user, "is_superuser", False))
+        or getattr(current_user, "role", "") == "admin"
+    )
+    app_query = db.query(JobApplication).filter(JobApplication.id == application_id)
+    if not is_admin:
+        app_query = app_query.filter(JobApplication.user_id == current_user.id)
+    application = app_query.first()
+    if not application:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Application not found.")
+    if not application.is_unlocked and not is_admin:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unlock this application before requesting a revision.",
+        )
+
+    profile = db.query(Profile).filter(Profile.user_id == application.user_id).first()
+    if not profile:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Candidate profile not found. Complete onboarding before revising.",
+        )
+
+    unlocked_ref = application.unlocked_at or application.created_at or datetime.now(timezone.utc)
+    if unlocked_ref.tzinfo is None:
+        unlocked_ref = unlocked_ref.replace(tzinfo=timezone.utc)
+    within_30_days = (datetime.now(timezone.utc) - unlocked_ref) <= timedelta(days=30)
+    current_revisions = int(getattr(application, "revision_count", 0) or 0)
+    is_free_revision = is_admin or (within_30_days and current_revisions < 1)
+
+    if not is_free_revision:
+        if (current_user.vacancy_credits or 0) >= 10:
+            credit_service.deduct_vacancy_credits(
+                db=db,
+                user=current_user,
+                amount=10,
+                reason="revise_application_bundle",
+                reference_id=str(application.id),
+            )
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_402_PAYMENT_REQUIRED,
+                detail="Your 1 free 30-day revision has been used or expired. Top up 10 credits (10 AED) to regenerate this pack.",
+            )
+
+    application.revision_count = current_revisions + 1
+    lm_info = dict(application.line_manager_info) if isinstance(application.line_manager_info, dict) else {}
+    lm_info["document_language"] = payload.language
+    application.line_manager_info = lm_info
+    db.commit()
+    db.refresh(application)
+
+    prep_bot = PrepBot(db)
+    prep_bot.generate_package(current_user, profile, application, language=payload.language)
+
+    try:
+        head_bot = HeadBot(db)
+        head_bot.process_application_ready(application)
+    except Exception as exc:
+        logger.warning(f"Failed to dispatch revised package email for {application.id}: {exc}")
+
+    db.refresh(application)
+    db.refresh(current_user)
+
+    job = application.job_posting
+    job_title = (job.job_title if job else None) or "Target Role"
+    company_name = (job.company_name if job else None) or "Company"
+    jd_text = (job.description_text if job else None) or f"{job_title} at {company_name}"
+    location_text = (job.location if job else None) or getattr(profile, "current_location", None) or "UAE"
+
+    current_assets = [
+        a for a in (application.assets or [])
+        if getattr(a, "is_current", True)
+    ]
+    cv_asset_obj = next((a for a in current_assets if getattr(a, "asset_type", "") == "cv"), None)
+    tailored_cv_str = (getattr(cv_asset_obj, "content_text", "") or "") if cv_asset_obj else ""
+    ats_breakdown = compute_ats_breakdown(
+        profile=profile,
+        job_title=job_title,
+        jd_text=jd_text,
+        matched_skills=list(application.matched_skills or []),
+        missing_skills=list(application.missing_skills or []),
+        tailored_cv_text=tailored_cv_str,
+    )
+    truth_lock = compute_truth_lock_diff(
+        profile=profile,
+        job_title=job_title,
+        jd_text=jd_text,
+        matched_skills=list(application.matched_skills or []),
+        missing_skills=list(application.missing_skills or []),
+        tailored_cv_text=tailored_cv_str,
+    )
+    visa_feas = enrich_expat_job_listing(
+        {
+            "job_title": job_title,
+            "job_description": jd_text,
+            "location": location_text,
+        },
+        candidate_role=job_title,
+        candidate_skills=list(getattr(profile, "skills", None) or []),
+        visa_status=getattr(profile, "visa_status", None),
+        nationality=getattr(profile, "nationality", None),
+    ).get("visa_feasibility_note")
+
+    if cv_asset_obj is not None and cv_asset_obj.ats_score != ats_breakdown["tailored_ats_score"]:
+        cv_asset_obj.ats_score = ats_breakdown["tailored_ats_score"]
+        db.commit()
+        db.refresh(application)
+        current_assets = [
+            a for a in (application.assets or [])
+            if getattr(a, "is_current", True)
+        ]
+
+    assets_payload = [PreparedAssetResponse.model_validate(a) for a in current_assets]
+    new_rev_count = int(getattr(application, "revision_count", 0) or 0)
+
+    return DiscoveryGenerateResponse(
+        application_id=str(application.id),
+        status=application.status.value if hasattr(application.status, "value") else str(application.status),
+        is_unlocked=True,
+        is_free=is_free_revision,
+        free_unlocks_used=current_user.free_unlocks_used or 0,
+        application_status=application.application_status or "unlocked",
+        applied_at=application.applied_at,
+        language=payload.language,
+        apply_url=application.apply_url or (job.source_url if job else None),
+        has_manager_addon=bool(application.has_manager_addon),
+        payment_required=False,
+        wallet_balance=current_user.vacancy_credits or 0,
+        fit_score=ats_breakdown["tailored_ats_score"] or application.fit_score or 92,
+        baseline_ats_score=ats_breakdown["baseline_ats_score"],
+        tailored_ats_score=ats_breakdown["tailored_ats_score"],
+        matched_keywords=ats_breakdown["matched_keywords"],
+        added_keywords=truth_lock["added_keywords"],
+        diff_highlights=truth_lock["diff_highlights"],
+        matched_skills=list(application.matched_skills or []),
+        missing_skills=list(application.missing_skills or []),
+        assets=assets_payload,
+        revision_count=new_rev_count,
+        revisions_remaining=max(0, 1 - new_rev_count),
+        unlocked_at=application.unlocked_at,
+        visa_feasibility_note=visa_feas,
+        company_brief_cached=bool(getattr(prep_bot, "last_brief_cached", False)),
+        delivery_email=current_user.email,
+        message=(
+            f"Free 30-day revision complete (revision {new_rev_count} of 1). Updated white-label pack emailed to you."
+            if is_free_revision
+            else "Revised white-label pack generated using 10 wallet credits and emailed to you."
+        ),
+    )
+
+
 @router.post("/{application_id}/email", status_code=status.HTTP_200_OK)
 def email_application_package(
     application_id: UUID,
@@ -1823,7 +2025,7 @@ def mark_outreach_sent_endpoint(
     Marks the job application outreach as sent and logs the timestamp.
     Updates application.status to OUTREACH_SENT and records outreach_sent_at in line_manager_info.
     """
-    from datetime import datetime, timezone
+    from datetime import datetime, timedelta, timezone
 
     is_admin = getattr(current_user, "is_admin", False) or getattr(current_user, "is_superuser", False)
     app_query = db.query(JobApplication).filter(JobApplication.id == application_id)

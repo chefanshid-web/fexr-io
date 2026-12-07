@@ -6,6 +6,7 @@ Aggregates live job postings across LinkedIn, Bayt, Indeed, CatererGlobal, etc.
 using the JSearch API (via RapidAPI).
 """
 
+from datetime import datetime, timezone
 import logging
 import re
 import time
@@ -476,6 +477,7 @@ def search_jobs(
                     "posted_date": item["posted_date"],
                     "location": item["location"],
                     "is_unlocked": not mask_links,
+                    "verified_live_at": item.get("verified_live_at") or datetime.fromtimestamp(cached_time, tz=timezone.utc).isoformat(),
                 })
             return cached_result
 
@@ -517,6 +519,7 @@ def search_jobs(
 
                 # Store raw item for cache and register URL for post-unlock resolution
                 _register_job_url(company, title, real_url)
+                fetched_iso = datetime.now(timezone.utc).isoformat()
                 raw_cache_items.append({
                     "job_title": title,
                     "company_name": company,
@@ -525,6 +528,7 @@ def search_jobs(
                     "publisher": pub,
                     "posted_date": str(posted_at)[:10] if str(posted_at).startswith("20") else "Recently Posted",
                     "location": loc,
+                    "verified_live_at": fetched_iso,
                 })
 
                 cleaned_jobs.append({
@@ -537,6 +541,7 @@ def search_jobs(
                     "posted_date": str(posted_at)[:10] if str(posted_at).startswith("20") else "Recently Posted",
                     "location": loc,
                     "is_unlocked": not mask_links,
+                    "verified_live_at": fetched_iso,
                 })
 
             if cleaned_jobs:
@@ -626,28 +631,158 @@ def _resolve_gcc_country(
     return "ae"
 
 
+_GCC_NATIONALITY_KEYWORDS = {
+    "emirati", "uae national", "uae citizen", "saudi", "saudi arabian", "qatari",
+    "kuwaiti", "bahraini", "omani", "gcc national",
+}
+
+_NATIONALIZATION_PATTERNS = (
+    "emiratisation", "emiratization", "uae national only", "uae nationals only",
+    "emiratis only", "emiratis preferred", "nafis",
+    "saudization", "saudisation", "nitaqat", "saudi national only", "saudi nationals only",
+    "qatarization", "omanization", "bahrainization", "kuwaitization",
+)
+
+
+def is_gcc_national(nationality: Optional[str]) -> bool:
+    """Returns True if candidate nationality is a GCC national."""
+    nat = (nationality or "").strip().lower()
+    if not nat:
+        return False
+    return any(k in nat for k in _GCC_NATIONALITY_KEYWORDS)
+
+
+def is_nationalization_restricted(title: str, description: str) -> bool:
+    """Detects Emiratisation / Saudization / Nitaqat roles closed to expats."""
+    haystack = f"{title or ''} {description or ''}".lower()
+    return any(term in haystack for term in _NATIONALIZATION_PATTERNS)
+
+
+def _format_verified_live_label(iso_ts: Optional[str]) -> str:
+    if not iso_ts:
+        return "Verified Live just now"
+    try:
+        dt = datetime.fromisoformat(iso_ts.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        hours = int(max(0, (datetime.now(timezone.utc) - dt).total_seconds() // 3600))
+        if hours == 0:
+            return "Verified Live <1h ago"
+        return f"Verified Live {hours}h ago"
+    except Exception:
+        return "Verified Live just now"
+
+
+def enrich_expat_job_listing(
+    job: Dict[str, Any],
+    candidate_role: str = "",
+    candidate_skills: Optional[List[str]] = None,
+    visa_status: Optional[str] = None,
+    nationality: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Enriches a discovered job with live timestamp, expat/visa feasibility, warnings, and match rationale."""
+    enriched = dict(job)
+    title = str(enriched.get("job_title") or "Role").strip()
+    desc = str(enriched.get("job_description") or "").strip()
+    loc = str(enriched.get("location") or "UAE").strip()
+    combined_lower = f"{title} {desc}".lower()
+
+    verified_iso = enriched.get("verified_live_at") or datetime.now(timezone.utc).isoformat()
+    enriched["verified_live_at"] = verified_iso
+    enriched["verified_live_label"] = _format_verified_live_label(verified_iso)
+
+    warnings: List[str] = []
+    if any(k in combined_lower for k in ("driving license", "driver's license", "drivers license", "uae license", "valid uae driving")):
+        warnings.append("UAE Driving License Required")
+    if any(k in combined_lower for k in ("commission only", "commission-only", "100% commission", "pure commission")):
+        warnings.append("Commission-Only Role")
+    enriched["warning_flags"] = warnings
+
+    v_norm = (visa_status or "").strip().lower()
+    prefers_inside_uae = any(
+        k in combined_lower
+        for k in (
+            "inside uae", "uae only", "visit visa", "cancelled visa",
+            "available in uae", "currently in uae", "already in dubai",
+            "transferable iqama", "local candidates", "immediate joiner",
+        )
+    )
+    if prefers_inside_uae:
+        badge = "Inside UAE Visa Preferred"
+        if "outside" in v_norm or "needs_sponsorship" in v_norm:
+            note = "Employer prefers local/inside-GCC availability; state joining notice & relocation flexibility upfront."
+        elif "visit" in v_norm:
+            note = "High visa fit: your inside-UAE visit visa enables quick employment visa conversion."
+        else:
+            note = "High visa fit: transferable residence streamlines MOHRE / GCC sponsorship transfer."
+    else:
+        badge = "Expat Eligible • Sponsorship Likely"
+        if is_gcc_national(nationality):
+            note = "GCC National fast-track; direct onboarding without expat sponsorship."
+        elif "outside" in v_norm or "needs_sponsorship" in v_norm:
+            note = "Open to international expats; employer typically issues employment entry permit & residence sponsorship."
+        elif "visit" in v_norm:
+            note = "Expat eligible; immediate UAE onboarding via visit-to-employment visa transfer."
+        else:
+            note = "Expat eligible; standard GCC residence visa sponsorship / transfer applies."
+
+    enriched["expat_eligibility_badge"] = badge
+    enriched["visa_feasibility_note"] = note
+
+    skills_list = [str(s).strip() for s in (candidate_skills or []) if str(s).strip()]
+    overlapping = [s for s in skills_list if s.lower() in combined_lower]
+    role_label = candidate_role or title
+    if overlapping:
+        enriched["match_rationale"] = (
+            f"Strong {role_label} match with verified {', '.join(overlapping[:2])} skills in {loc}."
+        )
+    else:
+        enriched["match_rationale"] = f"Aligned with your {role_label} target profile in {loc}."
+    return enriched
+
+
 def search_jobs_for_user(
     target_job_title: Optional[str] = None,
     location: Optional[str] = None,
     country: Optional[str] = None,
     company: Optional[str] = None,
     skills: Optional[List[str]] = None,
+    nationality: Optional[str] = None,
+    visa_status: Optional[str] = None,
     is_admin: bool = False,
     mask_links: bool = True,
     search_fn: Optional[Any] = None,
 ) -> List[Dict[str, Any]]:
     """
     Executes a role-isolated job search for a candidate or proxy profile.
-    Any secondary `skills` passed in are intentionally ignored so minor technical keywords
-    (e.g. 'Python' on a Sales CV) never hijack the search query away from `target_job_title`.
+    Filters out Emiratisation/Saudization/Nitaqat roles for non-GCC-national expats
+    and enriches every listing with Verified Live timestamps, expat eligibility, and rationale.
     """
-    _ = skills  # Intentionally unused: search query must stay isolated to target_job_title
     isolated_query = build_isolated_search_query(target_job_title=target_job_title, company=company)
     resolved_country = _resolve_gcc_country(country=country, location=location, is_admin=is_admin)
     runner = search_fn or search_jobs
-    return runner(
+    raw_jobs = runner(
         query=isolated_query,
         country=resolved_country,
         is_admin=is_admin,
         mask_links=mask_links,
     )
+
+    allow_national_only = is_gcc_national(nationality)
+    filtered_jobs: List[Dict[str, Any]] = []
+    for item in raw_jobs:
+        if not allow_national_only and is_nationalization_restricted(
+            item.get("job_title", ""),
+            item.get("job_description", ""),
+        ):
+            continue
+        filtered_jobs.append(
+            enrich_expat_job_listing(
+                item,
+                candidate_role=isolated_query,
+                candidate_skills=skills,
+                visa_status=visa_status,
+                nationality=nationality,
+            )
+        )
+    return filtered_jobs

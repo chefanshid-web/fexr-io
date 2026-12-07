@@ -147,6 +147,9 @@ class CVParseResponse(BaseModel):
     current_location: Optional[str] = "Dubai, UAE"
     phone: Optional[str] = "+971 50 123 4567"
     linkedin_url: Optional[str] = None
+    nationality: Optional[str] = None
+    visa_status: Optional[str] = None
+    target_country: Optional[str] = "AE"
     skills: List[str] = []
     experience: Any = ""
     education: Any = ""
@@ -180,7 +183,8 @@ class ProfileIntake(BaseModel):
     linkedin_url: Optional[str] = Field(None, max_length=255)
     portfolio_url: Optional[str] = Field(None, max_length=255)
     target_countries: List[str] = Field(default_factory=list)
-    target_country: Optional[str] = None
+    target_country: Optional[str] = "AE"
+    nationality: Optional[str] = Field(None, max_length=100)
     visa_status: Optional[str] = Field(None, max_length=100)
     notice_period_days: Optional[int] = Field(None, ge=0, le=365)
     is_fresher: bool = False
@@ -211,6 +215,7 @@ class ProfileIntake(BaseModel):
         "target_company_type",
         "phone",
         "current_location",
+        "nationality",
         "visa_status",
         mode="before",
     )
@@ -231,7 +236,10 @@ class ProfileResponse(BaseModel):
     linkedin_url: Optional[str] = None
     portfolio_url: Optional[str] = None
     target_countries: List[str] = []
-    target_country: Optional[str] = None
+    target_country: Optional[str] = "AE"
+    nationality: Optional[str] = None
+    visa_status: Optional[str] = None
+    notice_period_days: Optional[int] = None
     target_job_title: Optional[str] = None
     target_company_type: Optional[str] = None
     target_industry: Optional[str] = None
@@ -290,6 +298,7 @@ class JobApplicationResponse(BaseModel):
     application_status: str = "unlocked"
     applied_at: Optional[datetime] = None
     followup_due: bool = False
+    revision_count: int = 0
     has_manager_addon: bool = False
     apply_url: Optional[str] = None
     job_posting: Optional[JobPostingSummary] = None
@@ -567,6 +576,12 @@ class HunterJobItem(BaseModel):
     posted_date: Optional[str] = "Recently Posted"
     location: Optional[str] = "United Arab Emirates"
     is_unlocked: bool = False
+    verified_live_at: Optional[str] = None
+    verified_live_label: Optional[str] = None
+    expat_eligibility_badge: Optional[str] = None
+    visa_feasibility_note: Optional[str] = None
+    warning_flags: List[str] = Field(default_factory=list)
+    match_rationale: Optional[str] = None
 
 
 # ==============================================================================
@@ -686,14 +701,31 @@ class DiscoveryGenerateResponse(BaseModel):
     baseline_ats_score: int = 0
     tailored_ats_score: int = 0
     matched_keywords: List[str] = Field(default_factory=list)
+    added_keywords: List[str] = Field(default_factory=list)
+    diff_highlights: List[str] = Field(default_factory=list)
     matched_skills: List[str] = Field(default_factory=list)
     missing_skills: List[str] = Field(default_factory=list)
     assets: List[PreparedAssetResponse] = Field(default_factory=list)
+    revision_count: int = 0
+    revisions_remaining: int = 1
+    unlocked_at: Optional[datetime] = None
+    visa_feasibility_note: Optional[str] = None
+    company_brief_cached: bool = False
     line_manager: Optional[dict[str, Any]] = None
     drafted_message: Optional[str] = None
     followup_message: Optional[str] = None
     delivery_email: Optional[str] = None
     message: str
+
+
+class ApplicationReviseRequest(BaseModel):
+    language: str = Field(default="en", description="Document language: en, ar, or bilingual")
+
+    @field_validator("language")
+    @classmethod
+    def validate_revise_language(cls, v: str) -> str:
+        cleaned = (v or "en").strip().lower()
+        return cleaned if cleaned in {"en", "ar", "bilingual"} else "en"
 class SimulatorQuestionItem(BaseModel):
     index: int
     category: str

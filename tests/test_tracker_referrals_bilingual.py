@@ -8,6 +8,7 @@ Comprehensive tests for the final 3 high-growth production features:
 """
 
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 import io
 from uuid import UUID
 import zipfile
@@ -15,8 +16,10 @@ from unittest.mock import patch
 
 import docx
 
-from models import CreditLedger, JobApplication, OTPCode, Profile, User
+from enums import PaymentProvider, PlanType
+from models import CreditLedger, JobApplication, OTPCode, PaymentTransaction, Profile, User
 from services.auth_service import create_access_token, get_password_hash
+from services.payment_service import PaymentGateway
 
 
 def test_pipeline_status_tracker_and_day3_followup_due(client, db_session, test_user, test_profile, auth_headers):
@@ -124,7 +127,7 @@ def test_viral_referral_loop_credits_referrer_once_on_first_free_unlock(client, 
     assert me_a_mid["referral_count"] == 1
     assert me_a_mid["vacancy_credits"] == initial_vac_credits
 
-    # Referred friend unlocks their 1st free job -> referrer earns +10 vacancy credits
+    # Referred friend claims their 1st FREE job -> Option A paid-only: referrer gets 0 credits yet
     unlock_b = client.post(
         "/api/v1/applications/generate",
         headers=headers_b,
@@ -139,17 +142,41 @@ def test_viral_referral_loop_credits_referrer_once_on_first_free_unlock(client, 
     assert unlock_b.json()["is_free"] is True
     assert unlock_b.json()["free_unlocks_used"] == 1
 
-    me_a_after = client.get("/api/v1/auth/me", headers=headers_a).json()
-    assert me_a_after["vacancy_credits"] == initial_vac_credits + 10
+    me_a_after_free = client.get("/api/v1/auth/me", headers=headers_a).json()
+    assert me_a_after_free["vacancy_credits"] == initial_vac_credits
 
-    # Idempotency: reward_referrer_on_first_unlock called again must NOT double-credit
-    from services.credit_service import reward_referrer_on_first_unlock
+    # Friend completes first confirmed paid AED >= 10 transaction -> referrer earns +10 credits once
     user_b = db_session.query(User).filter(User.email == "friend.sara@gmail.com").first()
     user_a = db_session.query(User).filter(User.email == "referrer.ali@gmail.com").first()
+    gateway = PaymentGateway(db_session)
+    checkout = gateway.create_checkout_session(
+        user=user_b,
+        provider=PaymentProvider.STRIPE,
+        plan_type=PlanType.STARTER,
+        amount=Decimal("25.00"),
+        credits=25,
+        currency="AED",
+        purchase_tier="tier_wallet_topup_25",
+    )
+    tx = db_session.query(PaymentTransaction).filter(PaymentTransaction.id == UUID(checkout["transaction_id"])).first()
+    assert tx is not None
+    assert gateway._fulfill_payment(
+        tx.provider_transaction_id,
+        str(user_b.id),
+        {"event": "checkout.session.completed"},
+        fallback_tx_id=str(tx.id),
+    ) is True
+
+    me_a_after_paid = client.get("/api/v1/auth/me", headers=headers_a).json()
+    assert me_a_after_paid["vacancy_credits"] == initial_vac_credits + 10
+
+    # Idempotency: calling reward helpers again must NOT double-credit
+    from services.credit_service import reward_referrer_on_first_paid_tx, reward_referrer_on_first_unlock
     assert reward_referrer_on_first_unlock(db_session, user_b) is False
+    assert reward_referrer_on_first_paid_tx(db_session, user_b, Decimal("25.00"), tx_id=str(tx.id)) is False
     ledger_rows = (
         db_session.query(CreditLedger)
-        .filter(CreditLedger.user_id == user_a.id, CreditLedger.reason == "referral_reward")
+        .filter(CreditLedger.user_id == user_a.id, CreditLedger.reason == "referral_paid_reward")
         .all()
     )
     assert len(ledger_rows) == 1
