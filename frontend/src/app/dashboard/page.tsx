@@ -1082,6 +1082,14 @@ export default function DashboardPage() {
                                 >
                                   View Full Package
                                 </button>
+                                <button
+                                  type="button"
+                                  onClick={() => router.push(`/simulator?application_id=${activeAppId}&autostart=1`)}
+                                  className="px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold inline-flex items-center gap-1.5 shadow-xs transition-all cursor-pointer"
+                                >
+                                  <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><line x1="12" x2="12" y1="19" y2="22" /></svg>
+                                  <span>Voice Mock Interview</span>
+                                </button>
                               </div>
 
                               <button
@@ -1258,12 +1266,22 @@ export default function DashboardPage() {
                               </div>
                             </div>
                           ) : app.status === "package_ready" || app.status === "outreach_sent" ? (
-                            <button
-                              onClick={() => viewDetail(app.id)}
-                              className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-md hover:scale-105 active:scale-95 transition-all flex items-center gap-1.5 cursor-pointer"
-                            >
-                              <span>📦</span> View Package
-                            </button>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => router.push(`/simulator?application_id=${app.id}&autostart=1`)}
+                                className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold shadow-md hover:scale-105 active:scale-95 transition-all inline-flex items-center gap-1.5 cursor-pointer"
+                              >
+                                <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><line x1="12" x2="12" y1="19" y2="22" /></svg>
+                                <span>Voice Mock Interview</span>
+                              </button>
+                              <button
+                                onClick={() => viewDetail(app.id)}
+                                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-md hover:scale-105 active:scale-95 transition-all flex items-center gap-1.5 cursor-pointer"
+                              >
+                                <span>View Package</span>
+                              </button>
+                            </div>
                           ) : (
                             <button
                               onClick={() => handlePrepare(app.id)}

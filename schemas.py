@@ -655,4 +655,81 @@ class DiscoveryGenerateResponse(BaseModel):
     followup_message: Optional[str] = None
     delivery_email: Optional[str] = None
     message: str
+class SimulatorQuestionItem(BaseModel):
+    index: int
+    category: str
+    question: str
 
+
+class SimulatorEvaluationItem(BaseModel):
+    question_index: int
+    question: str
+    answer_text: str
+    audio_duration_seconds: Optional[float] = None
+    score: int
+    strengths: List[str] = Field(default_factory=list)
+    improvement_tip: str
+    star_rewrite: str
+
+
+class SimulatorStartRequest(BaseModel):
+    application_id: Optional[uuid.UUID] = None
+    target_role: Optional[str] = Field(None, max_length=255)
+    company_name: Optional[str] = Field(None, max_length=255)
+    job_description: Optional[str] = None
+    difficulty: str = Field(default="executive", max_length=30)
+
+
+class SimulatorStartResponse(BaseModel):
+    session_id: str
+    application_id: Optional[str] = None
+    target_role: str
+    company_name: str
+    difficulty: str
+    total_questions: int = 5
+    current_question_number: int = 1
+    current_question: SimulatorQuestionItem
+    questions: List[SimulatorQuestionItem] = Field(default_factory=list)
+    status: str = "in_progress"
+
+
+class SimulatorAnswerRequest(BaseModel):
+    answer_text: str = Field(..., min_length=1, max_length=8000)
+    audio_duration_seconds: Optional[float] = Field(None, ge=0.0, le=3600.0)
+
+
+class SimulatorSummary(BaseModel):
+    overall_score: int
+    readiness_label: str
+    clarity_score: float
+    confidence_score: float
+    executive_summary: str
+    evaluations: List[SimulatorEvaluationItem] = Field(default_factory=list)
+
+
+class SimulatorAnswerResponse(BaseModel):
+    session_id: str
+    question_index: int
+    evaluation: SimulatorEvaluationItem
+    is_completed: bool
+    total_questions: int = 5
+    current_question_number: int
+    next_question: Optional[SimulatorQuestionItem] = None
+    overall_score: Optional[int] = None
+    summary: Optional[SimulatorSummary] = None
+
+
+class SimulatorSessionResponse(BaseModel):
+    session_id: str
+    application_id: Optional[str] = None
+    target_role: str
+    company_name: str
+    difficulty: str
+    status: str
+    total_questions: int
+    current_question_number: int
+    current_question: Optional[SimulatorQuestionItem] = None
+    questions: List[SimulatorQuestionItem] = Field(default_factory=list)
+    evaluations: List[SimulatorEvaluationItem] = Field(default_factory=list)
+    overall_score: Optional[int] = None
+    summary: Optional[SimulatorSummary] = None

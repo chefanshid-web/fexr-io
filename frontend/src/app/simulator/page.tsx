@@ -1,9 +1,9 @@
 // frontend/src/app/simulator/page.tsx
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import Logo from "@/components/Logo";
 import { api, JobApplication, UserResponse } from "@/lib/api";
 
@@ -11,57 +11,75 @@ interface Scenario {
   id: string;
   title: string;
   department: string;
-  difficulty: "Medium" | "Hard" | "Extreme";
+  difficulty: "medium" | "hard" | "executive";
   description: string;
   targetRole: string;
+  companyName: string;
   durationMins: number;
 }
 
 const DEFAULT_SCENARIOS: Scenario[] = [
   {
-    id: "cloud-incident",
-    title: "E-Commerce Peak Traffic Cloud Triage",
-    department: "Cloud, Software & DevOps",
-    difficulty: "Extreme",
-    description: "A 150k TPS flash sale causes checkout backpressure and database thread exhaustion. Walk the CTO through real-time remediation.",
-    targetRole: "Staff Software / Cloud Architect",
-    durationMins: 7,
-  },
-  {
     id: "enterprise-sales",
-    title: "Enterprise B2B Price Negotiation",
+    title: "Enterprise B2B Revenue & Margin Defense",
     department: "Sales & Commercial",
-    difficulty: "Extreme",
-    description: "A major Saudi government conglomerate demands a 35% discount during procurement review. Defend your margin and structure value-based terms.",
-    targetRole: "Senior Sales Manager / VP",
+    difficulty: "executive",
+    description:
+      "A major UAE/KSA enterprise prospect demands a 35% discount during procurement review. Defend value, protect margins, and structure a winning close.",
+    targetRole: "Sales Executive",
+    companyName: "Majid Al Futtaim",
     durationMins: 6,
   },
   {
+    id: "cloud-incident",
+    title: "Peak Traffic Cloud & API Resilience",
+    department: "Software, Cloud & AI",
+    difficulty: "executive",
+    description:
+      "A 150k TPS flash sale triggers checkout backpressure and DB pool exhaustion. Walk the hiring VP through live triage, rollback, and SLA recovery.",
+    targetRole: "Senior Software Engineer",
+    companyName: "Careem",
+    durationMins: 7,
+  },
+  {
     id: "gcc-tax-audit",
-    title: "ZATCA E-Invoicing & VAT Compliance",
-    department: "Finance & Accounting",
-    difficulty: "Medium",
-    description: "Demonstrate Phase 2 ZATCA integration compliance, XML cryptographic stamping, and cross-border GCC remittance handling.",
-    targetRole: "Senior Accountant / Finance Lead",
-    durationMins: 4,
+    title: "UAE Corporate Tax & ZATCA Compliance",
+    department: "Finance & Audit",
+    difficulty: "medium",
+    description:
+      "Demonstrate IFRS governance, Phase 2 ZATCA cryptographic e-invoicing readiness, and clean statutory audit controls across GCC entities.",
+    targetRole: "Senior Accountant",
+    companyName: "Emirates NBD",
+    durationMins: 5,
   },
   {
     id: "project-safety-audit",
-    title: "Clinical, HSE & Regulatory Compliance Review",
-    department: "Healthcare, Engineering & Operations",
-    difficulty: "Hard",
-    description: "Defend operational QA/QC protocols, regulatory documentation, and incident escalation readiness before a senior GCC compliance panel.",
-    targetRole: "Operations / Engineering / Clinical Lead",
+    title: "GCC Operations, HSE & Stakeholder Alignment",
+    department: "Operations, Healthcare & Engineering",
+    difficulty: "hard",
+    description:
+      "Defend QA/QC governance, regulatory compliance, and cross-functional escalation readiness before a senior GCC leadership panel.",
+    targetRole: "Operations Manager",
+    companyName: "DP World",
     durationMins: 5,
   },
 ];
 
-export default function SimulatorHubPage() {
+function SimulatorHubContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const queryAppId = searchParams.get("application_id") || "";
+  const autoStart = searchParams.get("autostart") === "1";
+
   const [user, setUser] = useState<UserResponse | null>(null);
   const [applications, setApplications] = useState<JobApplication[]>([]);
+  const [selectedAppId, setSelectedAppId] = useState<string>(queryAppId);
+  const [customRole, setCustomRole] = useState("");
+  const [customCompany, setCustomCompany] = useState("");
+  const [difficulty, setDifficulty] = useState<"medium" | "hard" | "executive">("executive");
   const [loading, setLoading] = useState(true);
-  const [selectedAppId, setSelectedAppId] = useState<string>("");
+  const [starting, setStarting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState("");
 
   useEffect(() => {
     if (!api.isAuthenticated()) {
@@ -69,168 +87,304 @@ export default function SimulatorHubPage() {
       return;
     }
 
-    async function loadData() {
+    let cancelled = false;
+
+    async function init() {
       try {
         const [me, apps] = await Promise.all([api.getMe(), api.listApplications()]);
+        if (cancelled) return;
         setUser(me);
         setApplications(apps);
-        if (apps.length > 0) {
-          setSelectedAppId(apps[0].id);
+
+        const initialApp = queryAppId || apps[0]?.id || "";
+        setSelectedAppId(initialApp);
+
+        if (autoStart && queryAppId) {
+          setStarting(true);
+          const session = await api.startVoiceSimulator({
+            application_id: queryAppId,
+            difficulty: "executive",
+          });
+          if (!cancelled) {
+            router.replace(`/simulator/chat/${session.session_id}`);
+          }
+          return;
         }
       } catch (err) {
-        console.error("Failed to load simulator data:", err);
+        if (!cancelled) {
+          setErrorMsg(err instanceof Error ? err.message : "Failed to load simulator workspace.");
+        }
       } finally {
-        setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+        }
       }
     }
 
-    loadData();
-  }, [router]);
+    init();
+    return () => {
+      cancelled = true;
+    };
+  }, [router, queryAppId, autoStart]);
 
-  // Voice Token Health calculation (e.g. 8 mins remaining)
-  const credits = user?.credits || 0;
-  const arabicVoiceMins = Math.min(15, credits * 3 + 2);
-  const isBatteryLow = arabicVoiceMins < 4;
-
-  const handleStart = (scenarioId: string) => {
-    const targetId = selectedAppId || applications[0]?.id || scenarioId;
-    router.push(`/simulator/chat/${targetId}?scenario=${scenarioId}`);
+  const handleLaunchForApplication = async () => {
+    if (!selectedAppId || starting) return;
+    setErrorMsg("");
+    setStarting(true);
+    try {
+      const session = await api.startVoiceSimulator({
+        application_id: selectedAppId,
+        difficulty,
+      });
+      router.push(`/simulator/chat/${session.session_id}`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Unable to start voice interview session.");
+      setStarting(false);
+    }
   };
 
+  const handleLaunchCustomOrScenario = async (role: string, company: string, desc?: string) => {
+    if (!role.trim() || starting) return;
+    setErrorMsg("");
+    setStarting(true);
+    try {
+      const session = await api.startVoiceSimulator({
+        target_role: role.trim(),
+        company_name: company.trim() || "Leading GCC Enterprise",
+        job_description: desc || "",
+        difficulty,
+      });
+      router.push(`/simulator/chat/${session.session_id}`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Unable to start voice interview session.");
+      setStarting(false);
+    }
+  };
+
+  const credits = user?.credits || 0;
+  const unlockedApps = applications.filter((a) => a.is_unlocked || a.status === "package_ready" || a.status === "outreach_sent");
+  const selectableApps = unlockedApps.length > 0 ? unlockedApps : applications;
+
+  if (starting && autoStart) {
+    return (
+      <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col items-center justify-center p-6 space-y-4">
+        <div className="w-12 h-12 rounded-2xl bg-blue-600/20 border border-blue-500/40 flex items-center justify-center">
+          <span className="w-5 h-5 border-2 border-blue-400 border-t-transparent rounded-full animate-spin" />
+        </div>
+        <div className="text-center space-y-1">
+          <h1 className="text-base font-bold text-white">Preparing Your Voice Interview Room...</h1>
+          <p className="text-xs text-slate-400">
+            Generating 5 UAE/GCC interview questions tailored to your job description and CV.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="min-h-screen bg-gray-50 text-gray-900 pb-16">
-      {/* Top Header */}
-      <header className="bg-white border-b border-gray-200 sticky top-0 z-20">
-        <div className="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between">
+    <div className="min-h-screen bg-slate-950 text-slate-100 pb-16">
+      {/* Top Navigation */}
+      <header className="bg-slate-900/90 border-b border-slate-800 sticky top-0 z-20 backdrop-blur-md">
+        <div className="max-w-6xl mx-auto px-4 py-3.5 flex items-center justify-between">
           <div className="flex items-center gap-3">
             <Link href="/dashboard" className="flex items-center hover:opacity-95 transition-opacity">
-              <Logo size="md" />
+              <Logo size="md" variant="light" />
             </Link>
-            <span className="text-xs bg-indigo-50 text-indigo-700 px-2.5 py-0.5 rounded-full font-semibold border border-indigo-100">
-              🎙️ Simulator Hub
+            <span className="text-[11px] bg-blue-950/80 text-blue-300 px-2.5 py-0.5 rounded-full font-bold border border-blue-800/80 inline-flex items-center gap-1.5">
+              <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+                <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                <line x1="12" x2="12" y1="19" y2="22" />
+              </svg>
+              Voice Mock Interview
             </span>
           </div>
 
           <div className="flex items-center gap-4">
+            <span className="hidden sm:inline text-[11px] text-emerald-400 font-semibold bg-emerald-950/60 border border-emerald-800/80 px-2.5 py-0.5 rounded-full">
+              100% Free Native Voice Practice ({credits} credits preserved)
+            </span>
             <Link
               href="/dashboard"
-              className="text-xs font-semibold text-gray-600 hover:text-gray-900 transition-colors"
+              className="text-xs font-semibold text-slate-300 hover:text-white transition-colors"
             >
-              ← Back to Dashboard
+              &larr; Back to Dashboard
             </Link>
           </div>
         </div>
       </header>
 
       <main className="max-w-6xl mx-auto px-4 py-8 space-y-8">
-        {/* Token Health Battery Bar */}
-        <section className="bg-white p-6 rounded-2xl border border-gray-200 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-bold uppercase tracking-wider text-gray-500">Token Health Bar</span>
-              <span className="text-[10px] bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full font-bold">
-                English: Unlimited Free
+        {errorMsg && (
+          <div
+            role="alert"
+            className="bg-rose-950/60 border border-rose-800 text-rose-200 px-4 py-3 rounded-2xl text-xs flex justify-between items-center"
+          >
+            <span>{errorMsg}</span>
+            <button type="button" onClick={() => setErrorMsg("")} className="font-bold ms-3 text-rose-300 cursor-pointer">
+              ×
+            </button>
+          </div>
+        )}
+
+        {/* Hero Launchpad: Job-Linked or Standalone Voice Interview */}
+        <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          {/* Card 1: Practice for an Unlocked / Analyzed Job */}
+          <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-4 shadow-xl">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400 bg-emerald-950/80 border border-emerald-800/80 px-2.5 py-0.5 rounded-full">
+                Tailored to Your Unlocked Job
               </span>
+              <span className="text-[11px] text-slate-400">5 Spoken Questions + STAR Coaching</span>
             </div>
-            <h2 className="text-sm font-bold text-gray-900">
-              Arabic Voice Token Quota: {arabicVoiceMins} mins
-            </h2>
-            <p className="text-xs text-gray-500">
-              Live browser voice recognition is 100% free. High-precision Arabic phonetic synthesis utilizes quota.
-            </p>
+
+            <div>
+              <h1 className="text-lg font-extrabold text-white">Practice for an Active Application</h1>
+              <p className="text-xs text-slate-400 mt-1">
+                AI Recruiter reads each role-specific UAE/GCC question aloud. Speak your answer via microphone and receive instant STAR scoring &amp; model rewrites.
+              </p>
+            </div>
+
+            {loading ? (
+              <div className="text-xs text-slate-400 py-4">Loading your job applications...</div>
+            ) : selectableApps.length > 0 ? (
+              <div className="space-y-3">
+                <select
+                  value={selectedAppId}
+                  onChange={(e) => setSelectedAppId(e.target.value)}
+                  className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-xs font-semibold text-slate-100 outline-none focus:border-blue-500"
+                >
+                  {selectableApps.map((app) => (
+                    <option key={app.id} value={app.id}>
+                      {app.job_posting?.job_title || "Role"} at {app.job_posting?.company_name || "Company"} ({app.fit_score}% ATS)
+                    </option>
+                  ))}
+                </select>
+
+                <div className="flex items-center gap-2">
+                  {(["medium", "hard", "executive"] as const).map((lvl) => (
+                    <button
+                      key={lvl}
+                      type="button"
+                      onClick={() => setDifficulty(lvl)}
+                      className={`px-3 py-1.5 rounded-xl text-[11px] font-bold capitalize border transition-all cursor-pointer ${
+                        difficulty === lvl
+                          ? "bg-blue-600 text-white border-blue-500"
+                          : "bg-slate-950 text-slate-400 border-slate-800 hover:text-white"
+                      }`}
+                    >
+                      {lvl} Panel
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleLaunchForApplication}
+                  disabled={!selectedAppId || starting}
+                  className="w-full py-3 btn-primary rounded-xl text-xs font-bold text-white flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                >
+                  <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                    <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+                    <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                    <line x1="12" x2="12" y1="19" y2="22" />
+                  </svg>
+                  <span>{starting ? "Launching Voice Room..." : "Start Voice Mock Interview"}</span>
+                </button>
+              </div>
+            ) : (
+              <div className="bg-slate-950/70 border border-slate-800 rounded-2xl p-4 text-xs text-slate-400">
+                No analyzed applications found yet. Unlock any job on your{" "}
+                <Link href="/dashboard" className="text-blue-400 hover:underline font-semibold">
+                  Dashboard
+                </Link>{" "}
+                or start a standalone role interview on the right.
+              </div>
+            )}
           </div>
 
-          {/* Visual Battery Bar */}
-          <div className="w-full sm:w-64 space-y-1.5">
-            <div className="flex justify-between text-[11px] font-bold">
-              <span className={isBatteryLow ? "text-red-600" : "text-emerald-700"}>
-                {arabicVoiceMins} mins remaining
+          {/* Card 2: Standalone Role Practice */}
+          <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-4 shadow-xl">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-blue-400 bg-blue-950/80 border border-blue-800/80 px-2.5 py-0.5 rounded-full">
+                Custom Role Practice
               </span>
-              <span className="text-gray-400">Max 15m</span>
+              <span className="text-[11px] text-slate-400">Browser Speech STT + TTS</span>
             </div>
-            <div className="w-full h-3.5 bg-gray-100 rounded-full overflow-hidden p-0.5 border border-gray-200">
-              <div
-                style={{ width: `${Math.min(100, (arabicVoiceMins / 15) * 100)}%` }}
-                className={`h-full rounded-full transition-all duration-500 ${
-                  isBatteryLow ? "bg-red-500 animate-pulse" : "bg-emerald-500"
-                }`}
+
+            <div>
+              <h2 className="text-lg font-extrabold text-white">Practice Any Target UAE/GCC Role</h2>
+              <p className="text-xs text-slate-400 mt-1">
+                Enter any target role and employer to generate a fresh 5-question spoken panel tailored to your CV profile.
+              </p>
+            </div>
+
+            <div className="space-y-3">
+              <input
+                type="text"
+                value={customRole}
+                onChange={(e) => setCustomRole(e.target.value)}
+                placeholder="Target Role (e.g., Sales Executive, Senior Accountant, Registered Nurse)"
+                className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-xs text-slate-100 placeholder-slate-500 outline-none focus:border-blue-500"
               />
+              <input
+                type="text"
+                value={customCompany}
+                onChange={(e) => setCustomCompany(e.target.value)}
+                placeholder="Target Employer (optional, e.g., Majid Al Futtaim, Careem, Emirates NBD)"
+                className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-xs text-slate-100 placeholder-slate-500 outline-none focus:border-blue-500"
+              />
+              <button
+                type="button"
+                onClick={() => handleLaunchCustomOrScenario(customRole, customCompany)}
+                disabled={!customRole.trim() || starting}
+                className="w-full py-3 bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-500 text-white rounded-xl text-xs font-bold transition-all cursor-pointer"
+              >
+                {starting ? "Generating Questions..." : "Launch Custom Voice Session"}
+              </button>
             </div>
           </div>
         </section>
 
-        {/* Application Selector (if candidate has analyzed jobs) */}
-        {applications.length > 0 && (
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-blue-50/60 border border-blue-100 p-4 rounded-xl">
-            <div className="text-xs">
-              <span className="font-bold text-blue-900 block">Link to Candidate Application:</span>
-              <span className="text-blue-700">The AI will customize scenario questions using your analyzed ATS job description.</span>
-            </div>
-            <select
-              value={selectedAppId}
-              onChange={(e) => setSelectedAppId(e.target.value)}
-              className="px-3 py-1.5 bg-white border border-blue-200 rounded-lg text-xs font-semibold text-gray-800 outline-none focus:ring-2 focus:ring-blue-600 cursor-pointer"
-            >
-              {applications.map((app) => (
-                <option key={app.id} value={app.id}>
-                  {app.job_posting?.job_title} at {app.job_posting?.company_name} ({app.fit_score}% Fit)
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-
-        {/* Staggered Scenario Cards Grid */}
+        {/* Quick-Launch GCC Industry Scenarios */}
         <section className="space-y-4">
           <div>
-            <h2 className="text-base font-bold text-gray-900">GCC High-Stakes Interview Scenarios</h2>
-            <p className="text-xs text-gray-500 mt-0.5">
-              Select an industry simulation below. Read questions on screen, speak answers into the mic, and face live challenges.
+            <h2 className="text-base font-bold text-white">UAE &amp; GCC Executive Scenario Presets</h2>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Zero paid voice APIs required. Speak naturally into your phone or laptop mic, or type if you are in a noisy space.
             </p>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {DEFAULT_SCENARIOS.map((sc, idx) => (
+            {DEFAULT_SCENARIOS.map((sc) => (
               <div
                 key={sc.id}
-                style={{ animationDelay: `${idx * 100}ms` }}
-                className="bg-white rounded-2xl p-6 border border-gray-200 shadow-sm hover:border-blue-500 hover:shadow-md transition-all duration-200 flex flex-col justify-between space-y-4 hover:scale-102 group animate-in fade-in slide-in-from-bottom-4"
+                className="bg-slate-900 rounded-2xl p-6 border border-slate-800 hover:border-blue-500/60 transition-all flex flex-col justify-between space-y-4"
               >
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-blue-600 bg-blue-50 px-2 py-0.5 rounded border border-blue-100">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-blue-300 bg-blue-950/70 px-2.5 py-0.5 rounded border border-blue-800/70">
                       {sc.department}
                     </span>
-                    <span
-                      className={`text-[10px] font-bold px-2 py-0.5 rounded uppercase ${
-                        sc.difficulty === "Extreme"
-                          ? "bg-red-100 text-red-800"
-                          : sc.difficulty === "Hard"
-                          ? "bg-amber-100 text-amber-800"
-                          : "bg-green-100 text-green-800"
-                      }`}
-                    >
+                    <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-slate-800 text-slate-300">
                       {sc.difficulty}
                     </span>
                   </div>
-
-                  <h3 className="text-base font-bold text-gray-900 group-hover:text-blue-600 transition-colors">
-                    {sc.title}
-                  </h3>
-                  <p className="text-xs text-gray-600 leading-relaxed font-sans">
-                    {sc.description}
-                  </p>
+                  <h3 className="text-base font-bold text-white">{sc.title}</h3>
+                  <p className="text-xs text-slate-400 leading-relaxed">{sc.description}</p>
                 </div>
 
-                <div className="pt-3 border-t border-gray-100 flex items-center justify-between">
-                  <span className="text-[11px] text-gray-500">
-                    ⏱️ ~{sc.durationMins} mins • {sc.targetRole}
+                <div className="pt-3 border-t border-slate-800 flex items-center justify-between">
+                  <span className="text-[11px] text-slate-400">
+                    ~{sc.durationMins} mins • {sc.targetRole} ({sc.companyName})
                   </span>
                   <button
-                    onClick={() => handleStart(sc.id)}
-                    className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-sm hover:scale-105 active:scale-95 transition-all flex items-center gap-1.5 cursor-pointer"
+                    type="button"
+                    disabled={starting}
+                    onClick={() => handleLaunchCustomOrScenario(sc.targetRole, sc.companyName, sc.description)}
+                    className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold transition-all cursor-pointer disabled:opacity-60"
                   >
-                    <span>⚡</span> Start Simulation
+                    Start Voice Session
                   </button>
                 </div>
               </div>
@@ -242,3 +396,16 @@ export default function SimulatorHubPage() {
   );
 }
 
+export default function SimulatorHubPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen bg-slate-950 flex items-center justify-center text-xs text-slate-400">
+          Loading Voice Simulator...
+        </div>
+      }
+    >
+      <SimulatorHubContent />
+    </Suspense>
+  );
+}

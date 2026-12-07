@@ -429,3 +429,205 @@ class PrepBot:
         self.db.commit()
         return asset
 
+    def generate_voice_interview_questions(
+        self,
+        role: str,
+        company: str,
+        jd_text: str = "",
+        cv_summary: str = "",
+        skills: Optional[list[str]] = None,
+        difficulty: str = "executive",
+    ) -> list[dict[str, Any]]:
+        """
+        Generates 5 realistic, UAE/GCC role-specific interview questions covering
+        behavioral, situational, role-specific skills, GCC market execution, and impact.
+        """
+        clean_role = (role or "Target Role").strip()
+        clean_company = (company or "GCC Employer").strip()
+        skills_list = [str(s).strip() for s in (skills or []) if str(s).strip()]
+        top_skill = skills_list[0] if skills_list else clean_role
+
+        prompt = (
+            f"You are an executive UAE/GCC hiring director interviewing a candidate for {clean_role} at {clean_company} "
+            f"(difficulty: {difficulty}).\n"
+            f"Job Description:\n{(jd_text or '')[:1800]}\n\n"
+            f"Candidate CV / Profile Summary:\n{(cv_summary or '')[:1200]}\n"
+            f"Candidate Skills: {', '.join(skills_list[:8])}\n\n"
+            f"Generate EXACTLY 5 spoken-interview questions tailored to this exact role, company, and UAE/GCC context.\n"
+            f"Each question must be natural to read aloud (1-2 sentences, conversational, no markdown/bullets).\n"
+            f"Return STRICT JSON array of 5 objects:\n"
+            f'[{{"index": 1, "category": "behavioral", "question": "..."}}, '
+            f'{{"index": 2, "category": "situational", "question": "..."}}, '
+            f'{{"index": 3, "category": "role_specific", "question": "..."}}, '
+            f'{{"index": 4, "category": "gcc_market", "question": "..."}}, '
+            f'{{"index": 5, "category": "leadership_impact", "question": "..."}}]'
+        )
+        raw_text = self._call_llm(prompt)
+        clean_json = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text or "", flags=re.MULTILINE).strip()
+        try:
+            parsed = json.loads(clean_json) if clean_json else None
+            if isinstance(parsed, list) and len(parsed) >= 5:
+                normalized: list[dict[str, Any]] = []
+                default_cats = ["behavioral", "situational", "role_specific", "gcc_market", "leadership_impact"]
+                for idx in range(5):
+                    item = parsed[idx] if isinstance(parsed[idx], dict) else {}
+                    q_text = str(item.get("question") or "").strip()
+                    if q_text:
+                        normalized.append({
+                            "index": idx + 1,
+                            "category": str(item.get("category") or default_cats[idx]),
+                            "question": q_text,
+                        })
+                if len(normalized) == 5:
+                    return normalized
+        except Exception as exc:
+            logger.warning(f"Voice interview question JSON parse fallback for {clean_role}: {exc}")
+
+        return [
+            {
+                "index": 1,
+                "category": "behavioral",
+                "question": (
+                    f"Tell me about the highest-impact project or initiative from your background that best prepares you "
+                    f"to step in as {clean_role} at {clean_company}, and quantify the outcome."
+                ),
+            },
+            {
+                "index": 2,
+                "category": "situational",
+                "question": (
+                    f"Imagine in your first 30 days as {clean_role} at {clean_company}, a critical stakeholder or client "
+                    f"pushes back on your approach. How would you align the team and protect delivery?"
+                ),
+            },
+            {
+                "index": 3,
+                "category": "role_specific",
+                "question": (
+                    f"Looking at our core requirements around {top_skill}, walk me step-by-step through how you apply it "
+                    f"in daily execution to hit measurable KPIs."
+                ),
+            },
+            {
+                "index": 4,
+                "category": "gcc_market",
+                "question": (
+                    f"Operating in the UAE and wider GCC requires fast turnaround across multicultural teams and strict "
+                    f"quality benchmarks. How do you maintain speed without compromising governance?"
+                ),
+            },
+            {
+                "index": 5,
+                "category": "leadership_impact",
+                "question": (
+                    f"If {clean_company} hires you as {clean_role} this quarter, what specific 90-day win would make you "
+                    f"our strongest performer in the first year?"
+                ),
+            },
+        ]
+
+    def evaluate_voice_interview_answer(
+        self,
+        role: str,
+        company: str,
+        question: str,
+        answer_text: str,
+        jd_text: str = "",
+        cv_summary: str = "",
+    ) -> dict[str, Any]:
+        """
+        Evaluates a spoken candidate answer using Gemini (with deterministic STAR rubric fallback),
+        returning score (0-100), strengths, improvement_tip, and an executive star_rewrite.
+        """
+        clean_role = (role or "Target Role").strip()
+        clean_company = (company or "GCC Employer").strip()
+        clean_answer = (answer_text or "").strip()
+
+        prompt = (
+            f"You are an executive UAE/GCC interview coach evaluating a candidate's spoken answer for {clean_role} at {clean_company}.\n"
+            f"Question Asked: {question}\n"
+            f"Candidate Spoken Transcript: {clean_answer}\n"
+            f"Job Context: {(jd_text or '')[:1000]}\n"
+            f"Candidate Background: {(cv_summary or '')[:800]}\n\n"
+            f"Score strictly on STAR structure (Situation, Task, Action, Result), measurable impact, and GCC role relevance.\n"
+            f"Return STRICT JSON ONLY:\n"
+            f'{{"score": 0-100 integer, "strengths": ["strength 1", "strength 2"], '
+            f'"improvement_tip": "one concise actionable sentence", '
+            f'"star_rewrite": "concise 3-4 sentence executive STAR model answer tailored to this role"}}'
+        )
+        raw_text = self._call_llm(prompt)
+        clean_json = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text or "", flags=re.MULTILINE).strip()
+        try:
+            parsed = json.loads(clean_json) if clean_json else None
+            if isinstance(parsed, dict) and "score" in parsed and "star_rewrite" in parsed:
+                score_val = max(0, min(100, int(parsed.get("score", 72))))
+                strengths = [str(s).strip() for s in (parsed.get("strengths") or []) if str(s).strip()][:3]
+                tip = str(parsed.get("improvement_tip") or "").strip()
+                rewrite = str(parsed.get("star_rewrite") or "").strip()
+                if rewrite and tip:
+                    return {
+                        "score": score_val,
+                        "strengths": strengths or ["Clear direct response to the prompt"],
+                        "improvement_tip": tip,
+                        "star_rewrite": rewrite,
+                    }
+        except Exception as exc:
+            logger.warning(f"Voice answer evaluation JSON parse fallback: {exc}")
+
+        # Deterministic STAR-rubric fallback evaluation
+        words = re.findall(r"[A-Za-z0-9%$+-]+", clean_answer)
+        word_count = len(words)
+        lower_ans = clean_answer.lower()
+
+        has_metrics = bool(re.search(r"\d+|%|aed|usd|\$|kpi|sla|roi|revenue|cost", lower_ans))
+        has_action = any(
+            v in lower_ans
+            for v in ("led", "built", "managed", "delivered", "negotiated", "implemented", "launched", "reduced", "increased", "coordinated", "resolved")
+        )
+        has_context = any(w in lower_ans for w in ("when", "during", "client", "team", "project", "quarter", "stakeholder", "company", "at "))
+
+        score = 45
+        if word_count >= 12:
+            score += 12
+        if word_count >= 25:
+            score += 10
+        if word_count >= 45:
+            score += 6
+        if has_context:
+            score += 7
+        if has_action:
+            score += 9
+        if has_metrics:
+            score += 8
+        score = max(25, min(95, score))
+
+        strengths: list[str] = []
+        if has_action:
+            strengths.append("Demonstrated personal ownership with active execution verbs.")
+        if has_metrics:
+            strengths.append("Anchored claims with concrete metrics or business outcomes.")
+        if has_context and len(strengths) < 2:
+            strengths.append("Provided clear situational context for the interviewer.")
+        if not strengths:
+            strengths.append("Addressed the core question directly.")
+
+        if not has_metrics:
+            tip = f"Quantify your Result with a clear percentage, AED/revenue figure, or SLA turnaround time relevant to {clean_role}."
+        elif word_count < 25:
+            tip = "Expand the Action step to explain how you aligned cross-functional stakeholders before closing with the final Result."
+        else:
+            tip = f"Lead with the bottom-line business impact in your first sentence to command executive authority at {clean_company}."
+
+        star_rewrite = (
+            f"In my previous role, we faced a tight deadline where key deliverables were at risk of slipping. "
+            f"Tasked with stabilizing execution as {clean_role}, I aligned stakeholders around clear daily milestones, "
+            f"resolved the core bottleneck directly, and instituted transparent KPI tracking. "
+            f"As a result, we hit 100% of our target SLA ahead of schedule and delivered measurable commercial value\u2014an approach I would replicate immediately at {clean_company}."
+        )
+
+        return {
+            "score": score,
+            "strengths": strengths[:2],
+            "improvement_tip": tip,
+            "star_rewrite": star_rewrite,
+        }

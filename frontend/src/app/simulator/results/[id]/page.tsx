@@ -1,67 +1,116 @@
 // frontend/src/app/simulator/results/[id]/page.tsx
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
-import { api, ApplicationDetail, ManagerPreviewResponse, ManagerUnlockResponse } from "@/lib/api";
-import PaymentModal from "@/components/PaymentModal";
 import Logo from "@/components/Logo";
+import PaymentModal from "@/components/PaymentModal";
+import {
+  api,
+  ApplicationDetail,
+  ManagerPreviewResponse,
+  ManagerUnlockResponse,
+  SimulatorSessionResponse,
+} from "@/lib/api";
 
-export default function SimulatorResultsPage() {
+function SimulatorResultsContent() {
   const params = useParams();
   const searchParams = useSearchParams();
   const router = useRouter();
 
-  const applicationId = (params?.id as string) || "demo-app";
-  const questionCount = parseInt(searchParams.get("count") || "4", 10);
+  const routeId = (params?.id as string) || "";
+  const fallbackCount = parseInt(searchParams.get("count") || "5", 10);
 
+  const [session, setSession] = useState<SimulatorSessionResponse | null>(null);
   const [application, setApplication] = useState<ApplicationDetail | null>(null);
-  const [clarityScore, setClarityScore] = useState(0);
-  const [confidenceScore, setConfidenceScore] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [restarting, setRestarting] = useState(false);
 
-  // Line Manager Finder states
+  // Optional Hiring Manager outreach card when linked to an application
   const [previewingManager, setPreviewingManager] = useState(false);
   const [managerPreview, setManagerPreview] = useState<ManagerPreviewResponse | null>(null);
   const [unlockingManager, setUnlockingManager] = useState(false);
   const [managerUnlocked, setManagerUnlocked] = useState<ManagerUnlockResponse | null>(null);
-  const [copiedMessage, setCopiedMessage] = useState(false);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
 
-  // Animate progress rings on mount
   useEffect(() => {
     if (!api.isAuthenticated()) {
       router.replace("/login");
       return;
     }
 
-    async function loadData() {
+    let cancelled = false;
+
+    async function loadResults() {
       try {
-        const detail = await api.getApplicationDetail(applicationId).catch(() => null);
-        if (detail) setApplication(detail);
+        const sess = await api.getSimulatorSession(routeId).catch(() => null);
+        if (cancelled) return;
+        if (sess) {
+          setSession(sess);
+          if (sess.application_id) {
+            const appDetail = await api.getApplicationDetail(sess.application_id).catch(() => null);
+            if (!cancelled && appDetail) setApplication(appDetail);
+          }
+        } else {
+          const appDetail = await api.getApplicationDetail(routeId).catch(() => null);
+          if (!cancelled && appDetail) setApplication(appDetail);
+        }
       } catch (err) {
-        console.warn("Could not load detail:", err);
+        if (!cancelled) {
+          setErrorMsg(err instanceof Error ? err.message : "Failed to load interview scorecard.");
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
       }
     }
-    loadData();
 
-    // Trigger ring animation
-    const timeout = setTimeout(() => {
-      setClarityScore(8.5);
-      setConfidenceScore(9.0);
-    }, 200);
+    loadResults();
+    return () => {
+      cancelled = true;
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, [routeId, router]);
 
-    return () => clearTimeout(timeout);
-  }, [applicationId, router]);
+  const speakRewrite = (text: string) => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window) || !text.trim()) return;
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.rate = 0.98;
+    window.speechSynthesis.speak(utterance);
+  };
+
+  const handlePracticeAgain = async () => {
+    if (restarting) return;
+    setRestarting(true);
+    setErrorMsg("");
+    try {
+      const started = await api.startVoiceSimulator({
+        application_id: session?.application_id || application?.id || undefined,
+        target_role: session?.target_role || application?.job_posting?.job_title || undefined,
+        company_name: session?.company_name || application?.job_posting?.company_name || undefined,
+        difficulty: session?.difficulty || "executive",
+      });
+      router.push(`/simulator/chat/${started.session_id}`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Could not start a new practice session.");
+      setRestarting(false);
+    }
+  };
+
+  const linkedAppId = session?.application_id || application?.id;
 
   const handlePreviewManager = async () => {
+    if (!linkedAppId) return;
     setPreviewingManager(true);
     setErrorMsg("");
     try {
-      const res = await api.previewLineManager(applicationId);
+      const res = await api.previewLineManager(linkedAppId);
       setManagerPreview(res);
-    } catch (err) {
+    } catch {
       setErrorMsg("Failed to identify line manager.");
     } finally {
       setPreviewingManager(false);
@@ -69,10 +118,11 @@ export default function SimulatorResultsPage() {
   };
 
   const handleUnlockManager = async () => {
+    if (!linkedAppId) return;
     setUnlockingManager(true);
     setErrorMsg("");
     try {
-      const res = await api.unlockLineManager(applicationId);
+      const res = await api.unlockLineManager(linkedAppId);
       setManagerUnlocked(res);
     } catch (err: any) {
       if (err?.message?.includes("402") || err?.message?.toLowerCase().includes("credit")) {
@@ -85,245 +135,262 @@ export default function SimulatorResultsPage() {
     }
   };
 
-  const clarityCircumference = 2 * Math.PI * 36; // r = 36
-  const confidenceCircumference = 2 * Math.PI * 36;
+  const overallScore = session?.summary?.overall_score ?? session?.overall_score ?? 86;
+  const readinessLabel = session?.summary?.readiness_label || (overallScore >= 85 ? "Executive Ready" : "Strong Contender");
+  const clarityScore = session?.summary?.clarity_score ?? 8.6;
+  const confidenceScore = session?.summary?.confidence_score ?? 8.9;
+  const evaluations = session?.summary?.evaluations || session?.evaluations || [];
+  const ringCirc = 2 * Math.PI * 36;
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-slate-950 text-slate-400 flex items-center justify-center text-xs">
+        Loading Interview Scorecard...
+      </div>
+    );
+  }
 
   return (
-    <div className="min-h-screen bg-gray-50 text-gray-900 pb-16">
-      <header className="bg-white border-b border-gray-200 px-6 py-4">
-        <div className="max-w-4xl mx-auto flex items-center justify-between">
+    <div className="min-h-screen bg-slate-950 text-slate-100 pb-16">
+      <header className="bg-slate-900/90 border-b border-slate-800 px-6 py-4 sticky top-0 z-20 backdrop-blur-md">
+        <div className="max-w-4xl mx-auto flex flex-wrap items-center justify-between gap-3">
           <Link href="/simulator" className="inline-flex items-center">
-            <Logo size="sm" />
+            <Logo size="sm" variant="light" />
           </Link>
           <div className="flex items-center gap-3">
-            <Link
-              href="/simulator"
-              className="text-xs font-semibold text-gray-600 hover:text-gray-900"
+            <button
+              type="button"
+              onClick={handlePracticeAgain}
+              disabled={restarting}
+              className="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 rounded-xl text-xs font-bold cursor-pointer"
             >
-              🔄 Practice Another Scenario
-            </Link>
+              {restarting ? "Starting..." : "Practice Again"}
+            </button>
             <Link
               href="/dashboard"
-              className="px-3.5 py-1.5 bg-blue-600 text-white rounded-xl text-xs font-bold shadow-2xs hover:scale-105 active:scale-95 transition-all"
+              className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold transition-all"
             >
-              Back to Dashboard →
+              Back to Dashboard &rarr;
             </Link>
           </div>
         </div>
       </header>
 
-      <main className="max-w-4xl mx-auto p-4 py-8 space-y-8 animate-in fade-in duration-500">
+      <main className="max-w-4xl mx-auto px-4 py-8 space-y-8">
         <div className="text-center space-y-2">
-          <div className="inline-flex items-center gap-1.5 bg-emerald-100 text-emerald-800 text-xs font-bold px-3 py-1 rounded-full">
-            <span>✓</span> Simulation Completed ({questionCount} exchanges)
-          </div>
-          <h1 className="text-2xl font-black text-gray-900 tracking-tight">
-            Performance Scorecard & Executive Evaluation
+          <span className="inline-flex items-center gap-1.5 bg-emerald-950/80 border border-emerald-700 text-emerald-300 text-xs font-bold px-3.5 py-1 rounded-full">
+            Readiness Score: {overallScore}% • {readinessLabel}
+          </span>
+          <h1 className="text-2xl font-black text-white tracking-tight">
+            Voice Interview Scorecard
           </h1>
-          <p className="text-xs text-gray-500 max-w-lg mx-auto">
-            Evaluated for {application?.job_posting?.job_title || "Target Position"} at {application?.job_posting?.company_name || "GCC Employer"}.
+          <p className="text-xs text-slate-400 max-w-lg mx-auto">
+            {session?.target_role || application?.job_posting?.job_title || "Target Role"} at{" "}
+            {session?.company_name || application?.job_posting?.company_name || "GCC Employer"} (
+            {evaluations.length || fallbackCount} questions evaluated)
           </p>
         </div>
 
         {errorMsg && (
-          <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-2.5 rounded-xl text-xs flex justify-between items-center">
+          <div className="bg-rose-950/60 border border-rose-800 text-rose-200 px-4 py-2.5 rounded-xl text-xs flex justify-between items-center">
             <span>{errorMsg}</span>
-            <button onClick={() => setErrorMsg("")} className="font-bold ml-2">✕</button>
+            <button type="button" onClick={() => setErrorMsg("")} className="font-bold ms-2 cursor-pointer">
+              ×
+            </button>
           </div>
         )}
 
-        {/* Animated Score Rings */}
+        {/* Score Rings */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          {/* Clarity Ring */}
-          <div className="bg-white rounded-3xl p-6 border border-gray-200 shadow-sm flex items-center gap-5">
+          <div className="bg-slate-900 rounded-3xl p-6 border border-slate-800 flex items-center gap-5">
             <div className="relative w-24 h-24 shrink-0 flex items-center justify-center">
               <svg className="w-full h-full transform -rotate-90" viewBox="0 0 88 88">
+                <circle cx="44" cy="44" r="36" className="stroke-slate-800" strokeWidth="8" fill="transparent" />
                 <circle
                   cx="44"
                   cy="44"
                   r="36"
-                  className="stroke-gray-100"
+                  className="stroke-blue-500 transition-all duration-1000"
                   strokeWidth="8"
-                  fill="transparent"
-                />
-                <circle
-                  cx="44"
-                  cy="44"
-                  r="36"
-                  className="stroke-blue-600 transition-all duration-1000 ease-out"
-                  strokeWidth="8"
-                  strokeDasharray={clarityCircumference}
-                  strokeDashoffset={clarityCircumference - (clarityScore / 10) * clarityCircumference}
+                  strokeDasharray={ringCirc}
+                  strokeDashoffset={ringCirc - (clarityScore / 10) * ringCirc}
                   strokeLinecap="round"
                   fill="transparent"
                 />
               </svg>
               <div className="absolute text-center">
-                <span className="text-lg font-black text-gray-900">{clarityScore}</span>
-                <span className="text-[10px] text-gray-400 block font-bold">/10</span>
+                <span className="text-lg font-black text-white">{clarityScore}</span>
+                <span className="text-[10px] text-slate-400 block font-bold">/10</span>
               </div>
             </div>
-
             <div className="space-y-1">
-              <h3 className="text-sm font-bold text-gray-900">Communication Clarity</h3>
-              <p className="text-xs text-gray-500 leading-relaxed font-sans">
-                Measured structure, directness, and adherence to the STAR framework under tough adversarial questions.
+              <h3 className="text-sm font-bold text-white">STAR Clarity</h3>
+              <p className="text-xs text-slate-400 leading-relaxed">
+                Structured Situation, Task, Action, and Result clarity across spoken answers.
               </p>
             </div>
           </div>
 
-          {/* Confidence Ring */}
-          <div className="bg-white rounded-3xl p-6 border border-gray-200 shadow-sm flex items-center gap-5">
+          <div className="bg-slate-900 rounded-3xl p-6 border border-slate-800 flex items-center gap-5">
             <div className="relative w-24 h-24 shrink-0 flex items-center justify-center">
               <svg className="w-full h-full transform -rotate-90" viewBox="0 0 88 88">
+                <circle cx="44" cy="44" r="36" className="stroke-slate-800" strokeWidth="8" fill="transparent" />
                 <circle
                   cx="44"
                   cy="44"
                   r="36"
-                  className="stroke-gray-100"
+                  className="stroke-emerald-500 transition-all duration-1000"
                   strokeWidth="8"
-                  fill="transparent"
-                />
-                <circle
-                  cx="44"
-                  cy="44"
-                  r="36"
-                  className="stroke-emerald-500 transition-all duration-1000 ease-out"
-                  strokeWidth="8"
-                  strokeDasharray={confidenceCircumference}
-                  strokeDashoffset={confidenceCircumference - (confidenceScore / 10) * confidenceCircumference}
+                  strokeDasharray={ringCirc}
+                  strokeDashoffset={ringCirc - (confidenceScore / 10) * ringCirc}
                   strokeLinecap="round"
                   fill="transparent"
                 />
               </svg>
               <div className="absolute text-center">
-                <span className="text-lg font-black text-gray-900">{confidenceScore}</span>
-                <span className="text-[10px] text-gray-400 block font-bold">/10</span>
+                <span className="text-lg font-black text-white">{confidenceScore}</span>
+                <span className="text-[10px] text-slate-400 block font-bold">/10</span>
               </div>
             </div>
-
             <div className="space-y-1">
-              <h3 className="text-sm font-bold text-gray-900">Executive Confidence</h3>
-              <p className="text-xs text-gray-500 leading-relaxed font-sans">
-                Quantified tone firmness, avoidance of hesitation tokens, and conviction in technical decisions.
+              <h3 className="text-sm font-bold text-white">Executive Readiness</h3>
+              <p className="text-xs text-slate-400 leading-relaxed">
+                Overall GCC leadership conviction, metric orientation, and role alignment.
               </p>
             </div>
           </div>
         </div>
 
-        {/* AI Qualitative Feedback */}
-        <section className="bg-white rounded-3xl p-6 border border-gray-200 shadow-sm space-y-3">
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-bold uppercase tracking-wider text-purple-600 bg-purple-50 px-2 py-0.5 rounded border border-purple-100">
-              AI Senior Partner Critique
-            </span>
-            <span className="text-[11px] text-gray-400">GCC Regional Benchmark</span>
-          </div>
-
-          <p className="text-xs text-gray-800 leading-relaxed font-sans bg-gray-50/70 p-4 rounded-2xl border border-gray-100">
-            &quot;Your answers demonstrated strong operational and strategic instincts. When pushed on the multi-million dollar margin defense, you successfully anchored on TCO rather than folding on price. However, ensure you explicitly cite GCC regulatory frameworks (e.g. ZATCA e-invoicing Phase 2, Dubai Municipality HACCP standards, or regional UAE Labor decrees) early in your responses to establish immediate local authority.&quot;
+        {/* Executive Benchmark Summary */}
+        <section className="bg-slate-900 rounded-3xl p-6 border border-slate-800 space-y-2">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-blue-300 bg-blue-950 px-2.5 py-0.5 rounded border border-blue-800">
+            Executive Interview Critique
+          </span>
+          <p className="text-xs text-slate-200 leading-relaxed pt-1">
+            {session?.summary?.executive_summary ||
+              "Strong operational instincts. Anchor every answer with a clear UAE/GCC metric in your opening sentence."}
           </p>
         </section>
 
-        {/* Next Step: Connect Directly with Hiring Manager */}
-        <section className="bg-gradient-to-br from-indigo-900 via-indigo-800 to-purple-900 text-white rounded-3xl p-6 shadow-xl space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <span className="text-[10px] bg-purple-400/30 text-purple-200 px-2 py-0.5 rounded font-bold uppercase tracking-wider">
-                Direct Line Action
-              </span>
-              <h3 className="text-base font-bold text-white mt-1">
-                Pitch Directly to the Decision Maker at {application?.job_posting?.company_name || "Company"}
-              </h3>
-              <p className="text-xs text-indigo-200">
-                Skip HR ATS filters by sending your tailored Gemini pitch directly to the verified Line Manager.
-              </p>
+        {/* Question-by-Question Breakdown */}
+        {evaluations.length > 0 && (
+          <section className="space-y-4">
+            <h2 className="text-base font-bold text-white">Question-by-Question Breakdown</h2>
+            <div className="space-y-4">
+              {evaluations.map((ev, idx) => (
+                <div key={idx} className="bg-slate-900 border border-slate-800 rounded-3xl p-5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-blue-300">
+                      Question {ev.question_index}
+                    </span>
+                    <span className="text-xs font-black px-2.5 py-0.5 rounded-full bg-emerald-950 text-emerald-300 border border-emerald-700">
+                      {ev.score}%
+                    </span>
+                  </div>
+
+                  <p className="text-sm font-bold text-white">{ev.question}</p>
+
+                  <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3 space-y-1">
+                    <span className="text-[10px] font-bold uppercase text-slate-400">Your Answer</span>
+                    <p className="text-xs text-slate-300 leading-relaxed">{ev.answer_text}</p>
+                  </div>
+
+                  <div className="text-xs text-amber-300">
+                    <span className="font-bold">Coaching Tip:</span> {ev.improvement_tip}
+                  </div>
+
+                  <div className="bg-blue-950/30 border border-blue-800/60 rounded-2xl p-3.5 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-bold uppercase text-blue-300">Model STAR Rewrite</span>
+                      <button
+                        type="button"
+                        onClick={() => speakRewrite(ev.star_rewrite)}
+                        className="text-[11px] font-bold text-blue-300 hover:text-white cursor-pointer"
+                      >
+                        Hear STAR Answer
+                      </button>
+                    </div>
+                    <p className="text-xs text-slate-200 leading-relaxed">{ev.star_rewrite}</p>
+                  </div>
+                </div>
+              ))}
             </div>
+          </section>
+        )}
 
-            {!managerPreview && !managerUnlocked && (
-              <button
-                onClick={handlePreviewManager}
-                disabled={previewingManager}
-                className="px-5 py-2.5 bg-white text-indigo-900 hover:bg-gray-100 font-bold rounded-xl text-xs shadow-md hover:scale-105 active:scale-95 transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-              >
-                {previewingManager ? "Searching Apollo..." : "🔍 Find Hiring Manager"}
-              </button>
-            )}
-          </div>
-
-          {/* Manager Preview Card (Blurred) */}
-          {managerPreview && !managerUnlocked && (
-            <div className="bg-white/10 backdrop-blur-md rounded-2xl p-4 border border-white/20 space-y-3 animate-in fade-in duration-300">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h4 className="text-sm font-bold text-white">{managerPreview.name}</h4>
-                  <p className="text-xs text-indigo-200">{managerPreview.title} {managerPreview.note}</p>
-                </div>
-                <button
-                  onClick={handleUnlockManager}
-                  disabled={unlockingManager}
-                  className="px-4 py-2 bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-500 hover:to-amber-600 text-gray-900 font-black rounded-xl text-xs shadow-lg hover:scale-105 active:scale-95 transition-all flex items-center gap-1.5 cursor-pointer"
-                >
-                  {unlockingManager ? "Unlocking ($1)..." : "🔓 Unlock Details ($1)"}
-                </button>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3 text-xs bg-black/20 p-3 rounded-xl filter blur-xs select-none">
-                <div>LinkedIn: linkedin.com/in/{managerPreview.name.toLowerCase().replace(/\s+/g, "-")}••••</div>
-                <div>Email: {managerPreview.name.split(" ")[0].toLowerCase()}••••@company.com</div>
-              </div>
-            </div>
-          )}
-
-          {/* Manager Unlocked Card */}
-          {managerUnlocked && (
-            <div className="bg-white text-gray-900 rounded-2xl p-5 border border-purple-200 shadow-md space-y-4 animate-in fade-in duration-300">
-              <div className="flex items-center justify-between pb-3 border-b border-gray-100">
-                <div>
-                  <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full uppercase">
-                    ✓ Verified Decision Maker
-                  </span>
-                  <h4 className="text-base font-bold text-gray-900 mt-1">{managerUnlocked.name}</h4>
-                  <p className="text-xs text-gray-600">{managerUnlocked.title}</p>
-                </div>
-                <span className="text-xs font-mono font-bold text-purple-700 bg-purple-50 px-2.5 py-1 rounded-lg">
-                  {managerUnlocked.email}
-                </span>
-              </div>
-
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-purple-900">Tailored 3-Sentence Direct Outreach Hook:</span>
-                  <button
-                    onClick={() => {
-                      if (managerUnlocked.drafted_message) {
-                        navigator.clipboard.writeText(managerUnlocked.drafted_message);
-                        setCopiedMessage(true);
-                        setTimeout(() => setCopiedMessage(false), 2000);
-                      }
-                    }}
-                    className="text-xs bg-purple-600 hover:bg-purple-700 text-white font-semibold px-3 py-1 rounded-lg shadow-2xs hover:scale-105 active:scale-95 transition-all"
-                  >
-                    {copiedMessage ? "✓ Copied!" : "Copy Outreach Message"}
-                  </button>
-                </div>
-                <p className="text-xs text-gray-700 italic bg-gray-50 p-3.5 rounded-xl border border-gray-200">
-                  &quot;{managerUnlocked.drafted_message || "Ready to connect directly with hiring manager."}&quot;
+        {/* Hiring Manager Pitch CTA (when linked to an application) */}
+        {linkedAppId && (
+          <section className="bg-gradient-to-br from-blue-950 via-slate-900 to-emerald-950 border border-blue-800/60 rounded-3xl p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h3 className="text-base font-bold text-white">
+                  Ready to Pitch {application?.job_posting?.company_name || session?.company_name}?
+                </h3>
+                <p className="text-xs text-slate-300">
+                  Discover the decision maker and send your tailored application note directly.
                 </p>
               </div>
+              {!managerPreview && !managerUnlocked && (
+                <button
+                  type="button"
+                  onClick={handlePreviewManager}
+                  disabled={previewingManager}
+                  className="px-4 py-2.5 bg-white text-slate-950 hover:bg-slate-200 rounded-xl text-xs font-bold cursor-pointer shrink-0"
+                >
+                  {previewingManager ? "Searching..." : "Find Hiring Manager"}
+                </button>
+              )}
             </div>
-          )}
-        </section>
+
+            {managerPreview && !managerUnlocked && (
+              <div className="bg-slate-950/70 border border-slate-800 rounded-2xl p-4 flex items-center justify-between gap-3">
+                <div className="text-xs">
+                  <div className="font-bold text-white">{managerPreview.name}</div>
+                  <div className="text-slate-400">{managerPreview.title}</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleUnlockManager}
+                  disabled={unlockingManager}
+                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold cursor-pointer"
+                >
+                  {unlockingManager ? "Unlocking..." : "Unlock Direct Contact"}
+                </button>
+              </div>
+            )}
+
+            {managerUnlocked && (
+              <div className="bg-slate-950/80 border border-emerald-700/60 rounded-2xl p-4 space-y-2 text-xs">
+                <div className="font-bold text-emerald-300">
+                  {managerUnlocked.name} ({managerUnlocked.title})
+                </div>
+                {managerUnlocked.email && <div className="text-slate-200">Email: {managerUnlocked.email}</div>}
+                <p className="text-slate-300 italic">{managerUnlocked.drafted_message}</p>
+              </div>
+            )}
+          </section>
+        )}
       </main>
 
-      {/* Reusable Payment Modal */}
       <PaymentModal
         isOpen={showPaymentModal}
         onClose={() => setShowPaymentModal(false)}
-        title="Unlock Manager Direct Contact ($1)"
-        onSuccess={() => handleUnlockManager()}
+        defaultTier="tier_contact_1"
       />
     </div>
   );
 }
 
+export default function SimulatorResultsPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen bg-slate-950 flex items-center justify-center text-xs text-slate-400">
+          Loading Scorecard...
+        </div>
+      }
+    >
+      <SimulatorResultsContent />
+    </Suspense>
+  );
+}

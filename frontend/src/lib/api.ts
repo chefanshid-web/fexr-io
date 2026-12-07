@@ -473,6 +473,73 @@ export interface DiscoveryGenerateResponse {
   message: string;
 }
 
+export interface SimulatorQuestionItem {
+  index: number;
+  category: string;
+  question: string;
+}
+
+export interface SimulatorEvaluationItem {
+  question_index: number;
+  question: string;
+  answer_text: string;
+  audio_duration_seconds?: number | null;
+  score: number;
+  strengths: string[];
+  improvement_tip: string;
+  star_rewrite: string;
+}
+
+export interface SimulatorSummary {
+  overall_score: number;
+  readiness_label: string;
+  clarity_score: number;
+  confidence_score: number;
+  executive_summary: string;
+  evaluations: SimulatorEvaluationItem[];
+}
+
+export interface SimulatorStartResponse {
+  session_id: string;
+  application_id?: string | null;
+  target_role: string;
+  company_name: string;
+  difficulty: string;
+  total_questions: number;
+  current_question_number: number;
+  current_question: SimulatorQuestionItem;
+  questions: SimulatorQuestionItem[];
+  status: string;
+}
+
+export interface SimulatorAnswerResponse {
+  session_id: string;
+  question_index: number;
+  evaluation: SimulatorEvaluationItem;
+  is_completed: boolean;
+  total_questions: number;
+  current_question_number: number;
+  next_question?: SimulatorQuestionItem | null;
+  overall_score?: number | null;
+  summary?: SimulatorSummary | null;
+}
+
+export interface SimulatorSessionResponse {
+  session_id: string;
+  application_id?: string | null;
+  target_role: string;
+  company_name: string;
+  difficulty: string;
+  status: string;
+  total_questions: number;
+  current_question_number: number;
+  current_question?: SimulatorQuestionItem | null;
+  questions: SimulatorQuestionItem[];
+  evaluations: SimulatorEvaluationItem[];
+  overall_score?: number | null;
+  summary?: SimulatorSummary | null;
+}
+
 export interface HunterJob {
   job_title: string;
   company_name: string;
@@ -1023,6 +1090,33 @@ class ApiClient {
         provider: payload.provider ?? "stripe",
       }),
     });
+  }
+
+async startVoiceSimulator(payload: {
+    application_id?: string;
+    target_role?: string;
+    company_name?: string;
+    job_description?: string;
+    difficulty?: string;
+  }): Promise<SimulatorStartResponse> {
+    return this.request<SimulatorStartResponse>("/simulator/start", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async submitVoiceAnswer(
+    sessionId: string,
+    payload: { answer_text: string; audio_duration_seconds?: number }
+  ): Promise<SimulatorAnswerResponse> {
+    return this.request<SimulatorAnswerResponse>(`/simulator/${sessionId}/answer`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async getSimulatorSession(sessionId: string): Promise<SimulatorSessionResponse> {
+    return this.request<SimulatorSessionResponse>(`/simulator/${sessionId}`);
   }
 
   async simulateReply(
