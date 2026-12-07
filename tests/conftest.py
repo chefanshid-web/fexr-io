@@ -1,6 +1,8 @@
 import os
 os.environ["DATABASE_URL"] = "sqlite:///:memory:"
 os.environ["TESTING"] = "true"
+os.environ["SMTP_USER"] = ""
+os.environ["SMTP_APP_PASSWORD"] = ""
 """
 tests/conftest.py
 -----------------

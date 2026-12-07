@@ -193,7 +193,7 @@ export default function InstantMatchPage() {
               href={api.isAuthenticated() ? "/dashboard" : "/login"}
               className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-white transition-colors"
             >
-              {api.isAuthenticated() ? "Open Workspace" : "Sign in with Gmail"}
+              {api.isAuthenticated() ? "Open Workspace" : "Sign In"}
             </Link>
           </div>
         </div>

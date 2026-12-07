@@ -17,9 +17,9 @@ import secrets
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from fastapi.security import OAuth2PasswordRequestForm
 from google.auth.transport import requests as google_requests
 from google.oauth2 import id_token
+from pydantic import ValidationError
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -55,6 +55,45 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
 
+def _issue_token_response(user: User, db: Session) -> TokenResponse:
+    """Issues JWT access and refresh tokens with role and Super-Admin flags."""
+    token = create_access_token(subject=str(user.id))
+    refresh_tok = create_refresh_token(db=db, user_id=user.id)
+    return TokenResponse(
+        access_token=token,
+        refresh_token=refresh_tok,
+        token_type="bearer",
+        expires_in_minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES,
+        is_admin=user.is_admin,
+        is_super_admin=user.is_super_admin,
+        role=user.role,
+    )
+
+
+def _authenticate_password_user(normalized_email: str, password: str, db: Session) -> TokenResponse:
+    """Authenticates email/password credentials and enforces Super-Admin God Mode on ADMIN_EMAIL."""
+    user = db.query(User).filter(func.lower(User.email) == func.lower(normalized_email)).first()
+
+    if not user or not user.hashed_password or not verify_password(password, user.hashed_password):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Incorrect email or password.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account is inactive or disabled.",
+        )
+
+    admin_target = getattr(settings, "ADMIN_EMAIL", "chefanshid@gmail.com").strip().lower()
+    if normalized_email == admin_target or user.role == "admin" or user.is_superuser:
+        user = guarantee_superuser_if_admin_email(user, db)
+
+    return _issue_token_response(user, db)
+
+
 @router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
 def register(user_in: UserCreate, db: Session = Depends(get_db)) -> TokenResponse:
     """
@@ -69,10 +108,16 @@ def register(user_in: UserCreate, db: Session = Depends(get_db)) -> TokenRespons
             detail="An account with this email already exists.",
         )
 
+    admin_target = getattr(settings, "ADMIN_EMAIL", "chefanshid@gmail.com").strip().lower()
+    is_super_admin_email = normalized_email == admin_target
+
     # 1. Initialize user with 0 credits so ledger is 100% accurate
     new_user = User(
         email=normalized_email,
         hashed_password=get_password_hash(user_in.password),
+        auth_provider="email",
+        role="admin" if is_super_admin_email else "user",
+        is_superuser=is_super_admin_email,
         credits=0,
     )
     db.add(new_user)
@@ -91,49 +136,47 @@ def register(user_in: UserCreate, db: Session = Depends(get_db)) -> TokenRespons
     except Exception as e:
         logger.error(f"Failed to grant signup bonus credits to user {new_user.id}: {e}", exc_info=True)
 
-    token = create_access_token(subject=str(new_user.id))
-    refresh_tok = create_refresh_token(db=db, user_id=new_user.id)
-    return TokenResponse(
-        access_token=token,
-        refresh_token=refresh_tok,
-        token_type="bearer",
-        expires_in_minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES,
-        is_admin=new_user.is_admin,
-    )
+    if is_super_admin_email:
+        new_user = guarantee_superuser_if_admin_email(new_user, db)
+
+    return _issue_token_response(new_user, db)
 
 
 @router.post("/login", response_model=TokenResponse)
-def login(
-    form_data: OAuth2PasswordRequestForm = Depends(),
+async def login(
+    request: Request,
     db: Session = Depends(get_db),
 ) -> TokenResponse:
-    """OAuth2 compatible login endpoint (form-data for Swagger UI & clients)."""
-    normalized_email = form_data.username.lower().strip()
-    user = db.query(User).filter(func.lower(User.email) == func.lower(normalized_email)).first()
-
-    if not user or not user.hashed_password or not verify_password(form_data.password, user.hashed_password):
+    """Accepts both JSON ({email, password}) and OAuth2 form-data (username/email, password)."""
+    content_type = (request.headers.get("content-type") or "").lower()
+    try:
+        if "application/json" in content_type:
+            raw = await request.json()
+            if not isinstance(raw, dict):
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="Invalid JSON request body.",
+                )
+            credentials = UserLogin.model_validate(raw)
+        else:
+            form = await request.form()
+            email_val = str(form.get("username") or form.get("email") or "").strip()
+            pw_val = str(form.get("password") or "")
+            credentials = UserLogin(email=email_val, password=pw_val)
+    except ValidationError as exc:
         raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect email or password.",
-            headers={"WWW-Authenticate": "Bearer"},
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=exc.errors(),
+        )
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Invalid login payload.",
         )
 
-    if not user.is_active:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Account is inactive or disabled.",
-        )
-
-    user = guarantee_superuser_if_admin_email(user, db)
-    token = create_access_token(subject=str(user.id))
-    refresh_tok = create_refresh_token(db=db, user_id=user.id)
-    return TokenResponse(
-        access_token=token,
-        refresh_token=refresh_tok,
-        token_type="bearer",
-        expires_in_minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES,
-        is_admin=user.is_admin,
-    )
+    return _authenticate_password_user(credentials.email.lower().strip(), credentials.password, db)
 
 
 @router.post("/login/json", response_model=TokenResponse)
@@ -142,31 +185,7 @@ def login_json(
     db: Session = Depends(get_db),
 ) -> TokenResponse:
     """Alternative JSON body login endpoint for single-page applications."""
-    normalized_email = credentials.email.lower().strip()
-    user = db.query(User).filter(func.lower(User.email) == func.lower(normalized_email)).first()
-
-    if not user or not user.hashed_password or not verify_password(credentials.password, user.hashed_password):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect email or password.",
-        )
-
-    if not user.is_active:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Account is inactive or disabled.",
-        )
-
-    guarantee_superuser_if_admin_email(user, db)
-    token = create_access_token(subject=str(user.id))
-    refresh_tok = create_refresh_token(db=db, user_id=user.id)
-    return TokenResponse(
-        access_token=token,
-        refresh_token=refresh_tok,
-        token_type="bearer",
-        expires_in_minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES,
-        is_admin=user.is_admin,
-    )
+    return _authenticate_password_user(credentials.email.lower().strip(), credentials.password, db)
 
 
 # In-memory IP rate limiter: max 10 requests per minute per IP
@@ -466,6 +485,8 @@ def refresh_token(
         token_type="bearer",
         expires_in_minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES,
         is_admin=user.is_admin,
+        is_super_admin=user.is_super_admin,
+        role=user.role,
     )
 
 

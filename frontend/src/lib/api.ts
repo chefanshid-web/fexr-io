@@ -656,16 +656,16 @@ class ApiClient {
   async register(email: string, password: string): Promise<AuthResponse> {
     const res = await this.request<AuthResponse>("/auth/register", {
       method: "POST",
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ email: email.trim().toLowerCase(), password }),
     });
     this.setToken(res.access_token, res.refresh_token);
     return res;
   }
 
   async login(email: string, password: string): Promise<AuthResponse> {
-    const res = await this.request<AuthResponse>("/auth/login/json", {
+    const res = await this.request<AuthResponse>("/auth/login", {
       method: "POST",
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ email: email.trim().toLowerCase(), password }),
     });
     this.setToken(res.access_token, res.refresh_token);
     return res;

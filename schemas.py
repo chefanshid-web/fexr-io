@@ -23,12 +23,12 @@ from enums import ApplicationStatus, GCCCountry, PaymentProvider, PlanType
 
 class UserCreate(BaseModel):
     email: EmailStr
-    password: str = Field(..., min_length=8, description="Password must be at least 8 characters")
+    password: str = Field(..., min_length=6, description="Password must be at least 6 characters")
 
 
 class UserLogin(BaseModel):
     email: EmailStr
-    password: str
+    password: str = Field(..., min_length=1)
 
 
 class OTPRequest(BaseModel):

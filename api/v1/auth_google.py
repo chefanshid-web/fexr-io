@@ -114,6 +114,8 @@ def verify_and_login_google(token: str, db: Session) -> TokenResponse:
         token_type="bearer",
         expires_in_minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES,
         is_admin=user.is_admin,
+        is_super_admin=user.is_super_admin,
+        role=user.role,
     )
 
 
