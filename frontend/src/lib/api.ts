@@ -191,8 +191,35 @@ export interface InstantMatchResponse {
   inferred_role: string;
   inferred_skills: string[];
   linkedin_url?: string | null;
+  company_name?: string | null;
+  enrichment_sources?: string[];
   total_matches: number;
   matches: InstantMatchItem[];
+}
+
+export interface LinkedInPipelineResponse {
+  linkedin_url: string;
+  linkedin_slug: string;
+  candidate_name: string;
+  inferred_role: string;
+  inferred_skills: string[];
+  enrichment_sources: string[];
+  decision_gate_passed: boolean;
+  vacancies_found: number;
+  jobs: HunterJob[];
+  line_manager?: {
+    name?: string;
+    title?: string;
+    linkedin_url?: string;
+    email?: string;
+    is_fallback?: boolean;
+  } | null;
+  email_verification_status?: string | null;
+  outreach_subject?: string | null;
+  outreach_body?: string | null;
+  dispatch_result?: { sent?: boolean; provider?: string } | null;
+  connector_status: Record<string, boolean>;
+  message: string;
 }
 
 export interface ManagerUnlockResponse {
@@ -921,11 +948,31 @@ class ApiClient {
     });
   }
 
-  async searchJobs(query: string, country: string = "ae"): Promise<HunterJob[]> {
+  async searchJobs(
+    query: string,
+    country: string = "ae",
+    linkedinId?: string,
+    company?: string
+  ): Promise<HunterJob[]> {
     const searchParams = new URLSearchParams();
     searchParams.set("query", query);
     searchParams.set("country", country);
+    if (linkedinId && linkedinId.trim()) searchParams.set("linkedin_id", linkedinId.trim());
+    if (company && company.trim()) searchParams.set("company", company.trim());
     return this.request<HunterJob[]>(`/applications/search?${searchParams.toString()}`);
+  }
+
+  async runLinkedInPipeline(payload: {
+    linkedin_id: string;
+    company_name?: string;
+    target_role?: string;
+    country?: string;
+    send_outreach?: boolean;
+  }): Promise<LinkedInPipelineResponse> {
+    return this.request<LinkedInPipelineResponse>("/applications/pipeline", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
   }
 
   async getMatchedJobs(params?: {
@@ -943,7 +990,8 @@ class ApiClient {
 
   async publicInstantMatch(payload: {
     linkedin_url?: string;
-    target_role: string;
+    target_role?: string;
+    company_name?: string;
     experience_level?: string;
     work_mode?: string;
     country?: string;

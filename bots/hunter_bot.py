@@ -13,6 +13,7 @@ from urllib.parse import quote_plus
 import httpx
 
 from config import settings
+from services.enrichment_pipeline import search_apify_jobs
 
 logger = logging.getLogger(__name__)
 
@@ -543,9 +544,29 @@ def search_jobs(
                 return cleaned_jobs
 
         logger.warning(
-            f"JSearch API returned {response.status_code} ({response.text[:150]}). Using fallback opportunities."
+            f"JSearch API returned {response.status_code} ({response.text[:150]}). Checking Apify/fallback opportunities."
         )
     except Exception as exc:
-        logger.warning(f"JSearch API request exception: {exc}. Using fallback opportunities.")
+        logger.warning(f"JSearch API request exception: {exc}. Checking Apify/fallback opportunities.")
+
+    apify_raw = search_apify_jobs(search_query, country_code=country_code)
+    if apify_raw:
+        apify_cleaned: List[Dict[str, Any]] = []
+        for item in apify_raw:
+            real_url = item.get("real_url") or ""
+            _register_job_url(item["company_name"], item["job_title"], real_url)
+            apify_cleaned.append({
+                "job_title": item["job_title"],
+                "company_name": item["company_name"],
+                "job_url": None if mask_links else real_url,
+                "apply_url": None if mask_links else real_url,
+                "job_description": item["job_description"],
+                "publisher": item["publisher"],
+                "posted_date": item["posted_date"],
+                "location": item["location"],
+                "is_unlocked": not mask_links,
+            })
+        _JSEARCH_CACHE[cache_key] = (now, apify_raw)
+        return apify_cleaned
 
     return _generate_fallback_jobs(search_query, country_code, mask_links=mask_links)

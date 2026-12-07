@@ -65,6 +65,7 @@ export default function InstantMatchPage() {
 
   const [mode, setMode] = useState<"linkedin" | "quiz">("linkedin");
   const [linkedinInput, setLinkedinInput] = useState("");
+  const [linkedInRoleOverride, setLinkedInRoleOverride] = useState("");
   const [targetRole, setTargetRole] = useState("Software Engineer");
   const [experienceLevel, setExperienceLevel] = useState("mid");
   const [workMode, setWorkMode] = useState("either");
@@ -87,11 +88,11 @@ export default function InstantMatchPage() {
     }
 
     setLoading(true);
-    setLoadingLabel("Reading profile signals & matching hiring decision makers...");
+    setLoadingLabel("Resolving LinkedIn ID via Apify/Apollo & matching hiring decision makers...");
     try {
       const res = await api.publicInstantMatch({
         linkedin_url: parsed.normalized,
-        target_role: targetRole.trim() || "Software Engineer",
+        target_role: linkedInRoleOverride.trim() || undefined,
         work_mode: workMode,
         country,
         skills: skillsInput
@@ -293,13 +294,13 @@ export default function InstantMatchPage() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-400 mb-1">
-                    Target Role
+                    Target Role (optional — auto-detected from LinkedIn ID)
                   </label>
                   <input
                     type="text"
-                    value={targetRole}
-                    onChange={(e) => setTargetRole(e.target.value)}
-                    placeholder="e.g. Software Engineer, Accountant, Nurse, Civil Engineer"
+                    value={linkedInRoleOverride}
+                    onChange={(e) => setLinkedInRoleOverride(e.target.value)}
+                    placeholder="Leave blank to auto-detect from LinkedIn ID"
                     className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white outline-none focus:border-blue-500"
                   />
                 </div>
@@ -482,6 +483,11 @@ export default function InstantMatchPage() {
                 {results.inferred_skills.length > 0 && (
                   <p className="text-[11px] text-slate-400 mt-1">
                     Detected skills: {results.inferred_skills.slice(0, 5).join(", ")}
+                    {results.enrichment_sources && results.enrichment_sources.length > 0 && (
+                      <span className="ml-2 text-emerald-400">
+                        • Source: {results.enrichment_sources.join(", ")}
+                      </span>
+                    )}
                   </p>
                 )}
               </div>

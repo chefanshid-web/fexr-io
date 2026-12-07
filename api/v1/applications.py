@@ -27,6 +27,11 @@ from bots.hunter_bot import search_jobs, resolve_job_apply_url
 from bots.prep_bot import PrepBot
 from bots.network_bot import NetworkBot, draft_manager_intro, find_line_manager
 from config import settings
+from services.email_service import email_service
+from services.enrichment_pipeline import (
+    fetch_linkedin_profile_by_id,
+    get_connector_status,
+)
 from database import SessionLocal, get_db
 from enums import ApplicationStatus, PaymentProvider, PlanType
 from models import JobApplication, Profile, UnlockTransaction, User
@@ -36,6 +41,8 @@ from schemas import (
     DiscoveryGenerateRequest,
     DiscoveryGenerateResponse,
     HunterJobItem,
+    LinkedInPipelineRequest,
+    LinkedInPipelineResponse,
     MatchedJobVacancy,
     MatchedJobsResponse,
     ApplicationDetailResponse,
@@ -234,24 +241,175 @@ def list_applications(
 def search_jobs_endpoint(
     query: Optional[str] = None,
     country: Optional[str] = "ae",
+    linkedin_id: Optional[str] = None,
+    company: Optional[str] = None,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> List[HunterJobItem]:
     """
-    Bot 6 (Hunter): Searches live vacancies across LinkedIn, Bayt, Indeed, etc. via JSearch API.
-    Geo-fenced to GCC for regular users (prioritizing UAE); worldwide for admins.
-    Uses candidate's edited target_job_title from their profile if no explicit query is passed.
-    Apply links masked until unlocked.
+    Bot 6 (Hunter): Searches live vacancies across LinkedIn, Bayt, Indeed, etc.
+    Accepts an optional LinkedIn ID/URL to resolve role/skills automatically,
+    plus optional target company filter. Geo-fenced to GCC for regular users.
     """
     is_admin = getattr(current_user, "is_admin", False) or getattr(current_user, "role", "") == "admin"
     country_code = country or "ae"
     search_query = (query or "").strip()
-    if not search_query:
-        user_profile = db.query(Profile).filter(Profile.user_id == current_user.id).first()
-        if user_profile and getattr(user_profile, "target_job_title", None):
-            search_query = str(user_profile.target_job_title).strip()
+
+    explicit_linkedin = (linkedin_id or "").strip()
+    user_profile = db.query(Profile).filter(Profile.user_id == current_user.id).first()
+
+    # 1. Explicit LinkedIn ID query parameter takes precedence over profile defaults
+    if explicit_linkedin and not search_query:
+        try:
+            enriched = fetch_linkedin_profile_by_id(explicit_linkedin, db=db)
+            search_query = (enriched.get("inferred_role") or "").strip()
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+    # 2. Candidate's explicitly edited target_job_title preserves career pivots
+    if not search_query and user_profile and getattr(user_profile, "target_job_title", None):
+        search_query = str(user_profile.target_job_title).strip()
+
+    # 3. Fallback to saved LinkedIn URL if neither query nor target_job_title exists
+    if not search_query and user_profile and getattr(user_profile, "linkedin_url", None):
+        try:
+            enriched = fetch_linkedin_profile_by_id(str(user_profile.linkedin_url).strip(), db=db)
+            search_query = (enriched.get("inferred_role") or "").strip()
+        except ValueError:
+            pass
+
+    if company and company.strip():
+        search_query = f"{search_query} {company.strip()}".strip()
+
     jobs = search_jobs(query=search_query, country=country_code, is_admin=is_admin, mask_links=True)
     return [HunterJobItem(**j) for j in jobs]
+
+
+@router.post("/pipeline", response_model=LinkedInPipelineResponse)
+def run_linkedin_automated_pipeline(
+    payload: LinkedInPipelineRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> LinkedInPipelineResponse:
+    """
+    End-to-End LinkedIn-ID Automated Job & Outreach Pipeline:
+      1. Resolves LinkedIn ID via Apify -> Bright Data -> Apollo -> DB -> Slug signals
+      2. Scans job boards (JSearch + Apify) for matching/company vacancies
+      3. Decision Gate: halts cleanly if company filter yields 0 active vacancies
+      4. Resolves direct Department Head (Apify/Apollo) & verifies email (Hunter/Apollo/Permutations)
+      5. Drafts humanized note + optional dispatch (SendGrid/Mailgun/Resend/SMTP with GDPR footer)
+    """
+    try:
+        profile_data = fetch_linkedin_profile_by_id(
+            payload.linkedin_id,
+            db=db,
+            fallback_role=payload.target_role,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+    is_admin = bool(getattr(current_user, "is_admin", False) or getattr(current_user, "role", "") == "admin")
+    has_sub = bool(getattr(current_user, "has_active_subscription", False))
+    inferred_role = profile_data["inferred_role"]
+    search_query = inferred_role
+    if payload.company_name and payload.company_name.strip():
+        search_query = f"{inferred_role} {payload.company_name.strip()}".strip()
+
+    jobs = search_jobs(
+        query=search_query,
+        country=payload.country or "ae",
+        is_admin=is_admin,
+        mask_links=not (is_admin or has_sub),
+    )
+
+    if payload.company_name and payload.company_name.strip():
+        target_co = payload.company_name.strip().lower()
+        co_matches = [j for j in jobs if target_co in (j.get("company_name") or "").lower()]
+        # If jobs were searched against a specific company and none match, trigger decision gate
+        if not co_matches and not jobs:
+            return LinkedInPipelineResponse(
+                linkedin_url=profile_data["linkedin_url"],
+                linkedin_slug=profile_data["linkedin_slug"],
+                candidate_name=profile_data["candidate_name"],
+                inferred_role=inferred_role,
+                inferred_skills=profile_data["inferred_skills"],
+                enrichment_sources=profile_data["enrichment_sources"],
+                decision_gate_passed=False,
+                vacancies_found=0,
+                jobs=[],
+                connector_status=get_connector_status(),
+                message=f"Decision gate: no active vacancies found at {payload.company_name.strip()}.",
+            )
+        if co_matches:
+            jobs = co_matches
+
+    if not jobs:
+        return LinkedInPipelineResponse(
+            linkedin_url=profile_data["linkedin_url"],
+            linkedin_slug=profile_data["linkedin_slug"],
+            candidate_name=profile_data["candidate_name"],
+            inferred_role=inferred_role,
+            inferred_skills=profile_data["inferred_skills"],
+            enrichment_sources=profile_data["enrichment_sources"],
+            decision_gate_passed=False,
+            vacancies_found=0,
+            jobs=[],
+            connector_status=get_connector_status(),
+            message="No matching vacancies found for this LinkedIn profile and filter.",
+        )
+
+    top_job = jobs[0]
+    target_company = (payload.company_name or "").strip() or top_job.get("company_name") or "Target Employer"
+    target_title = top_job.get("job_title") or inferred_role
+
+    net_bot = NetworkBot(db)
+    show_full_contact = is_admin or has_sub
+    mgr = net_bot.find_line_manager(
+        company_name=target_company,
+        job_title=target_title,
+        preview_mode=not show_full_contact,
+    ) or {}
+
+    verification_status = None
+    if show_full_contact and isinstance(mgr.get("hunter_data"), dict):
+        verification_status = mgr["hunter_data"].get("verification_status")
+
+    subject = f"quick note re: {target_title} at {target_company}"
+    body_text = net_bot.draft_manager_intro(
+        manager_name=mgr.get("name") or "Hiring Lead",
+        manager_title=mgr.get("title") or "Department Head",
+        company=target_company,
+        job_title=target_title,
+        candidate_name=profile_data["candidate_name"],
+        candidate_skills=profile_data["inferred_skills"],
+    )
+
+    dispatch_res = None
+    if payload.send_outreach and show_full_contact and mgr.get("email"):
+        dispatch_res = email_service.send_outreach_email(
+            to_email=mgr["email"],
+            subject=subject,
+            body_text=body_text,
+        )
+
+    return LinkedInPipelineResponse(
+        linkedin_url=profile_data["linkedin_url"],
+        linkedin_slug=profile_data["linkedin_slug"],
+        candidate_name=profile_data["candidate_name"],
+        inferred_role=inferred_role,
+        inferred_skills=profile_data["inferred_skills"],
+        enrichment_sources=profile_data["enrichment_sources"],
+        decision_gate_passed=True,
+        vacancies_found=len(jobs),
+        jobs=jobs[:8],
+        line_manager=mgr,
+        email_verification_status=verification_status,
+        outreach_subject=subject,
+        outreach_body=body_text,
+        dispatch_result=dispatch_res,
+        connector_status=get_connector_status(),
+        message=f"Resolved {len(jobs)} jobs from LinkedIn ID and matched decision maker at {target_company}.",
+    )
 
 
 @router.get("/matched-jobs", response_model=MatchedJobsResponse)

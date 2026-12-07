@@ -45,6 +45,14 @@ services:
         sync: false
       - key: RESEND_API_KEY
         sync: false
+      - key: SENDGRID_API_KEY
+        sync: false
+      - key: SENDGRID_FROM_EMAIL
+        sync: false
+      - key: MAILGUN_API_KEY
+        sync: false
+      - key: MAILGUN_DOMAIN
+        sync: false
       - key: SMTP_HOST
         value: smtp.gmail.com
       - key: SMTP_PORT
@@ -60,6 +68,10 @@ services:
       - key: TAP_API_KEY
         sync: false
       - key: TAP_WEBHOOK_SECRET
+        sync: false
+      - key: APIFY_API_TOKEN
+        sync: false
+      - key: BRIGHT_DATA_API_KEY
         sync: false
       - key: APOLLO_API_KEY
         sync: false

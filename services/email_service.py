@@ -583,7 +583,7 @@ class EmailService:
         job_info: Optional[Dict[str, Any]] = None,
         manager_info: Optional[Dict[str, Any]] = None,
         has_unlocked_manager: bool = False,
-        candidate_name: str = "Muhammed Ansheed KP",
+        candidate_name: str = "Candidate",
         photo_data: Optional[str] = None,
     ) -> bool:
         return send_package_email(
@@ -596,6 +596,86 @@ class EmailService:
             candidate_name=candidate_name,
             photo_data=photo_data,
         )
+
+    @staticmethod
+    def send_outreach_email(
+        to_email: str,
+        subject: str,
+        body_text: str,
+        from_email: Optional[str] = None,
+        unsubscribe_url: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Dispatches direct recruiter/manager outreach with GDPR unsubscribe footer.
+        Provider order: SendGrid -> Mailgun -> Resend -> Gmail SMTP -> Mock preview.
+        """
+        import requests as _requests
+
+        footer_url = unsubscribe_url or f"{settings.FRONTEND_URL.rstrip('/')}/settings"
+        full_text = f"{body_text.strip()}\n\n---\nIf you prefer not to receive direct career outreach, opt out here: {footer_url}"
+        html_body = "".join(f"<p>{line}</p>" for line in full_text.split("\n") if line.strip())
+
+        sg_key = (getattr(settings, "SENDGRID_API_KEY", "") or "").strip()
+        sg_from = from_email or (getattr(settings, "SENDGRID_FROM_EMAIL", "") or "").strip() or (getattr(settings, "SMTP_USER", "") or "outreach@flexir.ai")
+        if sg_key and not sg_key.startswith(("mock_", "test_")):
+            try:
+                r = _requests.post(
+                    "https://api.sendgrid.com/v3/mail/send",
+                    headers={"Authorization": f"Bearer {sg_key}", "Content-Type": "application/json"},
+                    json={
+                        "personalizations": [{"to": [{"email": to_email}]}],
+                        "from": {"email": sg_from},
+                        "subject": subject,
+                        "content": [
+                            {"type": "text/plain", "value": full_text},
+                            {"type": "text/html", "value": html_body},
+                        ],
+                    },
+                    timeout=10,
+                )
+                if r.status_code in (200, 202):
+                    return {"sent": True, "provider": "sendgrid"}
+            except Exception as exc:
+                logger.warning(f"SendGrid outreach failed: {exc}")
+
+        mg_key = (getattr(settings, "MAILGUN_API_KEY", "") or "").strip()
+        mg_domain = (getattr(settings, "MAILGUN_DOMAIN", "") or "").strip()
+        if mg_key and mg_domain:
+            try:
+                r = _requests.post(
+                    f"https://api.mailgun.net/v3/{mg_domain}/messages",
+                    auth=("api", mg_key),
+                    data={
+                        "from": f"FLEXIR.AI <postmaster@{mg_domain}>",
+                        "to": [to_email],
+                        "subject": subject,
+                        "text": full_text,
+                        "html": html_body,
+                    },
+                    timeout=10,
+                )
+                if r.status_code == 200:
+                    return {"sent": True, "provider": "mailgun"}
+            except Exception as exc:
+                logger.warning(f"Mailgun outreach failed: {exc}")
+
+        if is_resend_configured():
+            try:
+                resend.api_key = settings.RESEND_API_KEY
+                resend.Emails.send({
+                    "from": "FLEXIR.AI <onboarding@resend.dev>",
+                    "to": [to_email],
+                    "subject": subject,
+                    "html": html_body,
+                })
+                return {"sent": True, "provider": "resend"}
+            except Exception as exc:
+                logger.warning(f"Resend outreach failed: {exc}")
+
+        if is_smtp_configured() and send_smtp_email(to_email, subject, html_body):
+            return {"sent": True, "provider": "smtp"}
+
+        return {"sent": False, "provider": "draft_only"}
 
 
 email_service = EmailService()

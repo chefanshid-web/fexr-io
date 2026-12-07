@@ -79,6 +79,8 @@ export default function DashboardPage() {
   // Job Form state
   // Hunter Bot (Bot 6) Job Search
   const [targetJobTitle, setTargetJobTitle] = useState("");
+  const [linkedInSearchId, setLinkedInSearchId] = useState("");
+  const [targetCompanyFilter, setTargetCompanyFilter] = useState("");
   const [targetCountry, setTargetCountry] = useState("ae");
   const [hunterJobs, setHunterJobs] = useState<HunterJob[]>([]);
   const [searchingJobs, setSearchingJobs] = useState(false);
@@ -127,8 +129,10 @@ export default function DashboardPage() {
           if (matchedRes.candidate_name) setCandidateName(matchedRes.candidate_name);
         }
         const preferredRole = profileRes?.target_job_title?.trim() || profileRes?.target_industry?.trim() || "";
+        const savedLinkedIn = profileRes?.linkedin_url?.trim() || "";
         setTargetJobTitle(preferredRole);
-        api.searchJobs(preferredRole, "ae")
+        if (savedLinkedIn) setLinkedInSearchId(savedLinkedIn);
+        api.searchJobs(preferredRole, "ae", savedLinkedIn || undefined)
           .then((jobs) => setHunterJobs(jobs))
           .catch((err) => console.warn("Hunter jobs load error:", err));
       } catch (err: any) {
@@ -245,7 +249,12 @@ export default function DashboardPage() {
     setSearchingJobs(true);
     try {
       const q = targetJobTitle.trim();
-      const results = await api.searchJobs(q, targetCountry);
+      const results = await api.searchJobs(
+        q,
+        targetCountry,
+        linkedInSearchId.trim() || undefined,
+        targetCompanyFilter.trim() || undefined
+      );
       setHunterJobs(results);
     } catch (err: any) {
       setError(err instanceof Error ? err.message : "Failed to search jobs.");
@@ -744,20 +753,46 @@ export default function DashboardPage() {
 
               {/* Search Form */}
               <form onSubmit={handleSearchJobs} className="grid grid-cols-1 md:grid-cols-12 gap-3 pt-1">
-                <div className="md:col-span-6 space-y-1">
+                <div className="md:col-span-4 space-y-1">
                   <label className="text-[11px] font-bold text-gray-700 uppercase tracking-wider block">
                     Target Job Title
                   </label>
                   <div className="relative">
                     <input
                       type="text"
-                      placeholder="e.g. Software Engineer, Accountant, Nurse, Sales Manager, Civil Engineer..."
+                      placeholder="e.g. Software Engineer, Accountant, Nurse..."
                       value={targetJobTitle}
                       onChange={(e) => setTargetJobTitle(e.target.value)}
                       className="w-full pl-9 pr-4 py-2.5 bg-gray-50/80 border border-gray-200 rounded-2xl text-xs font-medium focus:bg-white focus:ring-2 focus:ring-blue-600 focus:border-blue-600 outline-none transition-all placeholder:text-gray-400"
                     />
                     <span className="absolute left-3 top-2.5 text-gray-400 text-sm">💼</span>
                   </div>
+                </div>
+
+                <div className="md:col-span-3 space-y-1">
+                  <label className="text-[11px] font-bold text-gray-700 uppercase tracking-wider block">
+                    LinkedIn ID / URL
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="linkedin.com/in/your-id"
+                    value={linkedInSearchId}
+                    onChange={(e) => setLinkedInSearchId(e.target.value)}
+                    className="w-full px-3.5 py-2.5 bg-gray-50/80 border border-gray-200 rounded-2xl text-xs font-medium focus:bg-white focus:ring-2 focus:ring-blue-600 focus:border-blue-600 outline-none transition-all placeholder:text-gray-400"
+                  />
+                </div>
+
+                <div className="md:col-span-2 space-y-1">
+                  <label className="text-[11px] font-bold text-gray-700 uppercase tracking-wider block">
+                    Company (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Shipa, Careem"
+                    value={targetCompanyFilter}
+                    onChange={(e) => setTargetCompanyFilter(e.target.value)}
+                    className="w-full px-3.5 py-2.5 bg-gray-50/80 border border-gray-200 rounded-2xl text-xs font-medium focus:bg-white focus:ring-2 focus:ring-blue-600 focus:border-blue-600 outline-none transition-all placeholder:text-gray-400"
+                  />
                 </div>
 
                 <div className="md:col-span-3 space-y-1">
@@ -784,11 +819,11 @@ export default function DashboardPage() {
                   </div>
                 </div>
 
-                <div className="md:col-span-3 flex items-end">
+                <div className="md:col-span-12 flex justify-end">
                   <button
                     type="submit"
                     disabled={searchingJobs}
-                    className="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 disabled:bg-blue-300 text-white font-bold rounded-2xl text-xs shadow-sm hover:scale-[1.02] active:scale-95 transition-all flex items-center justify-center gap-2 cursor-pointer h-[42px]"
+                    className="w-full md:w-auto px-6 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:bg-blue-300 text-white font-bold rounded-2xl text-xs shadow-sm hover:scale-[1.02] active:scale-95 transition-all flex items-center justify-center gap-2 cursor-pointer h-[42px]"
                   >
                     {searchingJobs ? (
                       <>

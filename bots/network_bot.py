@@ -17,6 +17,10 @@ import requests
 from sqlalchemy.orm import Session
 
 from config import settings
+from services.enrichment_pipeline import (
+    find_and_verify_work_email,
+    search_linkedin_decision_makers,
+)
 from services.hierarchy_service import (
     get_target_manager_titles,
     get_fallback_manager_titles,
@@ -115,16 +119,20 @@ class NetworkBot:
         if clean_company.lower() in {"fail_company", "unfindable_corp", "no_manager_found"}:
             return None
 
-        # 1. Run primary Apollo search with specific niche or direct titles
-        person = self._search_apollo_people(clean_company, primary_titles)
+        # 1. Run primary Apollo / Apify search with specific niche or direct titles
+        person = search_linkedin_decision_makers(clean_company, primary_titles)
+        if not person:
+            person = self._search_apollo_people(clean_company, primary_titles)
         if person:
             is_fallback = False
             title = person.get("title") or primary_target_title
             raw_apollo_data = person
         else:
             # 2. Hierarchy Fallback: Escalate search to executive/company level
-            logger.info(f"No direct match found in Apollo for {primary_titles}. Escalating to fallback titles: {fallback_titles}")
-            person = self._search_apollo_people(clean_company, fallback_titles)
+            logger.info(f"No direct match found via Apify/Apollo for {primary_titles}. Escalating to fallback titles: {fallback_titles}")
+            person = search_linkedin_decision_makers(clean_company, fallback_titles)
+            if not person:
+                person = self._search_apollo_people(clean_company, fallback_titles)
             if person:
                 is_fallback = True
                 title = person.get("title") or fallback_target_title
@@ -135,14 +143,26 @@ class NetworkBot:
             last_name = person.get("last_name", "")
             full_name = person.get("name") or f"{first_name} {last_name}".strip()
             linkedin = person.get("linkedin_url") or f"https://www.linkedin.com/in/{first_name.lower()}-{last_name.lower()}-{company_slug}"
-            email = person.get("email") or ""
-            domain = person.get("organization", {}).get("primary_domain") or default_domain
+            domain = (person.get("organization") or {}).get("primary_domain") or default_domain
 
-            if not email and first_name:
-                email, raw_hunter_data = self._find_hunter_email(first_name, last_name, clean_company, domain)
-
-            if not email:
-                email = f"{first_name.lower()}.{last_name.lower()}@{domain}" if first_name else f"hiring@{domain}"
+            email_lookup = find_and_verify_work_email(
+                first_name=first_name,
+                last_name=last_name,
+                company=clean_company,
+                domain=domain,
+                apollo_person=person,
+            )
+            email = email_lookup.get("email") or (
+                f"{first_name.lower()}.{last_name.lower()}@{domain}" if first_name else f"hiring@{domain}"
+            )
+            raw_hunter_data = email_lookup.get("hunter_data") or {}
+            if isinstance(raw_hunter_data, dict):
+                raw_hunter_data = {
+                    **raw_hunter_data,
+                    "verification_status": email_lookup.get("verification_status"),
+                    "email_verified": email_lookup.get("verified"),
+                    "email_provider": email_lookup.get("provider"),
+                }
 
             manager_result = {
                 "name": full_name or "Hiring Manager",
@@ -198,28 +218,9 @@ class NetworkBot:
         return self.find_line_manager(company_name, job_title, department, preview_mode=True)
 
     def _find_hunter_email(self, first_name: str, last_name: str, company: str, domain: str) -> tuple[str, Optional[dict[str, Any]]]:
-        """Finds work email using Hunter.io Email Finder API."""
-        hunter_key = getattr(settings, "HUNTER_API_KEY", "")
-        if not hunter_key or hunter_key.startswith("mock_") or not first_name:
-            return "", None
-
-        try:
-            url = "https://api.hunter.io/v2/email-finder"
-            params = {
-                "api_key": hunter_key,
-                "first_name": first_name,
-                "last_name": last_name,
-                "company": company,
-                "domain": domain,
-            }
-            resp = requests.get(url, params=params, timeout=5)
-            if resp.status_code == 200:
-                data = resp.json().get("data", {})
-                return data.get("email", ""), data
-        except Exception as exc:
-            logger.warning(f"Hunter.io Email Finder call failed: {exc}")
-
-        return "", None
+        """Finds and verifies work email using Hunter.io Finder -> Apollo -> Permutation Verifier cascade."""
+        res = find_and_verify_work_email(first_name=first_name, last_name=last_name, company=company, domain=domain)
+        return res.get("email", ""), res.get("hunter_data")
 
     def _generate_fallback_manager(self, company: str, title: str, domain: str) -> dict[str, str]:
         """Generates a realistic manager profile for GCC & global companies when in mock mode."""

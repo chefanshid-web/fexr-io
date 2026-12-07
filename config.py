@@ -43,6 +43,10 @@ class Settings(BaseSettings):
 
     # Email Delivery
     RESEND_API_KEY: str = ""
+    SENDGRID_API_KEY: str = ""
+    SENDGRID_FROM_EMAIL: str = ""
+    MAILGUN_API_KEY: str = ""
+    MAILGUN_DOMAIN: str = ""
     SMTP_HOST: str = "smtp.gmail.com"
     SMTP_PORT: int = 587
     SMTP_USER: str = ""
@@ -58,10 +62,16 @@ class Settings(BaseSettings):
     # AI Models
     GEMINI_API_KEY: str = "AIzaSy_mock_gemini_key_fexr"
 
-    # Line Manager & Intelligence APIs
+    # Line Manager, Scraper & Intelligence APIs
+    APIFY_API_TOKEN: str = ""
+    APIFY_LINKEDIN_PROFILE_ACTOR: str = "harvestapi/linkedin-profile-scraper"
+    APIFY_LINKEDIN_JOBS_ACTOR: str = "curious_coder/linkedin-jobs-scraper"
+    APIFY_INDEED_ACTOR: str = "misceres/indeed-scraper"
+    BRIGHT_DATA_API_KEY: str = ""
     APOLLO_API_KEY: str = ""
     HUNTER_API_KEY: str = ""
     JSEARCH_API_KEY: str = Field(default="", description="RapidAPI key for JSearch live job search API")
+    ENRICHMENT_MIN_DELAY_SECONDS: float = 0.0
 
     # Load .env file automatically
     model_config = SettingsConfigDict(env_file=os.path.join(os.path.dirname(__file__), ".env"), extra="ignore")

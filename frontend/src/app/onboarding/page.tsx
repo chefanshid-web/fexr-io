@@ -27,9 +27,13 @@ export default function OnboardingPage() {
   const normalizeLinkedInUrl = (raw?: string | null): string => {
     const trimmed = (raw || "").trim();
     if (!trimmed) return "";
+    const slugMatch = trimmed.match(/linkedin\.com\/(?:mwlite\/)?(?:in|pub)\/([^/?#]+)/i);
+    if (slugMatch && slugMatch[1]) {
+      return `https://www.linkedin.com/in/${decodeURIComponent(slugMatch[1]).trim().toLowerCase()}`;
+    }
     return /^https?:\/\//i.test(trimmed)
-      ? trimmed
-      : `https://${trimmed.replace(/^\/+/, "")}`;
+      ? trimmed.split("?")[0].split("#")[0]
+      : `https://${trimmed.replace(/^\/+/, "").split("?")[0].split("#")[0]}`;
   };
 
   const [form, setForm] = useState<ProfileIntakePayload>({

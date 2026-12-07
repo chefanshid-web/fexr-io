@@ -328,7 +328,8 @@ class ManagerMessageResponse(BaseModel):
 
 class InstantMatchRequest(BaseModel):
     linkedin_url: Optional[str] = Field(None, max_length=500)
-    target_role: str = Field(..., min_length=2, max_length=150)
+    target_role: Optional[str] = Field(default=None, max_length=150)
+    company_name: Optional[str] = Field(default=None, max_length=150)
     experience_level: Optional[str] = Field(default="mid", max_length=60)
     work_mode: Optional[str] = Field(default="either", max_length=40)
     country: Optional[str] = Field(default="ae", max_length=10)
@@ -354,8 +355,37 @@ class InstantMatchResponse(BaseModel):
     inferred_role: str
     inferred_skills: List[str] = Field(default_factory=list)
     linkedin_url: Optional[str] = None
+    company_name: Optional[str] = None
+    enrichment_sources: List[str] = Field(default_factory=list)
     total_matches: int
     matches: List[InstantMatchItem] = Field(default_factory=list)
+
+
+class LinkedInPipelineRequest(BaseModel):
+    linkedin_id: str = Field(..., min_length=2, max_length=500)
+    company_name: Optional[str] = Field(default=None, max_length=150)
+    target_role: Optional[str] = Field(default=None, max_length=150)
+    country: Optional[str] = Field(default="ae", max_length=10)
+    send_outreach: bool = False
+
+
+class LinkedInPipelineResponse(BaseModel):
+    linkedin_url: str
+    linkedin_slug: str
+    candidate_name: str
+    inferred_role: str
+    inferred_skills: List[str] = Field(default_factory=list)
+    enrichment_sources: List[str] = Field(default_factory=list)
+    decision_gate_passed: bool
+    vacancies_found: int
+    jobs: List[dict[str, Any]] = Field(default_factory=list)
+    line_manager: Optional[dict[str, Any]] = None
+    email_verification_status: Optional[str] = None
+    outreach_subject: Optional[str] = None
+    outreach_body: Optional[str] = None
+    dispatch_result: Optional[dict[str, Any]] = None
+    connector_status: dict[str, bool] = Field(default_factory=dict)
+    message: str
 
 
 # ==============================================================================

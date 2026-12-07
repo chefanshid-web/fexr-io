@@ -20,6 +20,11 @@ from bots.network_bot import NetworkBot
 from bots.questionnaire_bot import QuestionnaireBot
 from database import get_db
 from schemas import InstantMatchItem, InstantMatchRequest, InstantMatchResponse
+from services.enrichment_pipeline import (
+    fetch_linkedin_profile_by_id,
+    get_connector_status,
+    normalize_linkedin_profile_url,
+)
 
 router = APIRouter(prefix="/public", tags=["Public Funnel"])
 
@@ -47,24 +52,27 @@ def _validate_and_normalize_linkedin(raw_url: Optional[str]) -> Optional[str]:
     if not raw_url or not raw_url.strip():
         return None
     cleaned = raw_url.strip()
-    if not re.search(r"linkedin\.com", cleaned, re.IGNORECASE):
+    if "linkedin.com" in cleaned.lower():
+        if not re.search(r"linkedin\.com/(?:mwlite/)?(?:in|pub)/([^/?#]+)", cleaned, re.IGNORECASE):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Please paste your profile link like linkedin.com/in/yourname.",
+            )
+    elif "/" in re.sub(r"^https?://", "", cleaned, flags=re.IGNORECASE) and not re.sub(r"^https?://", "", cleaned, flags=re.IGNORECASE).lower().startswith("in/"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="That doesn't look like a LinkedIn profile link (expected linkedin.com/in/yourname).",
+            detail="That doesn't look like a LinkedIn profile link or ID (expected linkedin.com/in/yourname).",
         )
-    match = re.search(r"linkedin\.com/(?:mwlite/)?(?:in|pub)/([^/?#]+)", cleaned, re.IGNORECASE)
-    if not match:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Please paste your profile link like linkedin.com/in/yourname.",
-        )
-    slug = match.group(1).strip().lower()
-    if slug == "me":
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="That link opens whoever is signed in, not you. Copy your public linkedin.com/in/yourname link.",
-        )
-    return f"https://www.linkedin.com/in/{slug}"
+    try:
+        return normalize_linkedin_profile_url(cleaned)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+
+@router.get("/connectors")
+def public_connector_status() -> dict[str, bool]:
+    """Reports safe boolean connection status of configured LinkedIn/Email/Job APIs."""
+    return get_connector_status()
 
 
 def _build_instant_matches(
@@ -143,18 +151,41 @@ def public_instant_match(
     request: Request,
     db: Session = Depends(get_db),
 ) -> InstantMatchResponse:
-    """Zero-signup 60-second match endpoint via LinkedIn URL or quick quiz inputs."""
+    """Zero-signup 60-second match endpoint via LinkedIn ID/URL or quick quiz inputs."""
     _enforce_rate_limit(request)
     normalized_linkedin = _validate_and_normalize_linkedin(payload.linkedin_url)
+    explicit_role = (payload.target_role or "").strip()
+    if not normalized_linkedin and len(explicit_role) < 2:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Please paste your LinkedIn ID/URL or enter a target role.",
+        )
+
     candidate_hint = None
+    inferred_role = explicit_role
+    inferred_skills = list(payload.skills or [])
+    enrichment_sources: list[str] = ["quiz_inputs"]
+
     if normalized_linkedin:
-        slug = normalized_linkedin.rstrip("/").split("/")[-1]
-        candidate_hint = " ".join(part.capitalize() for part in slug.split("-")[:2] if not part.isdigit())
+        enriched = fetch_linkedin_profile_by_id(
+            normalized_linkedin,
+            db=db,
+            fallback_role=explicit_role or None,
+            fallback_skills=inferred_skills or None,
+        )
+        candidate_hint = enriched.get("candidate_name") or None
+        inferred_role = enriched.get("inferred_role") or explicit_role or "Operations & Growth Specialist"
+        inferred_skills = enriched.get("inferred_skills") or inferred_skills
+        enrichment_sources = enriched.get("enrichment_sources") or ["linkedin_slug_signals"]
+
+    search_role = inferred_role
+    if payload.company_name and payload.company_name.strip():
+        search_role = f"{inferred_role} {payload.company_name.strip()}"
 
     matches = _build_instant_matches(
         db=db,
-        role=payload.target_role,
-        skills=payload.skills,
+        role=search_role,
+        skills=inferred_skills,
         country=payload.country or "ae",
         work_mode=payload.work_mode or "either",
         candidate_name=candidate_hint,
@@ -162,9 +193,11 @@ def public_instant_match(
     return InstantMatchResponse(
         source="linkedin" if normalized_linkedin else "quiz",
         candidate_name=candidate_hint,
-        inferred_role=payload.target_role.strip(),
-        inferred_skills=payload.skills[:6],
+        inferred_role=inferred_role,
+        inferred_skills=inferred_skills[:8],
         linkedin_url=normalized_linkedin,
+        company_name=payload.company_name.strip() if payload.company_name else None,
+        enrichment_sources=enrichment_sources,
         total_matches=len(matches),
         matches=matches,
     )
