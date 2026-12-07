@@ -8,12 +8,14 @@ import { api, InstantMatchItem, InstantMatchResponse } from "@/lib/api";
 
 const ROLE_PRESETS = [
   "Software Engineer",
-  "Chef / Hospitality",
   "Product Manager",
+  "Financial Accountant",
+  "Registered Nurse",
+  "Civil / MEP Engineer",
   "Sales & Growth",
-  "Operations",
-  "Data & AI",
-  "Finance",
+  "Supply Chain & Operations",
+  "HR & Talent",
+  "Hospitality & Culinary",
 ];
 
 const EXPERIENCE_LEVELS = [
@@ -297,7 +299,7 @@ export default function InstantMatchPage() {
                     type="text"
                     value={targetRole}
                     onChange={(e) => setTargetRole(e.target.value)}
-                    placeholder="e.g. Barista, Full Stack Developer, Operations"
+                    placeholder="e.g. Software Engineer, Accountant, Nurse, Civil Engineer"
                     className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white outline-none focus:border-blue-500"
                   />
                 </div>

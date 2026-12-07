@@ -73,87 +73,362 @@ def resolve_job_apply_url(
     return f"https://www.linkedin.com/jobs/search/?keywords={q}&location=United%20Arab%20Emirates"
 
 
+def _detect_job_domain(query: str) -> str:
+    """Classifies a job search query into an industry domain so fallback results match any profession."""
+    ql = (query or "").lower()
+    if any(k in ql for k in ("chef", "cook", "culinary", "commis", "barista", "pastry", "bakery", "butcher", "hotel", "hospitality", "waiter", "hostess", "restaurant", "banquet", "f&b", "concierge")):
+        return "hospitality"
+    if any(k in ql for k in ("software", "developer", "engineer", "backend", "frontend", "fullstack", "python", "react", "node", "devops", "cloud", "data", "ai", "ml", "cyber", "qa", "ui", "ux", "product manager", "tech")):
+        if any(k in ql for k in ("civil", "mechanical", "electrical", "mep", "hvac", "structural", "site", "construction", "architect", "petroleum", "oil", "gas")):
+            return "engineering"
+        return "tech"
+    if any(k in ql for k in ("civil", "mechanical", "electrical", "mep", "hvac", "structural", "site", "construction", "architect", "petroleum", "oil", "gas")):
+        return "engineering"
+    if any(k in ql for k in ("accountant", "accounting", "finance", "audit", "tax", "bank", "treasury", "payroll", "controller", "cpa", "acca", "cfa", "financial")):
+        return "finance"
+    if any(k in ql for k in ("nurse", "doctor", "physician", "pharmacist", "medical", "clinical", "dental", "therapist", "healthcare", "hospital", "radiolog")):
+        return "healthcare"
+    if any(k in ql for k in ("sales", "marketing", "growth", "seo", "sem", "content", "brand", "business development", "bdr", "sdr", "social media", "digital", "account executive")):
+        return "sales_marketing"
+    if any(k in ql for k in ("logistics", "supply chain", "warehouse", "procurement", "buyer", "fleet", "driver", "dispatcher", "operations", "project manager", "hr", "human resources", "recruiter", "talent", "legal", "lawyer", "teacher", "educator", "admin")):
+        return "operations"
+    return "general"
+
+
+_INDUSTRY_EMPLOYERS: Dict[str, List[Dict[str, str]]] = {
+    "tech": [
+        {
+            "company_name": "Careem",
+            "publisher": "LinkedIn",
+            "team": "Platform & Engineering",
+            "desc": "building scalable distributed systems, clean APIs, and reliable customer-facing products across the MENA region.",
+            "slug": "careem-dubai",
+        },
+        {
+            "company_name": "Noon",
+            "publisher": "Bayt",
+            "team": "Commerce Technology",
+            "desc": "shipping high-throughput e-commerce workflows, real-time analytics, and resilient cloud services.",
+            "slug": "noon-dubai",
+        },
+        {
+            "company_name": "G42",
+            "publisher": "LinkedIn",
+            "team": "AI & Cloud Solutions",
+            "desc": "deploying enterprise AI infrastructure, secure data pipelines, and mission-critical software.",
+            "slug": "g42-abudhabi",
+        },
+        {
+            "company_name": "Talabat",
+            "publisher": "Indeed",
+            "team": "Core Product & Logistics Tech",
+            "desc": "optimizing delivery routing, high-concurrency services, and cross-functional agile execution.",
+            "slug": "talabat-dubai",
+        },
+        {
+            "company_name": "Tabby",
+            "publisher": "LinkedIn",
+            "team": "Fintech Engineering",
+            "desc": "developing low-latency payment rails, risk scoring pipelines, and seamless merchant integrations.",
+            "slug": "tabby-dubai",
+        },
+    ],
+    "finance": [
+        {
+            "company_name": "Emirates NBD",
+            "publisher": "LinkedIn",
+            "team": "Corporate Finance & Risk",
+            "desc": "managing financial reporting, IFRS compliance, treasury controls, and executive variance analysis.",
+            "slug": "emirates-nbd-dubai",
+        },
+        {
+            "company_name": "PwC Middle East",
+            "publisher": "Indeed",
+            "team": "Assurance & Tax Advisory",
+            "desc": "delivering GCC VAT/corporate tax advisory, statutory audits, and enterprise financial modeling.",
+            "slug": "pwc-middle-east",
+        },
+        {
+            "company_name": "First Abu Dhabi Bank (FAB)",
+            "publisher": "Bayt",
+            "team": "Finance & Audit",
+            "desc": "overseeing reconciliations, regulatory filings, capital planning, and cross-border banking operations.",
+            "slug": "fab-abudhabi",
+        },
+        {
+            "company_name": "Deloitte Middle East",
+            "publisher": "LinkedIn",
+            "team": "Financial Advisory",
+            "desc": "supporting M&A due diligence, budgeting, financial controls, and stakeholder reporting.",
+            "slug": "deloitte-dubai",
+        },
+        {
+            "company_name": "Mubadala",
+            "publisher": "LinkedIn",
+            "team": "Portfolio Finance",
+            "desc": "driving investment analytics, quarterly valuation reviews, and institutional governance.",
+            "slug": "mubadala-abudhabi",
+        },
+    ],
+    "healthcare": [
+        {
+            "company_name": "Cleveland Clinic Abu Dhabi",
+            "publisher": "LinkedIn",
+            "team": "Clinical Care & Operations",
+            "desc": "delivering evidence-based patient care, DOH/DHA clinical compliance, and multidisciplinary coordination.",
+            "slug": "ccad-abudhabi",
+        },
+        {
+            "company_name": "Mediclinic Middle East",
+            "publisher": "Bayt",
+            "team": "Medical Services",
+            "desc": "maintaining JCI clinical quality standards, electronic medical record accuracy, and patient safety.",
+            "slug": "mediclinic-dubai",
+        },
+        {
+            "company_name": "Burjeel Holdings",
+            "publisher": "Indeed",
+            "team": "Hospital Care Division",
+            "desc": "supporting inpatient/outpatient workflows, diagnostics coordination, and compassionate clinical excellence.",
+            "slug": "burjeel-uae",
+        },
+        {
+            "company_name": "Aster DM Healthcare",
+            "publisher": "Naukrigulf",
+            "team": "Healthcare Network",
+            "desc": "managing clinical protocols, patient triage, pharmacy/care compliance, and quality audits.",
+            "slug": "aster-dubai",
+        },
+        {
+            "company_name": "American Hospital Dubai",
+            "publisher": "LinkedIn",
+            "team": "Specialist Clinical Unit",
+            "desc": "upholding international healthcare benchmarks and seamless specialist patient support.",
+            "slug": "american-hospital-dubai",
+        },
+    ],
+    "engineering": [
+        {
+            "company_name": "ADNOC",
+            "publisher": "LinkedIn",
+            "team": "Capital Projects & Engineering",
+            "desc": "leading HSE-compliant engineering execution, technical design reviews, and contractor coordination.",
+            "slug": "adnoc-abudhabi",
+        },
+        {
+            "company_name": "Aldar Properties",
+            "publisher": "Bayt",
+            "team": "Development & Construction",
+            "desc": "overseeing site delivery, QA/QC inspections, MEP/civil coordination, and schedule adherence.",
+            "slug": "aldar-abudhabi",
+        },
+        {
+            "company_name": "Emaar Properties",
+            "publisher": "Indeed",
+            "team": "Infrastructure & Projects",
+            "desc": "managing structural/MEP packages, BIM reviews, vendor milestones, and handover quality.",
+            "slug": "emaar-dubai",
+        },
+        {
+            "company_name": "AtkinsRealis Middle East",
+            "publisher": "LinkedIn",
+            "team": "Design & Engineering Consultancy",
+            "desc": "delivering AutoCAD/Revit technical packages, load calculations, and multidisciplinary compliance.",
+            "slug": "atkinsrealis-mena",
+        },
+        {
+            "company_name": "Dar Al-Handasah",
+            "publisher": "Naukrigulf",
+            "team": "Engineering Operations",
+            "desc": "supervising large-scale infrastructure designs, BOQ evaluations, and site quality control.",
+            "slug": "dar-dubai",
+        },
+    ],
+    "sales_marketing": [
+        {
+            "company_name": "Majid Al Futtaim",
+            "publisher": "LinkedIn",
+            "team": "Commercial & Growth",
+            "desc": "driving revenue targets, omnichannel customer acquisition, campaign ROI, and B2B/B2C partnerships.",
+            "slug": "maf-dubai",
+        },
+        {
+            "company_name": "Property Finder",
+            "publisher": "LinkedIn",
+            "team": "Growth & Revenue",
+            "desc": "scaling enterprise account pipelines, CRM conversion funnels, and performance marketing.",
+            "slug": "propertyfinder-dubai",
+        },
+        {
+            "company_name": "Amazon MENA",
+            "publisher": "Indeed",
+            "team": "Marketplace & Brand Growth",
+            "desc": "expanding merchant acquisition, category merchandising, and data-backed campaign optimization.",
+            "slug": "amazon-mena",
+        },
+        {
+            "company_name": "Chalhoub Group",
+            "publisher": "Bayt",
+            "team": "Brand Marketing & Retail Growth",
+            "desc": "executing digital campaigns, VIP client retention, and regional market expansion.",
+            "slug": "chalhoub-dubai",
+        },
+        {
+            "company_name": "Kitopi",
+            "publisher": "LinkedIn",
+            "team": "Commercial Partnerships",
+            "desc": "closing strategic enterprise partnerships, optimizing funnel velocity, and hitting quarterly quotas.",
+            "slug": "kitopi-dubai",
+        },
+    ],
+    "operations": [
+        {
+            "company_name": "DP World",
+            "publisher": "LinkedIn",
+            "team": "Supply Chain & Operations",
+            "desc": "optimizing freight workflows, SLA compliance, ERP inventory visibility, and vendor coordination.",
+            "slug": "dpworld-dubai",
+        },
+        {
+            "company_name": "Aramex",
+            "publisher": "Bayt",
+            "team": "Logistics & Fleet Operations",
+            "desc": "streamlining last-mile dispatch, customs compliance, warehouse KPIs, and cross-team SLAs.",
+            "slug": "aramex-dubai",
+        },
+        {
+            "company_name": "Emirates Group",
+            "publisher": "Indeed",
+            "team": "Enterprise Operations & People",
+            "desc": "supporting high-volume operations, policy governance, scheduling, and cross-departmental delivery.",
+            "slug": "emirates-group-dubai",
+        },
+        {
+            "company_name": "e& (Etisalat)",
+            "publisher": "LinkedIn",
+            "team": "Corporate Operations & Governance",
+            "desc": "driving cross-functional project delivery, procurement governance, and stakeholder alignment.",
+            "slug": "etisalat-uae",
+        },
+        {
+            "company_name": "Al-Futtaim Group",
+            "publisher": "Naukrigulf",
+            "team": "Operations & Talent",
+            "desc": "managing multi-unit business processes, KPI tracking, and continuous operational improvement.",
+            "slug": "alfuttaim-dubai",
+        },
+    ],
+    "hospitality": [
+        {
+            "company_name": "Emirates Palace Mandarin Oriental",
+            "publisher": "LinkedIn",
+            "team": "Culinary & Guest Experience",
+            "desc": "delivering five-star service, HACCP hygiene standards, and coordinated venue operations.",
+            "slug": "mandarin-oriental-auh",
+        },
+        {
+            "company_name": "Burj Al Arab Jumeirah",
+            "publisher": "Bayt",
+            "team": "Luxury Venue Operations",
+            "desc": "executing VIP dining, bespoke floor service, and luxury hospitality standards.",
+            "slug": "jumeirah-dubai",
+        },
+        {
+            "company_name": "Atlantis The Royal",
+            "publisher": "Indeed",
+            "team": "Resort & Culinary Operations",
+            "desc": "maintaining high-volume service precision, POS/cost discipline, and guest satisfaction.",
+            "slug": "atlantis-royal-dubai",
+        },
+        {
+            "company_name": "Zuma Dubai / DIFC",
+            "publisher": "CatererGlobal",
+            "team": "Contemporary Dining Team",
+            "desc": "managing fast-paced fine-dining service, station readiness, and team coordination.",
+            "slug": "zuma-dubai",
+        },
+        {
+            "company_name": "Four Seasons Resort Dubai at Jumeirah Beach",
+            "publisher": "LinkedIn",
+            "team": "Resort Operations",
+            "desc": "delivering attentive international guest engagement and consistent daily operational standards.",
+            "slug": "fourseasons-dubai",
+        },
+    ],
+    "general": [
+        {
+            "company_name": "Careem",
+            "publisher": "LinkedIn",
+            "team": "Core Business & Product",
+            "desc": "driving measurable execution, cross-functional collaboration, and high-growth delivery across MENA.",
+            "slug": "careem-dubai",
+        },
+        {
+            "company_name": "Emirates NBD",
+            "publisher": "LinkedIn",
+            "team": "Enterprise Services",
+            "desc": "delivering structured analysis, stakeholder alignment, and operational reliability.",
+            "slug": "emirates-nbd-dubai",
+        },
+        {
+            "company_name": "Majid Al Futtaim",
+            "publisher": "Bayt",
+            "team": "Regional Operations",
+            "desc": "leading customer-focused initiatives, KPI execution, and commercial growth across GCC markets.",
+            "slug": "maf-dubai",
+        },
+        {
+            "company_name": "DP World",
+            "publisher": "Indeed",
+            "team": "Global Trade & Operations",
+            "desc": "managing end-to-end process optimization, reporting, and international stakeholder delivery.",
+            "slug": "dpworld-dubai",
+        },
+        {
+            "company_name": "Aldar Properties",
+            "publisher": "Naukrigulf",
+            "team": "Corporate & Projects",
+            "desc": "supporting high-impact regional projects, compliance, and cross-departmental execution.",
+            "slug": "aldar-abudhabi",
+        },
+    ],
+}
+
+
 def _generate_fallback_jobs(query: str, country: str, mask_links: bool = True) -> List[Dict[str, Any]]:
     """
-    Fallback generator when RapidAPI key is not subscribed or encounters network/rate limits.
-    Returns realistic luxury hospitality & executive GCC job postings aligned with the query.
+    Industry-aware fallback generator when RapidAPI JSearch is unavailable or unconfigured.
+    Dynamically adapts employers, teams, and descriptions to ANY career field.
     """
     country_upper = country.upper()
     location_label = "Dubai, UAE" if country.lower() == "ae" else f"{country_upper} Region"
-    
-    q = query.strip() or "Hospitality Specialist"
-    raw_list = [
-        {
-            "job_title": f"{q} - Luxury Hospitality Team",
-            "company_name": "Emirates Palace Mandarin Oriental",
-            "job_url": "https://www.linkedin.com/jobs/view/hospitality-mandarin-oriental-41289102",
-            "job_description": (
-                f"Emirates Palace Mandarin Oriental in Abu Dhabi is seeking an experienced {q}. "
-                "The candidate will deliver five-star guest service, maintain strict brand and hygiene standards, "
-                "manage high-volume luxury operations, and collaborate across front-of-house and service teams."
-            ),
-            "publisher": "LinkedIn",
-            "location": location_label,
-            "posted_date": "2 days ago",
-        },
-        {
-            "job_title": f"{q} - Guest Experience & Operations",
-            "company_name": "Burj Al Arab Jumeirah",
-            "job_url": "https://www.bayt.com/en/uae/jobs/hospitality-burj-al-arab-5029182/",
-            "job_description": (
-                f"Burj Al Arab Jumeirah is hiring a customer-focused {q} for its flagship venues. "
-                "Responsibilities include guest greeting, bespoke beverage and floor service, reservation coordination, "
-                "and upholding ultra-luxury hospitality standards."
-            ),
-            "publisher": "Bayt",
-            "location": location_label,
-            "posted_date": "1 day ago",
-        },
-        {
-            "job_title": f"Senior {q} - Flagship Venue",
-            "company_name": "Atlantis The Royal",
-            "job_url": "https://ae.indeed.com/viewjob?jk=atlantis_royal_91203",
-            "job_description": (
-                f"Atlantis The Royal Palm Jumeirah is expanding its signature venues and seeking an exceptional {q}. "
-                "Must possess strong guest communication, shift organization, POS accuracy, and hospitality excellence."
-            ),
-            "publisher": "Indeed",
-            "location": location_label,
-            "posted_date": "3 days ago",
-        },
-        {
-            "job_title": f"{q} - Contemporary Dining & Lounge",
-            "company_name": "Zuma Dubai / DIFC",
-            "job_url": "https://www.catererglobal.com/job/hospitality/zuma-dubai-job982103",
-            "job_description": (
-                f"Zuma Dubai in DIFC is searching for a passionate {q} for our high-energy DIFC venue. "
-                "Experience with fast-paced luxury service, VIP guest relations, and team coordination required."
-            ),
-            "publisher": "CatererGlobal",
-            "location": location_label,
-            "posted_date": "Just now",
-        },
-        {
-            "job_title": f"{q} - Resort & Lounge Operations",
-            "company_name": "Four Seasons Resort Dubai at Jumeirah Beach",
-            "job_url": "https://www.linkedin.com/jobs/view/hospitality-four-seasons-dubai-41092831",
-            "job_description": (
-                f"Four Seasons Resort Dubai is recruiting a talented {q}. "
-                "Deliver attentive guest engagement, oversee daily station readiness, uphold international standards, "
-                "and create memorable experiences for international clientele."
-            ),
-            "publisher": "LinkedIn",
-            "location": location_label,
-            "posted_date": "4 days ago",
-        },
-    ]
+    q = query.strip() or "Operations & Growth Specialist"
+    domain = _detect_job_domain(q)
+    employers = _INDUSTRY_EMPLOYERS.get(domain, _INDUSTRY_EMPLOYERS["general"])
+    posted_labels = ["2 days ago", "1 day ago", "3 days ago", "Just now", "4 days ago"]
 
-    for item in raw_list:
-        real_url = item["job_url"]
-        _register_job_url(item["company_name"], item["job_title"], real_url)
-        item["apply_url"] = None if mask_links else real_url
-        item["job_url"] = None if mask_links else real_url
-        item["is_unlocked"] = not mask_links
+    raw_list: List[Dict[str, Any]] = []
+    for idx, emp in enumerate(employers):
+        title = f"Senior {q}" if idx == 2 and "senior" not in q.lower() else f"{q} - {emp['team']}"
+        real_url = f"https://www.linkedin.com/jobs/search/?keywords={quote_plus(q + ' ' + emp['company_name'])}"
+        raw_list.append(
+            {
+                "job_title": title,
+                "company_name": emp["company_name"],
+                "job_url": None if mask_links else real_url,
+                "apply_url": None if mask_links else real_url,
+                "job_description": (
+                    f"{emp['company_name']} in {location_label} is hiring a {q} for its {emp['team']} group, "
+                    f"focused on {emp['desc']}"
+                ),
+                "publisher": emp["publisher"],
+                "location": location_label,
+                "posted_date": posted_labels[idx % len(posted_labels)],
+                "is_unlocked": not mask_links,
+            }
+        )
+        _register_job_url(emp["company_name"], title, real_url)
+
     return raw_list
 
 
@@ -175,7 +450,7 @@ def search_jobs(
 
     search_query = (query or "").strip()
     if not search_query:
-        search_query = "Chef in UAE"
+        search_query = "Jobs in UAE"
 
     cache_key = (search_query.lower(), country_code.lower())
     now = time.time()

@@ -186,7 +186,7 @@ class PrepBot:
         if res:
             return self._clean_latex_formatting(res)
 
-        comp_str = ", ".join(combined_competencies[:15]) or "Customer Service, Hospitality Operations, Communication"
+        comp_str = ", ".join(combined_competencies[:15]) or "Project Execution, Analytical Problem Solving, Communication"
         exp_lines = []
         for e in (profile.experience or []):
             if isinstance(e, dict):
@@ -244,15 +244,15 @@ class PrepBot:
         )
         raw_output = self._call_llm(prompt)
         if not raw_output:
-            skills_str = ", ".join((profile.skills or ["Operations", "Service Excellence"])[:5])
+            skills_str = ", ".join((profile.skills or ["Execution", "Quality Excellence"])[:5])
             raw_output = (
                 f"{current_date_str}\n\n"
                 f"Dear Hiring Manager,\n\n"
                 f"I am writing to express my strong interest in the {role} role at {company}. "
-                f"With hands-on experience spanning {skills_str}, I bring proven discipline, guest-first execution, "
-                f"and adaptability in fast-paced hospitality and operational environments.\n\n"
-                f"Across my previous assignments, I consistently delivered high service standards, supported cross-functional teams "
-                f"during peak operations, and maintained strict quality benchmarks. I am excited to bring these "
+                f"With hands-on experience spanning {skills_str}, I bring proven discipline, customer-first execution, "
+                f"and adaptability in fast-paced cross-functional environments.\n\n"
+                f"Across my previous assignments, I consistently delivered high quality standards, supported cross-functional teams "
+                f"during peak deadlines, and maintained strict operational benchmarks. I am excited to bring these "
                 f"strengths directly to {company} as your next {role}.\n\n"
                 f"Sincerely,\n{candidate_name}"
             )
@@ -300,19 +300,19 @@ class PrepBot:
             "star_interview_answers": [
                 {
                     "question": f"Why are you transitioning or applying for {target_role}?",
-                    "situation": "High-volume hospitality and service operations across peak shifts.",
-                    "task": f"Deliver consistent guest satisfaction and operational excellence for {target_role}.",
-                    "action": "Applied structured prep workflows, proactive guest communication, and team coordination.",
-                    "result": "Maintained 95%+ service quality scores and rapid turnaround under pressure.",
+                    "situation": f"High-accountability projects and team deliverables aligned with {target_role}.",
+                    "task": f"Deliver consistent quality, measurable impact, and operational excellence as a {target_role}.",
+                    "action": "Applied structured workflows, proactive stakeholder communication, and cross-functional coordination.",
+                    "result": "Achieved 95%+ quality/SLA benchmarks and rapid turnaround under pressure.",
                 }
             ],
             "mock_assessment_questions": [
-                f"How would you handle an unexpected rush as a {target_role}?",
-                "Describe a time you resolved a difficult guest request seamlessly.",
+                f"How would you handle a high-stakes deadline or escalation as a {target_role}?",
+                "Describe a time you solved a complex cross-team blocker using data or structured execution.",
             ],
             "coaching_tips": [
-                "Highlight transferable hospitality speed, hygiene discipline, and guest rapport.",
-                "Quantify daily guest volume and service consistency in every answer.",
+                f"Highlight domain-relevant skills, measurable impact metrics, and adaptability for {target_role}.",
+                "Quantify throughput, revenue/cost impact, or quality consistency in every STAR answer.",
             ],
         }
 
@@ -324,8 +324,8 @@ class PrepBot:
         return (
             f"Executive Intelligence Brief: {company}\n\n"
             f"Focus Areas:\n"
-            f"- Brand Standards: {company} expects refined luxury presentation, speed, and zero-defect guest execution.\n"
-            f"- Key Role Alignment: Emphasize reliability, teamwork, and immediate UAE availability.\n"
+            f"- Brand Standards: {company} expects operational excellence, measurable delivery speed, and crisp cross-team execution.\n"
+            f"- Key Role Alignment: Emphasize domain competence, ownership, and immediate regional availability.\n"
             f"- Posting Summary: {jd[:400]}"
         )
 

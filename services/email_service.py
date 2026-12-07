@@ -353,7 +353,7 @@ def _build_package_html(
                         <tr>
                             <td style="background-color: #f8fafc; border-top: 1px solid #e2e8f0; padding: 20px 28px; text-align: center; color: #94a3b8; font-size: 11px;">
                                 FLEXIR.AI &bull; GCC AI Career Co-Pilot &bull; Abu Dhabi & Dubai, United Arab Emirates<br/>
-                                Tailored with precision for GCC hospitality, luxury enterprise, and corporate career elevation.
+                                Tailored with precision for GCC &amp; global talent across technology, finance, engineering, healthcare, operations, and enterprise.
                             </td>
                         </tr>
                     </table>

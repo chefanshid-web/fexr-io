@@ -448,7 +448,7 @@ def generate_prep_pack_pdf(
             flowables.append(Paragraph("<b>PART 2: COMMON ASSESSMENT QUESTIONS & STRATEGY</b>", styles["SectionHeader"]))
             flowables.append(
                 Paragraph(
-                    "Typical GCC hospitality assessment hurdles and key talking points to secure top evaluator scoring.",
+                    "Typical role-specific assessment hurdles and key talking points to secure top evaluator scoring.",
                     styles["BodyATS"],
                 )
             )

@@ -135,7 +135,7 @@ Return STRICT JSON only matching this format:
         except Exception as exc:
             logger.warning(f"MatcherBot JSON parse fallback for '{job_title}': {exc}")
 
-        skills = list(profile.skills or ["Customer Service", "Operations", "Communication"])
+        skills = list(profile.skills or ["Domain Expertise", "Operations", "Communication"])
         jd_lower = (jd_text or "").lower()
         matched = [s for s in skills if s.lower() in jd_lower] or skills[:3]
         return {
@@ -144,8 +144,8 @@ Return STRICT JSON only matching this format:
             "missing_skills": ["GCC Regional Experience"] if "gcc" not in jd_lower else [],
             "transferable_skills": list(profile.transferable_skills or skills[:3]),
             "predicted_assessments": [
-                {"type": "situational_judgement", "description": "GCC hospitality & guest excellence scenario"},
-                {"type": "star_behavioral", "description": "High-volume operational teamwork assessment"},
+                {"type": "situational_judgement", "description": f"Role-specific situational judgement & problem-solving scenario for {job_title}"},
+                {"type": "star_behavioral", "description": "Cross-functional execution & measurable impact evaluation"},
             ],
         }
 

@@ -138,24 +138,51 @@ class QuestionnaireBot:
                 last_name = " ".join(words[1:]).title()
                 break
 
-        if not first_name and email:
-            local_part = email.split("@")[0].lower()
-            if "chef" in local_part or "anshid" in local_part:
-                first_name = "Chef"
-                last_name = "Anshid"
-
-        # Skills extraction
+        # Skills extraction across all industries (Tech, Finance, Healthcare, Engineering, Sales, Logistics, HR, Legal, Hospitality)
         found_skills = []
         common_skills = [
             "Python", "JavaScript", "TypeScript", "React", "Next.js", "Node.js", "SQL", "PostgreSQL",
             "FastAPI", "Django", "Docker", "Kubernetes", "AWS", "GCP", "Azure", "Git", "DevOps",
+            "Machine Learning", "Data Analysis", "Product Management", "Agile", "Scrum", "UI/UX", "Figma",
             "Project Management", "B2B Sales", "Business Development", "Contract Negotiation",
-            "CRM", "Salesforce", "Product Management", "Data Analysis", "Financial Modeling",
-            "Accounting", "Human Resources", "Supply Chain", "Operations Management", "Customer Success"
+            "CRM", "Salesforce", "Digital Marketing", "SEO", "Google Ads", "Content Strategy",
+            "Financial Modeling", "Accounting", "IFRS", "VAT", "Audit", "SAP", "ERP",
+            "Human Resources", "Talent Acquisition", "HRIS", "Supply Chain", "Procurement", "Logistics",
+            "Operations Management", "Customer Success",
+            "Nursing", "Patient Care", "EMR", "Clinical", "Pharmacy", "JCI", "BLS", "ACLS",
+            "AutoCAD", "Revit", "BIM", "Civil Engineering", "Mechanical Engineering", "Electrical Engineering",
+            "HVAC", "QA/QC", "HSE", "Contract Law", "Compliance", "Teaching", "Curriculum Design",
+            "HACCP", "Culinary", "Food Safety", "Hospitality", "Barista",
         ]
         for skill in common_skills:
             if re.search(rf"\b{re.escape(skill)}\b", text, re.IGNORECASE):
                 found_skills.append(skill)
+
+        # Infer target_job_title from explicit headings, summary, or role keywords across any profession
+        target_job_title = ""
+        role_header_match = re.search(
+            r"(?:Target Role|Desired Role|Objective|Position|Title|Role)\s*[:\-]\s*([^\n\r|]{3,70})",
+            text,
+            re.IGNORECASE,
+        )
+        if role_header_match:
+            target_job_title = role_header_match.group(1).strip()
+        else:
+            known_roles = [
+                "Software Engineer", "Full Stack Developer", "Backend Engineer", "Frontend Engineer",
+                "AI Engineer", "Data Scientist", "Data Analyst", "Product Manager", "DevOps Engineer",
+                "Registered Nurse", "Nurse", "Pharmacist", "Physician", "Medical Officer",
+                "Civil Engineer", "Mechanical Engineer", "Electrical Engineer", "MEP Engineer", "Project Engineer",
+                "Senior Accountant", "Financial Accountant", "Accountant", "Financial Analyst", "Auditor",
+                "Sales Manager", "Sales Executive", "Business Development Manager", "Marketing Manager",
+                "Supply Chain Specialist", "Logistics Coordinator", "Procurement Specialist",
+                "HR Manager", "Talent Acquisition Partner", "Operations Manager", "Teacher",
+                "Demi Chef de Partie", "Chef de Partie", "Sous Chef", "Executive Chef", "Barista", "Hostess",
+            ]
+            for role_kw in known_roles:
+                if re.search(rf"\b{re.escape(role_kw)}\b", text, re.IGNORECASE):
+                    target_job_title = role_kw
+                    break
 
         # Experience & Education sections
         lower_text = text.lower()
@@ -190,6 +217,7 @@ class QuestionnaireBot:
             "phone": phone or "+971 50 123 4567",
             "current_location": current_location,
             "linkedin_url": linkedin_url or None,
+            "target_job_title": target_job_title or None,
             "skills": found_skills or ["Professional Communications", "Problem Solving", "Team Leadership"],
             "experience": exp_text or "Verified professional experience in candidate CV",
             "education": edu_text or "Higher education / degree in candidate CV",
@@ -329,6 +357,7 @@ class QuestionnaireBot:
                 "phone": parsed_data.get("phone") or baseline.get("phone", "+971 50 123 4567"),
                 "current_location": parsed_data.get("current_location") or baseline.get("current_location", "Dubai, UAE"),
                 "linkedin_url": raw_linkedin or None,
+                "target_job_title": parsed_data.get("target_job_title") or baseline.get("target_job_title"),
                 "skills": parsed_data.get("skills") if isinstance(parsed_data.get("skills"), list) and parsed_data.get("skills") else baseline.get("skills", []),
                 "experience": exp_str or baseline.get("experience", ""),
                 "education": edu_str or baseline.get("education", ""),

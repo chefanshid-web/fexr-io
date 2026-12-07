@@ -19,13 +19,13 @@ interface Scenario {
 
 const DEFAULT_SCENARIOS: Scenario[] = [
   {
-    id: "municipality-audit",
-    title: "Municipality Food Safety Audit",
-    department: "Hospitality & Food Safety",
-    difficulty: "Hard",
-    description: "Defend kitchen hygiene standards, HACCP critical control points, and temperature logs against a strict Dubai Municipality inspector.",
-    targetRole: "Executive Sous Chef / Commis",
-    durationMins: 5,
+    id: "cloud-incident",
+    title: "E-Commerce Peak Traffic Cloud Triage",
+    department: "Cloud, Software & DevOps",
+    difficulty: "Extreme",
+    description: "A 150k TPS flash sale causes checkout backpressure and database thread exhaustion. Walk the CTO through real-time remediation.",
+    targetRole: "Staff Software / Cloud Architect",
+    durationMins: 7,
   },
   {
     id: "enterprise-sales",
@@ -37,15 +37,6 @@ const DEFAULT_SCENARIOS: Scenario[] = [
     durationMins: 6,
   },
   {
-    id: "cloud-incident",
-    title: "E-Commerce Black Friday Cloud Triage",
-    department: "Cloud & DevOps",
-    difficulty: "Extreme",
-    description: "A 150k TPS flash sale causes checkout backpressure and database thread exhaustion. Walk the CTO through real-time remediation.",
-    targetRole: "Staff Cloud Architect",
-    durationMins: 7,
-  },
-  {
     id: "gcc-tax-audit",
     title: "ZATCA E-Invoicing & VAT Compliance",
     department: "Finance & Accounting",
@@ -53,6 +44,15 @@ const DEFAULT_SCENARIOS: Scenario[] = [
     description: "Demonstrate Phase 2 ZATCA integration compliance, XML cryptographic stamping, and cross-border GCC remittance handling.",
     targetRole: "Senior Accountant / Finance Lead",
     durationMins: 4,
+  },
+  {
+    id: "project-safety-audit",
+    title: "Clinical, HSE & Regulatory Compliance Review",
+    department: "Healthcare, Engineering & Operations",
+    difficulty: "Hard",
+    description: "Defend operational QA/QC protocols, regulatory documentation, and incident escalation readiness before a senior GCC compliance panel.",
+    targetRole: "Operations / Engineering / Clinical Lead",
+    durationMins: 5,
   },
 ];
 

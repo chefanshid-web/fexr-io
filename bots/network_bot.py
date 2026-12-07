@@ -100,7 +100,7 @@ class NetworkBot:
         """
         primary_titles, fallback_titles, is_niche = get_niche_and_fallback_titles(job_title, department)
         primary_target_title = primary_titles[0] if primary_titles else "Direct Manager"
-        fallback_target_title = fallback_titles[0] if fallback_titles else "Executive Chef"
+        fallback_target_title = fallback_titles[0] if fallback_titles else "Department Head"
 
         clean_company = company_name.strip()
         company_slug = re.sub(r"[^a-zA-Z0-9]", "", clean_company).lower() or "company"

@@ -147,7 +147,7 @@ export default function OnboardingPage() {
       const parsed = await api.parseCv(file);
 
       // Prepopulate form based on extracted CV data
-      const inferredRole = (parsed as any).experience_json?.[0]?.title || "";
+      const inferredRole = (parsed as any).target_job_title || (parsed as any).experience_json?.[0]?.title || "";
       const textToScan = `${parsed.experience || ""} ${Array.isArray(parsed.skills) ? parsed.skills.join(" ") : ""}`.toLowerCase();
       const extractedLinkedIn = normalizeLinkedInUrl(parsed.linkedin_url);
 
@@ -156,13 +156,27 @@ export default function OnboardingPage() {
         const userEditedRole = (prev.target_job_title || "").trim();
         let detectedRole = userEditedRole || inferredRole;
 
-        if (textToScan.includes("chef") || textToScan.includes("culinary") || textToScan.includes("kitchen") || textToScan.includes("barista") || textToScan.includes("hostess") || textToScan.includes("hospitality") || textToScan.includes("hotel")) {
-          if (!detectedIndustry) detectedIndustry = "Hospitality, Food & Beverage";
-        } else if (textToScan.includes("software") || textToScan.includes("developer") || textToScan.includes("engineer")) {
+        if (textToScan.includes("software") || textToScan.includes("developer") || textToScan.includes("python") || textToScan.includes("react") || textToScan.includes("devops") || textToScan.includes("cloud")) {
           if (!detectedIndustry) detectedIndustry = "Technology & Software Engineering";
           if (!detectedRole) detectedRole = "Software Engineer";
+        } else if (textToScan.includes("nurse") || textToScan.includes("clinical") || textToScan.includes("hospital") || textToScan.includes("pharmacist") || textToScan.includes("medical")) {
+          if (!detectedIndustry) detectedIndustry = "Healthcare & Clinical Services";
+          if (!detectedRole) detectedRole = "Registered Nurse";
+        } else if (textToScan.includes("accountant") || textToScan.includes("ifrs") || textToScan.includes("audit") || textToScan.includes("finance") || textToScan.includes("vat")) {
+          if (!detectedIndustry) detectedIndustry = "Finance, Banking & Accounting";
+          if (!detectedRole) detectedRole = "Financial Accountant";
+        } else if (textToScan.includes("civil") || textToScan.includes("mechanical") || textToScan.includes("electrical") || textToScan.includes("autocad") || textToScan.includes("bim")) {
+          if (!detectedIndustry) detectedIndustry = "Engineering & Construction";
+          if (!detectedRole) detectedRole = "Project Engineer";
+        } else if (textToScan.includes("sales") || textToScan.includes("marketing") || textToScan.includes("business development") || textToScan.includes("crm")) {
+          if (!detectedIndustry) detectedIndustry = "Sales, Marketing & Commercial";
+          if (!detectedRole) detectedRole = "Sales & Growth Manager";
+        } else if (textToScan.includes("supply chain") || textToScan.includes("logistics") || textToScan.includes("procurement") || textToScan.includes("human resources") || textToScan.includes("recruiter")) {
+          if (!detectedIndustry) detectedIndustry = "Operations, Supply Chain & HR";
+        } else if (textToScan.includes("chef") || textToScan.includes("culinary") || textToScan.includes("kitchen") || textToScan.includes("barista") || textToScan.includes("hostess") || textToScan.includes("hospitality") || textToScan.includes("hotel")) {
+          if (!detectedIndustry) detectedIndustry = "Hospitality, Food & Beverage";
         } else {
-          if (!detectedIndustry) detectedIndustry = "GCC Enterprise & Operations";
+          if (!detectedIndustry) detectedIndustry = "GCC Enterprise & Corporate";
         }
 
         return {
@@ -218,7 +232,7 @@ export default function OnboardingPage() {
     const nextFieldErrors: Record<string, string> = {};
 
     if (!form.target_job_title?.trim()) {
-      nextFieldErrors.target_job_title = "Please enter your target job title (e.g. barista, hostess).";
+      nextFieldErrors.target_job_title = "Please enter your target job title (e.g. Software Engineer, Accountant, Nurse, Sales Executive).";
     }
     if (!form.first_name.trim()) {
       nextFieldErrors.first_name = "First name is required.";
@@ -407,7 +421,7 @@ export default function OnboardingPage() {
                     type="text"
                     value={form.target_job_title || ""}
                     onChange={(e) => updateField("target_job_title", e.target.value)}
-                    placeholder="e.g. Barista, Hostess, Sales Executive"
+                    placeholder="e.g. Software Engineer, Accountant, Nurse, Sales Executive"
                     className={`w-full px-3.5 py-2.5 bg-white border rounded-xl text-xs focus:ring-2 focus:ring-blue-600 outline-none font-medium text-gray-900 ${
                       fieldErrors.target_job_title ? "border-red-400" : "border-blue-200"
                     }`}
@@ -423,7 +437,7 @@ export default function OnboardingPage() {
                     type="text"
                     value={form.target_industry || ""}
                     onChange={(e) => updateField("target_industry", e.target.value)}
-                    placeholder="e.g. Hospitality, Retail, Fintech"
+                    placeholder="e.g. Technology, Finance, Healthcare, Engineering"
                     className="w-full px-3.5 py-2.5 bg-white border border-blue-200 rounded-xl text-xs focus:ring-2 focus:ring-blue-600 outline-none font-medium text-gray-900"
                   />
                 </div>

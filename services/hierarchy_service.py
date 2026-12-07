@@ -33,7 +33,24 @@ DEPARTMENT_KEYWORDS: dict[str, list[str]] = {
     ],
     "Engineering": [
         "software", "developer", "engineer", "devops", "frontend", "backend",
-        "fullstack", "architect", "qa", "test", "data engineer"
+        "fullstack", "architect", "qa", "test", "data engineer", "machine learning", "ai"
+    ],
+    "Construction & Civil Engineering": [
+        "civil", "mechanical", "electrical", "mep", "hvac", "structural",
+        "quantity surveyor", "site engineer", "project engineer", "bim", "autocad"
+    ],
+    "Healthcare": [
+        "nurse", "doctor", "physician", "pharmacist", "clinical", "medical",
+        "therapist", "radiologist", "dentist", "healthcare", "hospital"
+    ],
+    "Product & Design": [
+        "product manager", "product owner", "ux", "ui", "designer", "figma"
+    ],
+    "Legal & Compliance": [
+        "legal", "lawyer", "counsel", "paralegal", "compliance", "governance"
+    ],
+    "Education": [
+        "teacher", "educator", "professor", "lecturer", "instructor", "tutor", "curriculum"
     ],
     "Human Resources": [
         "hr", "human resources", "talent", "recruitment", "recruiter",
@@ -320,6 +337,54 @@ def get_target_manager_titles(job_title: str, department: str = "") -> list[str]
                 "General Manager",
             ]
 
+    # 3.5. Healthcare / Clinical
+    elif dept == "Healthcare":
+        if seniority == "Entry":
+            target_titles = [
+                "Charge Nurse",
+                "Clinical Supervisor",
+                "Unit Manager",
+                "Medical Coordinator",
+            ]
+        elif seniority == "Mid":
+            target_titles = [
+                "Nursing Director",
+                "Head of Clinical Operations",
+                "Medical Director",
+                "Department Head - Healthcare",
+            ]
+        else:
+            target_titles = [
+                "Medical Director",
+                "Chief Nursing Officer",
+                "Chief Medical Officer",
+                "Hospital Director",
+            ]
+
+    # 3.6. Software / Product / Construction Engineering
+    elif dept in {"Engineering", "Construction & Civil Engineering", "Product & Design"}:
+        if seniority == "Entry":
+            target_titles = [
+                "Engineering Manager",
+                "Tech Lead",
+                "Senior Project Manager",
+                "Department Lead",
+            ]
+        elif seniority == "Mid":
+            target_titles = [
+                f"Head of {dept}",
+                "Engineering Director",
+                "VP of Engineering",
+                "Chief Technology Officer",
+            ]
+        else:
+            target_titles = [
+                "VP of Engineering",
+                "Engineering Director",
+                "Chief Technology Officer",
+                "General Manager",
+            ]
+
     # 4. General / Other Departments
     else:
         if seniority == "Entry":
@@ -336,7 +401,7 @@ def get_target_manager_titles(job_title: str, department: str = "") -> list[str]
                 f"{dept} Department Head",
                 f"{dept} Director",
                 f"Senior {dept} Manager",
-                "Outlet Manager",
+                "Department Lead",
             ]
         else:  # Senior
             target_titles = [
