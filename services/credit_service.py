@@ -183,6 +183,49 @@ def grant_credits_package(
     return (locked_user.vacancy_credits or 0, locked_user.contact_credits or 0)
 
 
+def reward_referrer_on_first_unlock(db: Session, referred_user: User) -> bool:
+    """
+    'Give 1, Get 1 Free' referral wallet reward:
+    When a referred user claims their 1st free unlock, credits +10 vacancy credits (1 unlock)
+    to the referring user once (strictly idempotent).
+    """
+    referrer_id = getattr(referred_user, "referred_by_user_id", None)
+    if not referrer_id or referrer_id == referred_user.id:
+        return False
+    if getattr(referred_user, "referral_rewarded", False):
+        return False
+
+    already_logged = (
+        db.query(CreditLedger)
+        .filter(
+            CreditLedger.user_id == referrer_id,
+            CreditLedger.reason == "referral_reward",
+            CreditLedger.reference_id == str(referred_user.id),
+        )
+        .first()
+    )
+    if already_logged:
+        referred_user.referral_rewarded = True
+        db.commit()
+        return False
+
+    referrer = db.query(User).filter(User.id == referrer_id).first()
+    if not referrer:
+        return False
+
+    referred_user.referral_rewarded = True
+    grant_credits_package(
+        db=db,
+        user=referrer,
+        vacancy_amount=10,
+        contact_amount=0,
+        reason="referral_reward",
+        reference_id=str(referred_user.id),
+    )
+    logger.info(f"Granted +10 referral vacancy credits to {referrer.email} for {referred_user.email}")
+    return True
+
+
 def deduct_credits(
     db: Session, user: User, amount: int = 1, reason: str = "pipeline_run", reference_id: Optional[str] = None
 ) -> bool:
@@ -251,6 +294,10 @@ class CreditService:
         db: Session, user: User, amount: int, reason: str = "purchase", reference_id: Optional[str] = None
     ) -> int:
         return grant_credits(db, user, amount, reason, reference_id)
+
+    @staticmethod
+    def reward_referrer_on_first_unlock(db: Session, referred_user: User) -> bool:
+        return reward_referrer_on_first_unlock(db, referred_user)
 
 
 credit_service = CreditService()

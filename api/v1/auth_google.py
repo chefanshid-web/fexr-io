@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth", tags=["Google Authentication"])
 
 
-def verify_and_login_google(token: str, db: Session) -> TokenResponse:
+def verify_and_login_google(token: str, db: Session, referral_code: Optional[str] = None) -> TokenResponse:
     """
     Verifies a Google OAuth ID token using google-auth library,
     creates or retrieves the user with auth_provider='google' and email_verified=True,
@@ -82,6 +82,9 @@ def verify_and_login_google(token: str, db: Session) -> TokenResponse:
         db.add(user)
         db.commit()
         db.refresh(user)
+        if referral_code:
+            from api.v1.auth import attach_referrer_if_valid
+            attach_referrer_if_valid(db, user, referral_code)
 
         # Grant 1 initial welcome credit
         grant_credits(

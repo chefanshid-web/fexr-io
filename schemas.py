@@ -24,6 +24,7 @@ from enums import ApplicationStatus, GCCCountry, PaymentProvider, PlanType
 class UserCreate(BaseModel):
     email: EmailStr
     password: str = Field(..., min_length=6, description="Password must be at least 6 characters")
+    referral_code: Optional[str] = Field(None, max_length=32)
 
 
 class UserLogin(BaseModel):
@@ -39,6 +40,7 @@ class OTPVerify(BaseModel):
     email: EmailStr
     code: str = Field(..., min_length=6, max_length=6, description="6-digit verification code")
     password: Optional[str] = Field(None, min_length=6, description="Initial password when migrating a passwordless account")
+    referral_code: Optional[str] = Field(None, max_length=32)
 
 
 class OTPResponse(BaseModel):
@@ -49,6 +51,7 @@ class OTPResponse(BaseModel):
 
 class GoogleAuthRequest(BaseModel):
     token: str
+    referral_code: Optional[str] = Field(None, max_length=32)
 
 
 class TokenResponse(BaseModel):
@@ -88,6 +91,8 @@ class UserResponse(BaseModel):
     is_super_admin: bool = False
     role: str = "user"
     free_unlocks_used: int = 0
+    referral_code: Optional[str] = None
+    referral_count: int = 0
     email_verified: bool = False
     created_at: datetime
 
@@ -281,10 +286,27 @@ class JobApplicationResponse(BaseModel):
     line_manager_info: Optional[dict[str, Any]] = None
     has_unlocked_manager: bool = False
     is_unlocked: bool = False
+    unlocked_at: Optional[datetime] = None
+    application_status: str = "unlocked"
+    applied_at: Optional[datetime] = None
+    followup_due: bool = False
     has_manager_addon: bool = False
     apply_url: Optional[str] = None
     job_posting: Optional[JobPostingSummary] = None
     created_at: datetime
+
+
+class ApplicationStatusUpdateRequest(BaseModel):
+    application_status: str = Field(..., description="unlocked | applied | followup_sent | interview | offer")
+
+    @field_validator("application_status")
+    @classmethod
+    def validate_application_status(cls, v: str) -> str:
+        allowed = {"unlocked", "applied", "followup_sent", "interview", "offer"}
+        cleaned = (v or "").strip().lower()
+        if cleaned not in allowed:
+            raise ValueError(f"application_status must be one of {sorted(allowed)}")
+        return cleaned
 
 
 class ApplicationDetailResponse(JobApplicationResponse):
@@ -615,8 +637,15 @@ class AdminProxyGenerateRequest(BaseModel):
     apply_url: Optional[str] = ""
     source: Optional[str] = "Direct"
     include_manager_addon: bool = True
+    language: str = Field(default="en", description="Document language: en, ar, or bilingual")
     delivery_email: Optional[str] = None
     candidate_override: CandidateOverridePayload
+
+    @field_validator("language")
+    @classmethod
+    def validate_proxy_language(cls, v: str) -> str:
+        cleaned = (v or "en").strip().lower()
+        return cleaned if cleaned in {"en", "ar", "bilingual"} else "en"
 
 
 class DiscoveryGenerateRequest(BaseModel):
@@ -628,8 +657,15 @@ class DiscoveryGenerateRequest(BaseModel):
     location: Optional[str] = None
     add_manager: bool = False
     provider: Optional[PaymentProvider] = PaymentProvider.STRIPE
+    language: str = Field(default="en", description="Document language: en, ar, or bilingual")
     delivery_email: Optional[str] = None
     candidate_override: Optional[CandidateOverridePayload] = None
+
+    @field_validator("language")
+    @classmethod
+    def validate_language(cls, v: str) -> str:
+        cleaned = (v or "en").strip().lower()
+        return cleaned if cleaned in {"en", "ar", "bilingual"} else "en"
 
 
 class DiscoveryGenerateResponse(BaseModel):
@@ -638,6 +674,9 @@ class DiscoveryGenerateResponse(BaseModel):
     is_unlocked: bool
     is_free: bool = False
     free_unlocks_used: int = 0
+    application_status: str = "unlocked"
+    applied_at: Optional[datetime] = None
+    language: str = "en"
     apply_url: Optional[str] = None
     has_manager_addon: bool = False
     payment_required: bool = False

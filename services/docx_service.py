@@ -16,6 +16,32 @@ from docx import Document
 from docx.shared import Inches, Pt, RGBColor
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.enum.table import WD_TABLE_ALIGNMENT
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+
+_ARABIC_RE = re.compile(r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]")
+
+
+def _contains_arabic(text: str) -> bool:
+    """Returns True if text contains Arabic script characters."""
+    return bool(text and _ARABIC_RE.search(text))
+
+
+def _set_paragraph_rtl(paragraph, is_rtl: bool) -> None:
+    """Applies right-to-left (bidi) paragraph and run properties when text is Arabic."""
+    if not is_rtl:
+        return
+    paragraph.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    pPr = paragraph._p.get_or_add_pPr()
+    bidi = OxmlElement("w:bidi")
+    bidi.set(qn("w:val"), "1")
+    pPr.append(bidi)
+    for run in paragraph.runs:
+        rPr = run._r.get_or_add_rPr()
+        rtl = OxmlElement("w:rtl")
+        rtl.set(qn("w:val"), "1")
+        rPr.append(rtl)
+        run.font.name = "Arial"
 
 
 def _clean_markdown(text: str) -> str:
@@ -77,29 +103,33 @@ def generate_cv_docx(
         if not line_str:
             continue
 
+        is_rtl = _contains_arabic(line_str)
         if line_str.startswith("# "):
             p = doc.add_paragraph()
             run = p.add_run(line_str[2:].strip())
-            run.font.name = "Calibri"
+            run.font.name = "Arial" if is_rtl else "Calibri"
             run.font.size = Pt(18)
             run.font.bold = True
             run.font.color.rgb = RGBColor(15, 23, 42)  # #0f172a
+            _set_paragraph_rtl(p, is_rtl)
         elif line_str.startswith("## "):
             p = doc.add_paragraph()
             p.paragraph_format.space_before = Pt(8)
             p.paragraph_format.space_after = Pt(2)
             run = p.add_run(line_str[3:].strip())
-            run.font.name = "Calibri"
+            run.font.name = "Arial" if is_rtl else "Calibri"
             run.font.size = Pt(13)
             run.font.bold = True
             run.font.color.rgb = RGBColor(30, 41, 59)
+            _set_paragraph_rtl(p, is_rtl)
         elif line_str.startswith("### "):
             p = doc.add_paragraph()
             p.paragraph_format.space_before = Pt(4)
             run = p.add_run(line_str[4:].strip())
-            run.font.name = "Calibri"
+            run.font.name = "Arial" if is_rtl else "Calibri"
             run.font.size = Pt(11)
             run.font.bold = True
+            _set_paragraph_rtl(p, is_rtl)
         elif line_str.startswith("- ") or line_str.startswith("* "):
             p = doc.add_paragraph(style="List Bullet")
             bullet_text = line_str[2:].strip()
@@ -111,6 +141,7 @@ def generate_cv_docx(
                     run.bold = True
                 else:
                     p.add_run(part)
+            _set_paragraph_rtl(p, is_rtl)
         else:
             p = doc.add_paragraph()
             parts = re.split(r'(\*\*.*?\*\*)', line_str)
@@ -120,6 +151,7 @@ def generate_cv_docx(
                     run.bold = True
                 else:
                     p.add_run(part)
+            _set_paragraph_rtl(p, is_rtl)
 
     buf = io.BytesIO()
     doc.save(buf)
@@ -203,6 +235,7 @@ def generate_cover_letter_docx(
         text = para_str.strip()
         if not text:
             continue
+        is_rtl = _contains_arabic(text)
         p = doc.add_paragraph()
         p.paragraph_format.space_after = Pt(8)
         p.paragraph_format.line_spacing = 1.15
@@ -213,6 +246,7 @@ def generate_cover_letter_docx(
                 run.bold = True
             else:
                 p.add_run(part)
+        _set_paragraph_rtl(p, is_rtl)
 
     buf = io.BytesIO()
     doc.save(buf)

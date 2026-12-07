@@ -7,8 +7,9 @@ SQLAlchemy 2.0 Declarative Models for FLEXIR.AI.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+import secrets
 from typing import Any, List, Optional
 
 from sqlalchemy import (
@@ -48,6 +49,11 @@ class Base(DeclarativeBase):
     }
 
 
+def _generate_referral_code() -> str:
+    """Generates a unique short uppercase referral code."""
+    return f"FX{secrets.token_hex(3).upper()}"
+
+
 class User(Base):
     __tablename__ = "users"
 
@@ -63,6 +69,13 @@ class User(Base):
     contact_credits: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     role: Mapped[str] = mapped_column(String(20), default="user", nullable=False)
     free_unlocks_used: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    referral_code: Mapped[str] = mapped_column(
+        String(16), unique=True, index=True, nullable=False, default=_generate_referral_code
+    )
+    referred_by_user_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    referral_rewarded: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
     @property
     def is_super_admin(self) -> bool:
@@ -201,12 +214,24 @@ class JobApplication(Base):
     has_unlocked_manager: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     is_unlocked: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     unlocked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    application_status: Mapped[str] = mapped_column(String(30), default="unlocked", nullable=False)
+    applied_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     has_manager_addon: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     apply_url: Mapped[Optional[str]] = mapped_column(String(1024), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
+
+    @property
+    def followup_due(self) -> bool:
+        """True when marked 'applied' and applied_at is at least 3 days old."""
+        if (self.application_status or "unlocked") != "applied" or not self.applied_at:
+            return False
+        applied_dt = self.applied_at
+        if applied_dt.tzinfo is None:
+            applied_dt = applied_dt.replace(tzinfo=timezone.utc)
+        return (datetime.now(timezone.utc) - applied_dt) >= timedelta(days=3)
 
     user: Mapped["User"] = relationship("User", back_populates="job_applications")
     job_posting: Mapped["JobPosting"] = relationship("JobPosting", back_populates="applications")

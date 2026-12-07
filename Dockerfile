@@ -7,11 +7,13 @@ WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 
-# Install system dependencies (libpq for postgres, curl for healthchecks)
+# Install system dependencies (libpq for postgres, curl for healthchecks, Arabic/Unicode fonts for ReportLab)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     gcc \
     libpq-dev \
     curl \
+    fonts-dejavu-core \
+    fonts-noto-core \
     && rm -rf /var/lib/apt/lists/*
 
 # Install Python dependencies

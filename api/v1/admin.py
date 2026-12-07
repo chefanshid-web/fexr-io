@@ -409,6 +409,7 @@ def admin_proxy_generate_application(
         publisher=payload.source or "Direct",
         location=payload.location,
         add_manager=payload.include_manager_addon,
+        language=payload.language,
         delivery_email=payload.delivery_email,
         candidate_override=payload.candidate_override,
     )

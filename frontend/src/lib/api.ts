@@ -20,6 +20,8 @@ export interface UserResponse {
   full_name?: string;
   role?: string;
   free_unlocks_used?: number;
+  referral_code?: string | null;
+  referral_count?: number;
   credits: number;
   vacancy_credits?: number;
   contact_credits?: number;
@@ -146,6 +148,10 @@ export interface JobApplication {
   } | null;
   has_unlocked_manager?: boolean;
   is_unlocked?: boolean;
+  unlocked_at?: string | null;
+  application_status?: "unlocked" | "applied" | "followup_sent" | "interview" | "offer";
+  applied_at?: string | null;
+  followup_due?: boolean;
   has_manager_addon?: boolean;
   apply_url?: string | null;
   job_posting?: {
@@ -422,6 +428,7 @@ export interface AdminProxyGenerateRequest {
   apply_url?: string;
   source?: string;
   include_manager_addon?: boolean;
+  language?: "en" | "ar" | "bilingual";
   delivery_email?: string | null;
   candidate_override: CandidateOverridePayload;
 }
@@ -435,6 +442,7 @@ export interface DiscoveryGeneratePayload {
   location?: string | null;
   add_manager?: boolean;
   provider?: "stripe" | "tap";
+  language?: "en" | "ar" | "bilingual";
   delivery_email?: string | null;
   candidate_override?: CandidateOverridePayload | null;
 }
@@ -445,6 +453,9 @@ export interface DiscoveryGenerateResponse {
   is_unlocked: boolean;
   is_free: boolean;
   free_unlocks_used: number;
+  application_status?: "unlocked" | "applied" | "followup_sent" | "interview" | "offer";
+  applied_at?: string | null;
+  language?: "en" | "ar" | "bilingual";
   apply_url?: string | null;
   has_manager_addon: boolean;
   payment_required: boolean;
@@ -732,13 +743,23 @@ class ApiClient {
     return response.json();
   }
 
-  async register(email: string, password: string): Promise<AuthResponse> {
+  async register(email: string, password: string, referralCode?: string | null): Promise<AuthResponse> {
+    const payload: Record<string, string> = {
+      email: email.trim().toLowerCase(),
+      password,
+    };
+    const storedRef =
+      (referralCode || (typeof window !== "undefined" ? localStorage.getItem("flexir_referral_code") : "") || "").trim();
+    if (storedRef) {
+      payload.referral_code = storedRef.toUpperCase();
+    }
     const res = await this.request<AuthResponse>("/auth/register", {
       method: "POST",
-      body: JSON.stringify({ email: email.trim().toLowerCase(), password }),
+      body: JSON.stringify(payload),
     });
     if (res.access_token) {
       this.setToken(res.access_token, res.refresh_token || undefined);
+      if (typeof window !== "undefined") localStorage.removeItem("flexir_referral_code");
     }
     return res;
   }
@@ -761,7 +782,12 @@ class ApiClient {
     });
   }
 
-  async verifyOtp(email: string, code: string, password?: string): Promise<AuthResponse> {
+  async verifyOtp(
+    email: string,
+    code: string,
+    password?: string,
+    referralCode?: string | null
+  ): Promise<AuthResponse> {
     const payload: Record<string, string> = {
       email: email.trim().toLowerCase(),
       code: code.trim(),
@@ -769,23 +795,36 @@ class ApiClient {
     if (password && password.length >= 6) {
       payload.password = password;
     }
+    const storedRef =
+      (referralCode || (typeof window !== "undefined" ? localStorage.getItem("flexir_referral_code") : "") || "").trim();
+    if (storedRef) {
+      payload.referral_code = storedRef.toUpperCase();
+    }
     const res = await this.request<AuthResponse>("/auth/verify-otp", {
       method: "POST",
       body: JSON.stringify(payload),
     });
     if (res.access_token) {
       this.setToken(res.access_token, res.refresh_token || undefined);
+      if (typeof window !== "undefined") localStorage.removeItem("flexir_referral_code");
     }
     return res;
   }
 
-  async loginWithGoogle(token: string): Promise<AuthResponse> {
+  async loginWithGoogle(token: string, referralCode?: string | null): Promise<AuthResponse> {
+    const payload: Record<string, string> = { token };
+    const storedRef =
+      (referralCode || (typeof window !== "undefined" ? localStorage.getItem("flexir_referral_code") : "") || "").trim();
+    if (storedRef) {
+      payload.referral_code = storedRef.toUpperCase();
+    }
     const res = await this.request<AuthResponse>("/auth/google", {
       method: "POST",
-      body: JSON.stringify({ token }),
+      body: JSON.stringify(payload),
     });
     if (res.access_token) {
       this.setToken(res.access_token, res.refresh_token || undefined);
+      if (typeof window !== "undefined") localStorage.removeItem("flexir_referral_code");
     }
     return res;
   }
@@ -1053,6 +1092,45 @@ class ApiClient {
     link.click();
     window.URL.revokeObjectURL(blobUrl);
     document.body.removeChild(link);
+  }
+
+  async downloadAssetDocx(
+    appId: string,
+    assetType: "cv" | "cover_letter",
+    filename?: string
+  ): Promise<void> {
+    const token = this.getToken();
+    const headers: Record<string, string> = {};
+    if (token) {
+      headers["Authorization"] = `Bearer ${token}`;
+    }
+    const response = await fetch(`${API_BASE_URL}/applications/${appId}/download-docx/${assetType}`, {
+      method: "GET",
+      headers,
+    });
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({}));
+      throw new Error(errorData.detail || "Failed to download asset DOCX.");
+    }
+    const blob = await response.blob();
+    const blobUrl = window.URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = blobUrl;
+    link.download = filename || `${assetType}.docx`;
+    document.body.appendChild(link);
+    link.click();
+    window.URL.revokeObjectURL(blobUrl);
+    document.body.removeChild(link);
+  }
+
+  async updateApplicationStatus(
+    appId: string,
+    applicationStatus: "unlocked" | "applied" | "followup_sent" | "interview" | "offer"
+  ): Promise<JobApplication> {
+    return this.request<JobApplication>(`/applications/${appId}/status`, {
+      method: "PATCH",
+      body: JSON.stringify({ application_status: applicationStatus }),
+    });
   }
 
   async resolveSupportTicket(ticketId: string, payload: SupportTicketResolve): Promise<SupportTicket> {

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import Logo from "@/components/Logo";
@@ -77,6 +77,21 @@ export default function InstantMatchPage() {
   const [error, setError] = useState("");
   const [results, setResults] = useState<InstantMatchResponse | null>(null);
   const [comparisonTab, setComparisonTab] = useState<"flexir" | "ai_slop">("flexir");
+  const [referralCode, setReferralCode] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      const ref = (params.get("ref") || "").trim().toUpperCase();
+      if (ref) {
+        localStorage.setItem("flexir_referral_code", ref);
+        setReferralCode(ref);
+      } else {
+        const stored = (localStorage.getItem("flexir_referral_code") || "").trim().toUpperCase();
+        if (stored) setReferralCode(stored);
+      }
+    }
+  }, []);
 
   const runLinkedInMatch = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -173,7 +188,11 @@ export default function InstantMatchPage() {
         })
       );
     }
-    router.push(api.isAuthenticated() ? "/dashboard" : "/login");
+    if (api.isAuthenticated()) {
+      router.push("/dashboard");
+    } else {
+      router.push(referralCode ? `/login?ref=${encodeURIComponent(referralCode)}` : "/login");
+    }
   };
 
   return (
@@ -186,11 +205,22 @@ export default function InstantMatchPage() {
           </Link>
 
           <div className="flex items-center gap-3">
+            {referralCode && (
+              <span className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-semibold text-blue-300 bg-blue-950/60 border border-blue-800/80 px-2.5 py-1 rounded-full">
+                Referral Applied ({referralCode})
+              </span>
+            )}
             <span className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-400 bg-emerald-950/60 border border-emerald-800/80 px-2.5 py-1 rounded-full">
               1st Job Application FREE
             </span>
             <Link
-              href={api.isAuthenticated() ? "/dashboard" : "/login"}
+              href={
+                api.isAuthenticated()
+                  ? "/dashboard"
+                  : referralCode
+                  ? `/login?ref=${encodeURIComponent(referralCode)}`
+                  : "/login"
+              }
               className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-white transition-colors"
             >
               {api.isAuthenticated() ? "Open Workspace" : "Sign In"}

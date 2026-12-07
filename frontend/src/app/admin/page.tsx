@@ -51,6 +51,7 @@ export default function AdminDashboardPage() {
   const [deliveryMode, setDeliveryMode] = useState<"candidate" | "admin" | "custom">("candidate");
   const [customDeliveryEmail, setCustomDeliveryEmail] = useState("");
   const [includeManagerAddon, setIncludeManagerAddon] = useState(true);
+  const [proxyLanguage, setProxyLanguage] = useState<"en" | "ar" | "bilingual">("en");
   const [parsingProxyCv, setParsingProxyCv] = useState(false);
   const [searchingProxyJobs, setSearchingProxyJobs] = useState(false);
   const [proxyJobs, setProxyJobs] = useState<HunterJob[]>([]);
@@ -306,6 +307,7 @@ export default function AdminDashboardPage() {
         apply_url: job.apply_url || job.job_url || "",
         source: job.publisher || "Direct",
         include_manager_addon: includeManagerAddon,
+        language: proxyLanguage,
         delivery_email: deliveryEmail,
         candidate_override: overridePayload,
       });
@@ -667,17 +669,39 @@ export default function AdminDashboardPage() {
                   </div>
                 )}
 
-                <div className="md:col-span-2 flex items-center gap-2 pb-2">
-                  <input
-                    id="proxy-mgr-toggle"
-                    type="checkbox"
-                    checked={includeManagerAddon}
-                    onChange={(e) => setIncludeManagerAddon(e.target.checked)}
-                    className="rounded border-gray-300"
-                  />
-                  <label htmlFor="proxy-mgr-toggle" className="text-[11px] font-semibold text-gray-700">
-                    Include Manager (0 AED)
-                  </label>
+                <div className="md:col-span-2 flex flex-col gap-1.5 pb-1">
+                  <div className="flex items-center gap-2">
+                    <input
+                      id="proxy-mgr-toggle"
+                      type="checkbox"
+                      checked={includeManagerAddon}
+                      onChange={(e) => setIncludeManagerAddon(e.target.checked)}
+                      className="rounded border-gray-300"
+                    />
+                    <label htmlFor="proxy-mgr-toggle" className="text-[11px] font-semibold text-gray-700">
+                      Include Manager (0 AED)
+                    </label>
+                  </div>
+                  <div className="inline-flex rounded-lg border border-gray-200 bg-white p-0.5 text-[10px] font-bold w-fit">
+                    {(
+                      [
+                        { id: "en", label: "English" },
+                        { id: "ar", label: "العربية" },
+                        { id: "bilingual", label: "Bilingual" },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setProxyLanguage(opt.id)}
+                        className={`px-2 py-0.5 rounded-md cursor-pointer ${
+                          proxyLanguage === opt.id ? "bg-blue-600 text-white" : "text-gray-600"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
                 <div className="md:col-span-3">
@@ -766,6 +790,13 @@ export default function AdminDashboardPage() {
                                 className="px-2.5 py-1 bg-white border border-emerald-300 rounded-lg font-bold text-emerald-800 cursor-pointer"
                               >
                                 Download CV (PDF)
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => api.downloadAssetDocx(bundle.application_id, "cv", `${proxyForm.full_name.replace(/\s+/g, "_")}_CV.docx`)}
+                                className="px-2.5 py-1 bg-white border border-emerald-300 rounded-lg font-bold text-emerald-800 cursor-pointer"
+                              >
+                                CV (DOCX)
                               </button>
                               <button
                                 type="button"

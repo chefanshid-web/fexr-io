@@ -27,8 +27,18 @@ function LoginContent() {
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(false);
   const [error, setError] = useState("");
+  const [referralCode, setReferralCode] = useState<string | null>(null);
 
   useEffect(() => {
+    const refParam = (searchParams.get("ref") || "").trim().toUpperCase();
+    if (refParam) {
+      if (typeof window !== "undefined") localStorage.setItem("flexir_referral_code", refParam);
+      setReferralCode(refParam);
+      setIsSignUp(true);
+    } else if (typeof window !== "undefined") {
+      const stored = (localStorage.getItem("flexir_referral_code") || "").trim().toUpperCase();
+      if (stored) setReferralCode(stored);
+    }
     if (searchParams.get("expired") === "true") {
       setError(
         lang === "AR"
@@ -80,7 +90,7 @@ function LoginContent() {
 
     try {
       const res = isSignUp
-        ? await api.register(cleanEmail, password)
+        ? await api.register(cleanEmail, password, referralCode)
         : await api.login(cleanEmail, password);
 
       if (res?.requires_otp) {
@@ -142,7 +152,7 @@ function LoginContent() {
     setLoading(true);
 
     try {
-      const res = await api.verifyOtp(email.trim().toLowerCase(), cleanCode, password);
+      const res = await api.verifyOtp(email.trim().toLowerCase(), cleanCode, password, referralCode);
       setSuccess(true);
       if (res?.role === "admin" || res?.is_admin) {
         router.push("/admin");
@@ -246,6 +256,12 @@ function LoginContent() {
             >
               {isRtl ? "إنشاء حساب" : "Create Account"}
             </button>
+          </div>
+        )}
+
+        {referralCode && (
+          <div className="bg-emerald-950/60 border border-emerald-700/80 text-emerald-300 px-3.5 py-2 rounded-xl text-[11px] font-semibold text-center">
+            Referral invite active ({referralCode}) — claim your 1st free unlock to reward your friend.
           </div>
         )}
 

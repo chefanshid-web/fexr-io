@@ -11,14 +11,16 @@ Generates ATS-optimized, high-contrast, clean typography PDFs for:
 """
 
 import io
+import os
 import re
 import html
 import json
 import logging
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any, List, Tuple
 
 from reportlab.lib.pagesizes import letter
 from reportlab.lib import colors
+from reportlab.lib.enums import TA_RIGHT
 from reportlab.platypus import (
     SimpleDocTemplate,
     Paragraph,
@@ -29,9 +31,69 @@ from reportlab.platypus import (
     KeepTogether,
 )
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
 
+try:
+    import arabic_reshaper
+    from bidi.algorithm import get_display as bidi_get_display
+except ImportError:
+    arabic_reshaper = None
+    bidi_get_display = None
+
 logger = logging.getLogger(__name__)
+
+_ARABIC_RE = re.compile(r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]")
+_ARABIC_FONTS_REGISTERED: Optional[Tuple[str, str]] = None
+
+
+def _contains_arabic(text: str) -> bool:
+    """Returns True if text contains any Arabic script characters."""
+    return bool(text and _ARABIC_RE.search(text))
+
+
+def _ensure_arabic_fonts() -> Tuple[str, str]:
+    """Registers an Arabic-capable TrueType font pair (regular, bold) for ReportLab."""
+    global _ARABIC_FONTS_REGISTERED
+    if _ARABIC_FONTS_REGISTERED is not None:
+        return _ARABIC_FONTS_REGISTERED
+
+    candidates = [
+        ("C:/Windows/Fonts/arial.ttf", "C:/Windows/Fonts/arialbd.ttf"),
+        ("C:/Windows/Fonts/tahoma.ttf", "C:/Windows/Fonts/tahomabd.ttf"),
+        ("/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf", "/usr/share/fonts/truetype/noto/NotoSansArabic-Bold.ttf"),
+        ("/usr/share/fonts/truetype/noto/NotoNaskhArabic-Regular.ttf", "/usr/share/fonts/truetype/noto/NotoNaskhArabic-Bold.ttf"),
+        ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
+    ]
+    for reg_path, bold_path in candidates:
+        if os.path.exists(reg_path):
+            try:
+                pdfmetrics.registerFont(TTFont("ArabicSans", reg_path))
+                if os.path.exists(bold_path):
+                    pdfmetrics.registerFont(TTFont("ArabicSans-Bold", bold_path))
+                    _ARABIC_FONTS_REGISTERED = ("ArabicSans", "ArabicSans-Bold")
+                else:
+                    _ARABIC_FONTS_REGISTERED = ("ArabicSans", "ArabicSans")
+                return _ARABIC_FONTS_REGISTERED
+            except Exception as exc:
+                logger.warning(f"Failed to register Arabic TTF {reg_path}: {exc}")
+
+    _ARABIC_FONTS_REGISTERED = ("Helvetica", "Helvetica-Bold")
+    return _ARABIC_FONTS_REGISTERED
+
+
+def _shape_arabic_plain_text(text: str) -> str:
+    """Reshapes Arabic ligatures and applies Unicode BiDi ordering for PDF drawing."""
+    if not text or not _contains_arabic(text):
+        return text
+    if arabic_reshaper is not None and bidi_get_display is not None:
+        try:
+            reshaped = arabic_reshaper.reshape(text)
+            return bidi_get_display(reshaped)
+        except Exception as exc:
+            logger.debug(f"Arabic reshape fallback: {exc}")
+    return text
 
 
 class CleanWhiteLabelCanvas(canvas.Canvas):
@@ -70,7 +132,7 @@ def _clean_candidate_name(name: str) -> str:
     return cleaned or "Candidate"
 
 
-def _sanitize_markdown_text(text: str) -> str:
+def _sanitize_markdown_text(text: str, shape_arabic: bool = False) -> str:
     """Escapes HTML entities and converts bold/italic markdown into ReportLab XML."""
     if not text:
         return ""
@@ -78,6 +140,12 @@ def _sanitize_markdown_text(text: str) -> str:
     text = re.sub(r'\\\((.+?)\\\)', r'\1', text)
     text = re.sub(r'\\\[(.+?)\\\]', r'\1', text)
     text = text.replace(r'\%', '%').replace(r'\$', '$').replace(r'\&', '&')
+    if shape_arabic and _contains_arabic(text):
+        plain = re.sub(r"\*\*(.+?)\*\*", r"\1", text.strip())
+        plain = re.sub(r"(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)", r"\1", plain)
+        plain = plain.replace("`", "")
+        return html.escape(_shape_arabic_plain_text(plain))
+
     text = html.escape(text.strip())
     # Bold **text** -> <b>text</b>
     text = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", text)
@@ -90,8 +158,9 @@ def _sanitize_markdown_text(text: str) -> str:
 
 
 def _get_styles():
-    """Builds a cohesive, ATS-friendly typography stylesheet."""
+    """Builds a cohesive, ATS-friendly typography stylesheet (LTR + RTL Arabic)."""
     styles = getSampleStyleSheet()
+    ar_reg, ar_bold = _ensure_arabic_fonts()
 
     styles.add(ParagraphStyle(
         name="CVName",
@@ -104,11 +173,33 @@ def _get_styles():
     ))
 
     styles.add(ParagraphStyle(
+        name="CVNameRTL",
+        parent=styles["Heading1"],
+        fontName=ar_bold,
+        fontSize=18,
+        leading=24,
+        alignment=TA_RIGHT,
+        textColor=colors.HexColor("#0f172a"),
+        spaceAfter=2,
+    ))
+
+    styles.add(ParagraphStyle(
         name="CVSubTitle",
         parent=styles["Normal"],
         fontName="Helvetica-Bold",
         fontSize=10,
         leading=14,
+        textColor=colors.HexColor("#1d4ed8"),
+        spaceAfter=2,
+    ))
+
+    styles.add(ParagraphStyle(
+        name="CVSubTitleRTL",
+        parent=styles["Normal"],
+        fontName=ar_bold,
+        fontSize=10.5,
+        leading=15,
+        alignment=TA_RIGHT,
         textColor=colors.HexColor("#1d4ed8"),
         spaceAfter=2,
     ))
@@ -136,11 +227,37 @@ def _get_styles():
     ))
 
     styles.add(ParagraphStyle(
+        name="SectionHeaderRTL",
+        parent=styles["Heading2"],
+        fontName=ar_bold,
+        fontSize=11,
+        leading=16,
+        alignment=TA_RIGHT,
+        textColor=colors.HexColor("#0f172a"),
+        spaceBefore=8,
+        spaceAfter=2,
+        keepWithNext=True,
+    ))
+
+    styles.add(ParagraphStyle(
         name="SubSectionHeader",
         parent=styles["Heading3"],
         fontName="Helvetica-Bold",
         fontSize=9.5,
         leading=13,
+        textColor=colors.HexColor("#1e293b"),
+        spaceBefore=6,
+        spaceAfter=2,
+        keepWithNext=True,
+    ))
+
+    styles.add(ParagraphStyle(
+        name="SubSectionHeaderRTL",
+        parent=styles["Heading3"],
+        fontName=ar_bold,
+        fontSize=10,
+        leading=15,
+        alignment=TA_RIGHT,
         textColor=colors.HexColor("#1e293b"),
         spaceBefore=6,
         spaceAfter=2,
@@ -158,6 +275,17 @@ def _get_styles():
     ))
 
     styles.add(ParagraphStyle(
+        name="BodyATSRTL",
+        parent=styles["Normal"],
+        fontName=ar_reg,
+        fontSize=9.5,
+        leading=15,
+        alignment=TA_RIGHT,
+        textColor=colors.HexColor("#1e293b"),
+        spaceAfter=4,
+    ))
+
+    styles.add(ParagraphStyle(
         name="BulletATS",
         parent=styles["Normal"],
         fontName="Helvetica",
@@ -167,6 +295,18 @@ def _get_styles():
         leftIndent=14,
         firstLineIndent=-10,
         spaceAfter=2,
+    ))
+
+    styles.add(ParagraphStyle(
+        name="BulletATSRTL",
+        parent=styles["Normal"],
+        fontName=ar_reg,
+        fontSize=9.5,
+        leading=15,
+        alignment=TA_RIGHT,
+        textColor=colors.HexColor("#1e293b"),
+        rightIndent=12,
+        spaceAfter=3,
     ))
 
     styles.add(ParagraphStyle(
@@ -211,17 +351,23 @@ def markdown_to_flowables(raw_text: str, doc_type: str = "cv") -> List[Any]:
 
         # Markdown H1 (# Title)
         if line.startswith("# "):
-            text = _sanitize_markdown_text(line[2:])
-            flowables.append(Paragraph(text, styles["CVName"]))
+            raw_h1 = line[2:]
+            is_rtl = _contains_arabic(raw_h1)
+            text = _sanitize_markdown_text(raw_h1, shape_arabic=is_rtl)
+            flowables.append(Paragraph(text, styles["CVNameRTL" if is_rtl else "CVName"]))
             continue
 
         # Markdown H2 (## Section) or H3 (### Subsection)
         if line.startswith("## ") or line.startswith("### "):
             is_h2 = line.startswith("## ")
             heading_raw = line[3:] if is_h2 else line[4:]
-            heading_text = _sanitize_markdown_text(heading_raw.upper())
+            is_rtl = _contains_arabic(heading_raw)
+            heading_text = _sanitize_markdown_text(
+                heading_raw if is_rtl else heading_raw.upper(),
+                shape_arabic=is_rtl,
+            )
 
-            flowables.append(Paragraph(heading_text, styles["SectionHeader"]))
+            flowables.append(Paragraph(heading_text, styles["SectionHeaderRTL" if is_rtl else "SectionHeader"]))
             flowables.append(
                 HRFlowable(
                     width="100%",
@@ -248,21 +394,28 @@ def markdown_to_flowables(raw_text: str, doc_type: str = "cv") -> List[Any]:
 
         # Bullet line (* or -)
         if line.startswith("* ") or line.startswith("- "):
-            bullet_body = _sanitize_markdown_text(line[2:])
+            raw_b = line[2:]
+            is_rtl = _contains_arabic(raw_b)
+            bullet_body = _sanitize_markdown_text(raw_b, shape_arabic=is_rtl)
             flowables.append(
-                Paragraph(f"&bull;&nbsp;&nbsp;{bullet_body}", styles["BulletATS"])
+                Paragraph(
+                    f"{bullet_body}&nbsp;&nbsp;&bull;" if is_rtl else f"&bull;&nbsp;&nbsp;{bullet_body}",
+                    styles["BulletATSRTL" if is_rtl else "BulletATS"],
+                )
             )
             continue
 
         # Check for sub-role / date headers: e.g. **Commis I** | Mandarin Oriental | 2022 - Present
         if line.startswith("**") and line.endswith("**"):
-            sub_text = _sanitize_markdown_text(line)
-            flowables.append(Paragraph(sub_text, styles["SubSectionHeader"]))
+            is_rtl = _contains_arabic(line)
+            sub_text = _sanitize_markdown_text(line, shape_arabic=is_rtl)
+            flowables.append(Paragraph(sub_text, styles["SubSectionHeaderRTL" if is_rtl else "SubSectionHeader"]))
             continue
 
         # Regular paragraph
-        p_text = _sanitize_markdown_text(line)
-        flowables.append(Paragraph(p_text, styles["BodyATS"]))
+        is_rtl = _contains_arabic(line)
+        p_text = _sanitize_markdown_text(line, shape_arabic=is_rtl)
+        flowables.append(Paragraph(p_text, styles["BodyATSRTL" if is_rtl else "BodyATS"]))
 
     return flowables
 
@@ -326,11 +479,23 @@ def generate_cover_letter_pdf(
         except Exception as e:
             logger.debug(f"Could not render photo in cover letter PDF: {e}")
 
-    header_title = Paragraph(f"<b>{_sanitize_markdown_text(clean_name)}</b>", styles["CVName"])
+    name_is_rtl = _contains_arabic(clean_name)
+    header_title = Paragraph(
+        _sanitize_markdown_text(clean_name, shape_arabic=name_is_rtl)
+        if name_is_rtl
+        else f"<b>{_sanitize_markdown_text(clean_name)}</b>",
+        styles["CVNameRTL" if name_is_rtl else "CVName"],
+    )
     clean_role = _clean_candidate_name(target_role) if target_role else ""
     header_blocks = [header_title]
     if clean_role and clean_role.lower() != "candidate":
-        header_blocks.append(Paragraph(_sanitize_markdown_text(clean_role), styles["CVSubTitle"]))
+        role_is_rtl = _contains_arabic(clean_role)
+        header_blocks.append(
+            Paragraph(
+                _sanitize_markdown_text(clean_role, shape_arabic=role_is_rtl),
+                styles["CVSubTitleRTL" if role_is_rtl else "CVSubTitle"],
+            )
+        )
 
     if photo_img:
         header_table = Table([[header_blocks, photo_img]], colWidths=[letter[0] - 88 - 70, 70])

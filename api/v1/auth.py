@@ -166,6 +166,19 @@ def _authenticate_password_user(normalized_email: str, password: str, db: Sessio
     return _issue_token_response(user, db)
 
 
+def attach_referrer_if_valid(db: Session, user: User, referral_code: Optional[str]) -> None:
+    """Associates a newly registered user with a valid referrer code (never self-referral)."""
+    code = (referral_code or "").strip().upper()
+    if not code or getattr(user, "referred_by_user_id", None) is not None:
+        return
+    referrer = db.query(User).filter(func.upper(User.referral_code) == code).first()
+    if not referrer or referrer.id == user.id:
+        return
+    user.referred_by_user_id = referrer.id
+    db.commit()
+    db.refresh(user)
+
+
 @router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
 def register(user_in: UserCreate, db: Session = Depends(get_db)) -> TokenResponse:
     """
@@ -195,6 +208,7 @@ def register(user_in: UserCreate, db: Session = Depends(get_db)) -> TokenRespons
     db.add(new_user)
     db.commit()
     db.refresh(new_user)
+    attach_referrer_if_valid(db, new_user, getattr(user_in, "referral_code", None))
 
     # 2. Grant 1 welcome credit via ledger service (updates user.credits to 1)
     try:
@@ -482,6 +496,7 @@ def verify_otp(
         db.add(user)
         db.commit()
         db.refresh(user)
+        attach_referrer_if_valid(db, user, getattr(payload, "referral_code", None))
 
         # Grant 1 signup bonus credit for new user
         try:
@@ -535,7 +550,7 @@ def login_google(
     provisions new Google candidates with 1 free credit, and returns JWT.
     """
     from api.v1.auth_google import verify_and_login_google
-    return verify_and_login_google(payload.token, db)
+    return verify_and_login_google(payload.token, db, referral_code=payload.referral_code)
 
 
 @router.post("/refresh", response_model=TokenResponse)
@@ -576,6 +591,16 @@ def logout(
 
 
 @router.get("/me", response_model=UserResponse)
-def read_current_user(current_user: User = Depends(get_current_user)) -> User:
-    """Returns the authenticated user's account details and remaining credits."""
-    return current_user
+def read_current_user(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> UserResponse:
+    """Returns the authenticated user's account details, credits, and referral stats."""
+    if not getattr(current_user, "referral_code", None):
+        current_user.referral_code = f"FX{secrets.token_hex(3).upper()}"
+        db.commit()
+        db.refresh(current_user)
+    ref_count = db.query(User).filter(User.referred_by_user_id == current_user.id).count()
+    resp = UserResponse.model_validate(current_user)
+    resp.referral_count = ref_count
+    return resp

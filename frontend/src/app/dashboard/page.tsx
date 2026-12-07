@@ -90,6 +90,9 @@ export default function DashboardPage() {
   const [searchingJobs, setSearchingJobs] = useState(false);
   const [generatingJobId, setGeneratingJobId] = useState<string | null>(null);
   const [unlockedHunterApps, setUnlockedHunterApps] = useState<Record<string, DiscoveryGenerateResponse>>({});
+  const [docLanguage, setDocLanguage] = useState<"en" | "ar" | "bilingual">("en");
+  const [copiedReferral, setCopiedReferral] = useState(false);
+  const [updatingStatusId, setUpdatingStatusId] = useState<string | null>(null);
 
   const [jdText, setJdText] = useState("");
   const [jobTitle, setJobTitle] = useState("");
@@ -309,6 +312,7 @@ export default function DashboardPage() {
         publisher: job.publisher || null,
         location: job.location || null,
         add_manager: Boolean(proxyCandidate && isAdmin),
+        language: docLanguage,
         delivery_email: proxyCandidate?.delivery_email || null,
         candidate_override: isAdmin && proxyCandidate ? proxyCandidate.candidate_override : null,
       });
@@ -347,6 +351,65 @@ export default function DashboardPage() {
     } finally {
       setGeneratingJobId(null);
     }
+  };
+
+  const handleUpdatePipelineStatus = async (
+    appId: string,
+    nextStatus: "unlocked" | "applied" | "followup_sent" | "interview" | "offer"
+  ) => {
+    setUpdatingStatusId(appId);
+    setError("");
+    try {
+      const updated = await api.updateApplicationStatus(appId, nextStatus);
+      setApplications((prev) =>
+        prev.map((a) =>
+          a.id === appId
+            ? {
+                ...a,
+                application_status: updated.application_status,
+                applied_at: updated.applied_at,
+                followup_due: updated.followup_due,
+                status: updated.status,
+              }
+            : a
+        )
+      );
+      if (selectedApp?.id === appId) {
+        setSelectedApp((prev) =>
+          prev
+            ? {
+                ...prev,
+                application_status: updated.application_status,
+                applied_at: updated.applied_at,
+                followup_due: updated.followup_due,
+              }
+            : prev
+        );
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update application status.");
+    } finally {
+      setUpdatingStatusId(null);
+    }
+  };
+
+  const isAppFollowupDue = (app?: JobApplication | null): boolean => {
+    if (!app) return false;
+    if (app.followup_due) return true;
+    if ((app.application_status || "unlocked") !== "applied" || !app.applied_at) return false;
+    const ms = Date.now() - new Date(app.applied_at).getTime();
+    return ms >= 3 * 24 * 60 * 60 * 1000;
+  };
+
+  const buildDay3FollowUpGmailUrl = (app: JobApplication): string => {
+    const role = app.job_posting?.job_title || "the open role";
+    const companyName = app.job_posting?.company_name || "your team";
+    const mgrName = app.line_manager_info?.name || "Hiring Team";
+    const firstName = mgrName.split(" ")[0] || "there";
+    const to = app.line_manager_info?.email || "";
+    const subject = `Re: quick note re: ${role} at ${companyName}`;
+    const body = `Hey ${firstName},\n\nQuick bump on my application for the ${role} role at ${companyName}. Very excited about the team's priorities right now and happy to share any extra examples if helpful.\n\nBest,\n${candidateName || "Candidate"}`;
+    return `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(to)}&su=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
   };
 
   const handleAnalyze = async (e: React.FormEvent) => {
@@ -742,6 +805,55 @@ export default function DashboardPage() {
           </div>
         )}
 
+        {/* Viral "Give 1, Get 1 Free" Referral Wallet Card */}
+        {user?.referral_code && (
+          <section className="bg-gradient-to-r from-slate-900 via-blue-950 to-slate-900 text-white rounded-3xl border border-blue-800/60 p-5 shadow-md flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-[10px] font-black uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 px-2.5 py-0.5 rounded-full">
+                  Give 1, Get 1 Free
+                </span>
+                <h3 className="text-sm font-extrabold">Share &amp; Earn Free Unlocks</h3>
+                <span className="text-[11px] font-bold bg-blue-900/70 text-blue-200 px-2.5 py-0.5 rounded-full">
+                  {user.referral_count || 0} Referrals
+                </span>
+              </div>
+              <p className="text-xs text-slate-300">
+                Share your invite link. When a friend claims their 1st free unlock, you automatically earn{" "}
+                <strong className="text-emerald-300">+10 vacancy credits (1 free unlock)</strong>.
+              </p>
+              <div className="text-[11px] font-mono text-blue-200 bg-slate-950/70 border border-slate-800 rounded-xl px-3 py-1.5 inline-block max-w-full truncate">
+                {`https://frontend-opal-tau-20.vercel.app/match?ref=${user.referral_code}`}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  const url = `https://frontend-opal-tau-20.vercel.app/match?ref=${user.referral_code}`;
+                  navigator.clipboard.writeText(url);
+                  setCopiedReferral(true);
+                  setTimeout(() => setCopiedReferral(false), 2500);
+                }}
+                className="px-4 py-2 bg-white hover:bg-gray-100 text-slate-900 rounded-xl text-xs font-bold cursor-pointer transition-all"
+              >
+                {copiedReferral ? "Copied Link" : "Copy Link"}
+              </button>
+              <a
+                href={`https://wa.me/?text=${encodeURIComponent(
+                  `Get your 1st tailored GCC CV, Cover Letter & Hiring Manager outreach FREE here: https://frontend-opal-tau-20.vercel.app/match?ref=${user.referral_code}`
+                )}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition-all"
+              >
+                Share on WhatsApp
+              </a>
+            </div>
+          </section>
+        )}
+
         {/* Top Tabs: Analyze Job / Community / Analytics with Fade Transition */}
         <div className="flex border-b border-gray-200 space-x-6">
           <button
@@ -880,7 +992,35 @@ export default function DashboardPage() {
                   </div>
                 </div>
 
-                <div className="md:col-span-12 flex justify-end">
+                <div className="md:col-span-12 flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-[11px] font-bold text-gray-600 uppercase tracking-wider">
+                      Document Language:
+                    </span>
+                    <div className="inline-flex rounded-xl border border-gray-200 bg-gray-50 p-1 text-xs font-bold">
+                      {(
+                        [
+                          { id: "en", label: "English" },
+                          { id: "ar", label: "العربية (Arabic)" },
+                          { id: "bilingual", label: "Bilingual" },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setDocLanguage(opt.id)}
+                          className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
+                            docLanguage === opt.id
+                              ? "bg-blue-600 text-white shadow-2xs"
+                              : "text-gray-600 hover:text-gray-900"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
                   <button
                     type="submit"
                     disabled={searchingJobs}
@@ -1077,6 +1217,19 @@ export default function DashboardPage() {
                                 </button>
                                 <button
                                   type="button"
+                                  onClick={() =>
+                                    api.downloadAssetDocx(
+                                      activeAppId,
+                                      "cv",
+                                      `${job.job_title.replace(/[^a-zA-Z0-9]/g, "_")}_CV.docx`
+                                    )
+                                  }
+                                  className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-800 rounded-xl text-xs font-bold transition-all cursor-pointer"
+                                >
+                                  CV (DOCX)
+                                </button>
+                                <button
+                                  type="button"
                                   onClick={() => viewDetail(activeAppId)}
                                   className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all cursor-pointer"
                                 >
@@ -1107,6 +1260,52 @@ export default function DashboardPage() {
                                   : "Unlock Line Manager (10 AED)"}
                               </button>
                             </div>
+
+                            {existingUnlockedApp && (
+                              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-emerald-100">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="text-[10px] font-bold uppercase tracking-wider text-gray-500 mr-1">
+                                    Tracker:
+                                  </span>
+                                  {(
+                                    [
+                                      { id: "unlocked", label: "Unlocked" },
+                                      { id: "applied", label: "Mark as Applied" },
+                                      { id: "followup_sent", label: "Follow-Up Sent" },
+                                      { id: "interview", label: "Interview" },
+                                      { id: "offer", label: "Offer" },
+                                    ] as const
+                                  ).map((st) => {
+                                    const active = (existingUnlockedApp.application_status || "unlocked") === st.id;
+                                    return (
+                                      <button
+                                        key={st.id}
+                                        type="button"
+                                        disabled={updatingStatusId === activeAppId}
+                                        onClick={() => handleUpdatePipelineStatus(activeAppId, st.id)}
+                                        className={`px-2.5 py-1 rounded-full text-[10px] font-bold border cursor-pointer transition-all ${
+                                          active
+                                            ? "bg-blue-600 text-white border-blue-600"
+                                            : "bg-white text-gray-600 border-gray-200 hover:border-blue-400"
+                                        }`}
+                                      >
+                                        {st.label}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                                {isAppFollowupDue(existingUnlockedApp) && (
+                                  <a
+                                    href={buildDay3FollowUpGmailUrl(existingUnlockedApp)}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="px-3 py-1 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-[11px] font-bold"
+                                  >
+                                    Send Day-3 Follow-Up in Gmail ↗
+                                  </a>
+                                )}
+                              </div>
+                            )}
                           </div>
                         ) : (
                           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-gray-100">
@@ -1164,11 +1363,17 @@ export default function DashboardPage() {
                     const circumference = 2 * Math.PI * radius;
                     const ringColor =
                       app.fit_score >= 80 ? "stroke-emerald-500" : app.fit_score >= 60 ? "stroke-amber-500" : "stroke-red-500";
+                    const followupDue = isAppFollowupDue(app);
+                    const trackerStatus = app.application_status || "unlocked";
 
                     return (
                       <div
                         key={app.id}
-                        className="bg-white p-5 rounded-3xl border border-gray-200 shadow-sm hover:border-blue-400 hover:shadow-md transition-all flex flex-col md:flex-row md:items-center justify-between gap-5 animate-in slide-in-from-bottom-3 duration-300"
+                        className={`p-5 rounded-3xl border shadow-sm hover:shadow-md transition-all flex flex-col md:flex-row md:items-center justify-between gap-5 animate-in slide-in-from-bottom-3 duration-300 ${
+                          followupDue
+                            ? "bg-amber-50/40 border-amber-400 ring-1 ring-amber-200"
+                            : "bg-white border-gray-200 hover:border-blue-400"
+                        }`}
                       >
                         <div className="flex items-start sm:items-center gap-4 flex-1">
                           {/* Animated Fit Score Ring */}
@@ -1214,6 +1419,12 @@ export default function DashboardPage() {
                                 </span>
                               )}
 
+                              {followupDue && (
+                                <span className="text-[10px] px-2.5 py-0.5 rounded-full font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                                  Day-3 Follow-Up Due
+                                </span>
+                              )}
+
                               {/* 5-Day Cadence Tracker Badge */}
                               {(() => {
                                 if (app.status !== "outreach_sent") return null;
@@ -1248,6 +1459,45 @@ export default function DashboardPage() {
                                 </span>
                               ))}
                             </div>
+
+                            {/* Interactive Application Pipeline Tracker */}
+                            {app.is_unlocked && (
+                              <div className="flex flex-wrap items-center gap-1.5 pt-2">
+                                {(
+                                  [
+                                    { id: "unlocked", label: "Unlocked" },
+                                    { id: "applied", label: "Mark as Applied" },
+                                    { id: "followup_sent", label: "Follow-Up Sent" },
+                                    { id: "interview", label: "Interview" },
+                                    { id: "offer", label: "Offer" },
+                                  ] as const
+                                ).map((st) => (
+                                  <button
+                                    key={st.id}
+                                    type="button"
+                                    disabled={updatingStatusId === app.id}
+                                    onClick={() => handleUpdatePipelineStatus(app.id, st.id)}
+                                    className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border cursor-pointer transition-all ${
+                                      trackerStatus === st.id
+                                        ? "bg-blue-600 text-white border-blue-600"
+                                        : "bg-white text-gray-600 border-gray-200 hover:border-blue-400"
+                                    }`}
+                                  >
+                                    {st.label}
+                                  </button>
+                                ))}
+                                {followupDue && (
+                                  <a
+                                    href={buildDay3FollowUpGmailUrl(app)}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500 hover:bg-amber-600 text-white"
+                                  >
+                                    Send Day-3 Follow-Up in Gmail ↗
+                                  </a>
+                                )}
+                              </div>
+                            )}
                           </div>
                         </div>
 

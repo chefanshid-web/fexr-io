@@ -279,3 +279,87 @@ def compute_ats_breakdown(
         "tailored_ats_score": tailored_score,
         "matched_keywords": top_keywords,
     }
+
+
+def normalize_document_language(language: str | None) -> str:
+    """Normalizes requested document language to 'en', 'ar', or 'bilingual'."""
+    cleaned = (language or "en").strip().lower()
+    return cleaned if cleaned in {"en", "ar", "bilingual"} else "en"
+
+
+def get_language_prompt_instruction(language: str, doc_kind: str = "cv") -> str:
+    """Builds concise executive bilingual/Arabic formatting instructions for LLM generation."""
+    lang = normalize_document_language(language)
+    if lang == "ar":
+        if doc_kind == "cover_letter":
+            return (
+                "LANGUAGE REQUIREMENT: Write the ENTIRE cover letter in natural, formal executive Arabic "
+                "(العربية الفصحى المهنية المناسبة لسوق العمل في الإمارات والخليج). Keep only technical tool/company names if needed. "
+                "Start with date & Arabic greeting (السيد / السيدة مدير التوظيف المحترم،) and sign off cleanly in Arabic."
+            )
+        return (
+            "LANGUAGE REQUIREMENT: Write the ENTIRE CV in natural, formal executive Arabic (العربية الفصحى المهنية). "
+            "Use clean Arabic Markdown section headers: ## الملخص التنفيذي, ## الكفاءات الأساسية, ## الخبرة المهنية, ## المؤهلات العلمية. "
+            "Never include platform names or watermarks."
+        )
+    if lang == "bilingual":
+        if doc_kind == "cover_letter":
+            return (
+                "LANGUAGE REQUIREMENT: Write a STACKED BILINGUAL cover letter: first the complete executive English cover letter, "
+                "followed by a horizontal divider `---`, then the complete formal executive Arabic translation (العربية الفصحى المهنية) "
+                "starting with السيد / السيدة مدير التوظيف المحترم، and signed with the candidate's name."
+            )
+        return (
+            "LANGUAGE REQUIREMENT: Write a STACKED BILINGUAL single-column CV: first the complete ATS-optimized English CV, "
+            "followed by a horizontal divider `---`, then the complete executive Arabic section starting with ## الملخص التنفيذي, "
+            "## الكفاءات الأساسية, ## الخبرة المهنية, and ## المؤهلات العلمية. Maintain 100% white-label output."
+        )
+    return ""
+
+
+def build_arabic_cv_markdown(
+    candidate_name: str,
+    contact_line: str,
+    target_role: str,
+    competencies: list[str],
+    exp_lines: list[str],
+    edu_lines: list[str],
+) -> str:
+    """Builds clean white-label executive Arabic Markdown CV with authentic GCC phrasing."""
+    comp_text = " | ".join(competencies[:15]) if competencies else "التخطيط التنفيذي | إدارة المشاريع | جودة التشغيل | التواصل القيادي"
+    exp_block = "\n".join(exp_lines) if exp_lines else f"- خبرة عملية متخصصة ومباشرة في قيادة مهام {target_role} وتحقيق مؤشرات الأداء."
+    edu_block = "\n".join(edu_lines) if edu_lines else "- مؤهل أكاديمي معتمد في التخصص ذي الصلة."
+    return (
+        f"# {candidate_name}\n"
+        f"{contact_line}\n\n"
+        f"## الملخص التنفيذي\n"
+        f"كفاءة مهنية متخصصة في مجال {target_role} مع سجل عملي في رفع كفاءة العمليات، وتحقيق أهداف الجودة، "
+        f"والتعاون الفعّال مع فرق العمل في بيئات العمل السريعة بدولة الإمارات ومنطقة الخليج.\n\n"
+        f"## الكفاءات الأساسية\n"
+        f"{comp_text}\n\n"
+        f"## الخبرة المهنية\n"
+        f"{exp_block}\n\n"
+        f"## المؤهلات العلمية\n"
+        f"{edu_block}"
+    )
+
+
+def build_arabic_cover_letter_markdown(
+    candidate_name: str,
+    role: str,
+    company: str,
+    skills: list[str],
+    current_date_str: str,
+) -> str:
+    """Builds clean white-label executive Arabic STAR cover letter."""
+    skills_str = "، ".join(skills[:5]) if skills else "إدارة العمليات، الجودة، والعمل الجماعي"
+    return (
+        f"{current_date_str}\n\n"
+        f"السيد / السيدة مدير التوظيف المحترم،\n\n"
+        f"أتقدّم إليكم بهذه الرسالة للتعبير عن اهتمامي البالغ بشغل وظيفة {role} لدى {company}. "
+        f"من خلال خبرتي العملية ومهاراتي في مجالات {skills_str}، أتمتع بقدرة عالية على تحقيق النتائج، "
+        f"وتنظيم الأولويات، والالتزام بأعلى معايير الأداء والجودة.\n\n"
+        f"خلال مسيرتي المهنية، ساهمتُ في دعم فرق العمل متعددة التخصصات، وتحسين انسيابية التنفيذ تحت ضغط المواعيد، "
+        f"مع الحفاظ على دقة التقارير ورضا أصحاب المصلحة. وأتطلع إلى توظيف هذه الخبرات للإسهام الفوري في نجاح {company}.\n\n"
+        f"مع خالص التقدير والاحترام،\n{candidate_name}"
+    )

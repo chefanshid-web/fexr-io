@@ -25,7 +25,14 @@ from google import genai
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from bots.matcher_bot import compute_ats_breakdown, extract_secondary_bonus_skills
+from bots.matcher_bot import (
+    build_arabic_cover_letter_markdown,
+    build_arabic_cv_markdown,
+    compute_ats_breakdown,
+    extract_secondary_bonus_skills,
+    get_language_prompt_instruction,
+    normalize_document_language,
+)
 from config import settings
 from enums import ApplicationStatus
 from models import JobApplication, PreparedAsset, Profile, User
@@ -42,8 +49,15 @@ class PrepBot:
     def __init__(self, db: Session):
         self.db = db
 
-    def generate_package(self, user: User, profile: Profile, application: JobApplication) -> None:
-        """Runs concurrent asset synthesis across threads incorporating smart AI enhancements."""
+    def generate_package(
+        self,
+        user: User,
+        profile: Profile,
+        application: JobApplication,
+        language: str = "en",
+    ) -> None:
+        """Runs concurrent asset synthesis across threads incorporating smart AI enhancements and document language."""
+        doc_lang = normalize_document_language(language)
         job = application.job_posting
         target_role = profile.target_job_title or job.job_title
         keywords = getattr(job, "extracted_keywords", None) or application.matched_skills or []
@@ -56,6 +70,7 @@ class PrepBot:
                 job.description_text,
                 matched_skills=application.matched_skills,
                 jd_keywords=keywords,
+                language=doc_lang,
             ),
             "cover_letter": lambda: self._generate_cover_letter(
                 profile,
@@ -63,6 +78,7 @@ class PrepBot:
                 job.company_name,
                 job.description_text,
                 secondary_skills=secondary_skills,
+                language=doc_lang,
             ),
             "prep_pack": lambda: self._run_prep(
                 profile,
@@ -150,8 +166,11 @@ class PrepBot:
         jd: str,
         matched_skills: Optional[list[str]] = None,
         jd_keywords: Optional[list[str]] = None,
+        language: str = "en",
     ) -> str:
-        """Generates strictly white-label ATS-optimized CV starting directly with candidate details."""
+        """Generates strictly white-label ATS-optimized CV in English, Arabic, or stacked Bilingual format."""
+        doc_lang = normalize_document_language(language)
+        lang_instruction = get_language_prompt_instruction(doc_lang, doc_kind="cv")
         target_role = profile.target_job_title or role
         explicit_skills = profile.skills or []
         transferable = getattr(profile, "transferable_skills", None) or []
@@ -193,7 +212,8 @@ class PrepBot:
             f"3. Prominent 'Core Competencies' section combining explicit skills, JD keywords, and transferable skills: {', '.join(combined_competencies[:20])}\n"
             f"4. Clean 'Professional Experience' bullets aligned with '{target_role}' without inventing fake companies or credentials.\n"
             f"5. Clean 'Education' section without duplicate labels.\n"
-            f"6. Format as clean, structured ATS-ready Markdown."
+            f"6. Format as clean, structured ATS-ready Markdown.\n"
+            f"{lang_instruction}"
         )
         res = self._call_llm(prompt)
         if res and not res.lstrip().startswith(("{", "[")):
@@ -229,7 +249,7 @@ class PrepBot:
                         edu_lines.append(clean_ln if clean_ln.startswith("-") else f"- {clean_ln}")
             else:
                 edu_lines.append(f"- {ed}")
-        return (
+        en_cv = (
             f"# {candidate_name}\n"
             f"{contact_line}\n\n"
             f"## Professional Summary\n"
@@ -238,6 +258,26 @@ class PrepBot:
             f"## Professional Experience\n" + ("\n".join(exp_lines) or "- Experienced professional ready to contribute immediately.") + "\n\n"
             f"## Education\n" + ("\n".join(edu_lines) or "- Accredited Higher Education")
         )
+        if doc_lang == "ar":
+            return build_arabic_cv_markdown(
+                candidate_name=candidate_name,
+                contact_line=contact_line,
+                target_role=target_role,
+                competencies=combined_competencies[:15],
+                exp_lines=exp_lines,
+                edu_lines=edu_lines,
+            )
+        if doc_lang == "bilingual":
+            ar_cv = build_arabic_cv_markdown(
+                candidate_name=candidate_name,
+                contact_line=contact_line,
+                target_role=target_role,
+                competencies=combined_competencies[:15],
+                exp_lines=exp_lines,
+                edu_lines=edu_lines,
+            )
+            return f"{en_cv}\n\n---\n\n{ar_cv}"
+        return en_cv
 
     def _generate_cover_letter(
         self,
@@ -246,7 +286,10 @@ class PrepBot:
         company: str,
         jd: str,
         secondary_skills: Optional[list[str]] = None,
+        language: str = "en",
     ) -> str:
+        doc_lang = normalize_document_language(language)
+        lang_instruction = get_language_prompt_instruction(doc_lang, doc_kind="cover_letter")
         current_date_str = datetime.now(timezone.utc).strftime("%B %d, %Y")
         candidate_name = self._clean_candidate_name(profile)
         bonus_skills = [s for s in (secondary_skills or []) if s]
@@ -265,6 +308,7 @@ class PrepBot:
             f"- DO NOT use LaTeX formatting under any circumstances.\n"
             f"- Output plain text with standard symbols (e.g., 100%, 400+, $2.4M).\n"
             f"{bonus_prompt}"
+            f"{lang_instruction}\n"
             f"- Sign off cleanly as '{candidate_name}'.\n\n"
             f"Candidate Skills: {', '.join(profile.skills or [])}\n"
             f"Candidate Experience: {json.dumps(profile.experience or [])}\n"
@@ -279,7 +323,7 @@ class PrepBot:
                 if bonus_skills
                 else ""
             )
-            raw_output = (
+            en_letter = (
                 f"{current_date_str}\n\n"
                 f"Dear Hiring Manager,\n\n"
                 f"I am writing to express my strong interest in the {role} role at {company}. "
@@ -290,6 +334,25 @@ class PrepBot:
                 f"strengths directly to {company} as your next {role}.\n\n"
                 f"Sincerely,\n{candidate_name}"
             )
+            if doc_lang == "ar":
+                raw_output = build_arabic_cover_letter_markdown(
+                    candidate_name=candidate_name,
+                    role=role,
+                    company=company,
+                    skills=core_skills,
+                    current_date_str=current_date_str,
+                )
+            elif doc_lang == "bilingual":
+                ar_letter = build_arabic_cover_letter_markdown(
+                    candidate_name=candidate_name,
+                    role=role,
+                    company=company,
+                    skills=core_skills,
+                    current_date_str=current_date_str,
+                )
+                raw_output = f"{en_letter}\n\n---\n\n{ar_letter}"
+            else:
+                raw_output = en_letter
         return self._clean_latex_formatting(raw_output)
 
     def _run_prep(

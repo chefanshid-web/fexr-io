@@ -38,6 +38,7 @@ from database import SessionLocal, get_db
 from enums import ApplicationStatus, PaymentProvider, PlanType
 from models import JobApplication, Profile, UnlockTransaction, User
 from schemas import (
+    ApplicationStatusUpdateRequest,
     ApplicationUnlockRequest,
     ApplicationUnlockResponse,
     DiscoveryGenerateRequest,
@@ -60,6 +61,7 @@ from schemas import (
 from services import credit_service
 from services.email_service import EmailService
 from services.pdf_service import generate_asset_pdf
+from services.docx_service import generate_cover_letter_docx, generate_cv_docx
 from services.payment_service import PaymentGateway, PRICING_TIERS
 from datetime import datetime, timezone
 
@@ -677,6 +679,7 @@ def generate_discovery_application(
     elif is_first_free:
         current_user.free_unlocks_used = 1
         is_free_unlock = True
+        credit_service.reward_referrer_on_first_unlock(db, current_user)
     elif not has_sub:
         credit_service.deduct_vacancy_credits(
             db=db,
@@ -716,6 +719,7 @@ def generate_discovery_application(
 
     if override is not None:
         stored_lm = dict(line_manager_payload or {})
+        stored_lm["document_language"] = payload.language
         stored_lm["proxy_candidate"] = {
             "full_name": candidate_display_name,
             "email": override.email,
@@ -726,11 +730,16 @@ def generate_discovery_application(
         application.line_manager_info = stored_lm
         application.has_unlocked_manager = bool(line_manager_payload and line_manager_payload.get("linkedin_url"))
     elif line_manager_payload:
-        application.line_manager_info = line_manager_payload
+        stored_lm = dict(line_manager_payload)
+        stored_lm["document_language"] = payload.language
+        application.line_manager_info = stored_lm
         application.has_unlocked_manager = bool(line_manager_payload.get("linkedin_url"))
+    elif payload.language != "en":
+        application.line_manager_info = {"document_language": payload.language}
 
     application.is_unlocked = True
     application.unlocked_at = datetime.now(timezone.utc)
+    application.application_status = "unlocked"
     application.apply_url = resolved_apply_url
     application.status = ApplicationStatus.PREPARING
     db.commit()
@@ -740,7 +749,7 @@ def generate_discovery_application(
     # Synthesize all 4 assets synchronously and dispatch 5-attachment email bundle
     try:
         prep_bot = PrepBot(db)
-        prep_bot.generate_package(current_user, profile, application)
+        prep_bot.generate_package(current_user, profile, application, language=payload.language)
         head_bot = HeadBot(db)
         head_bot.process_application_ready(
             application,
@@ -784,6 +793,9 @@ def generate_discovery_application(
         is_unlocked=True,
         is_free=is_free_unlock,
         free_unlocks_used=current_user.free_unlocks_used or 0,
+        application_status=application.application_status or "unlocked",
+        applied_at=application.applied_at,
+        language=payload.language,
         apply_url=resolved_apply_url,
         has_manager_addon=bool(application.has_manager_addon),
         payment_required=False,
@@ -1270,7 +1282,9 @@ def unlock_application_bundle(
         current_user.free_unlocks_used = 1
         application.is_unlocked = True
         application.unlocked_at = datetime.now(timezone.utc)
+        application.application_status = "unlocked"
         application.apply_url = apply_url
+        credit_service.reward_referrer_on_first_unlock(db, current_user)
         
         # Check if user requested manager add-on
         if payload.add_manager:
@@ -1598,6 +1612,116 @@ def download_asset_pdf_endpoint(
             "Content-Length": str(len(pdf_bytes)),
         },
     )
+
+
+@router.get("/{application_id}/download-docx/{asset_type}")
+def download_asset_docx_endpoint(
+    application_id: UUID,
+    asset_type: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Downloads a white-labeled Word (.docx) document for CV or Cover Letter."""
+    is_admin = getattr(current_user, "is_admin", False) or getattr(current_user, "is_superuser", False)
+    app_query = db.query(JobApplication).filter(JobApplication.id == application_id)
+    if not is_admin:
+        app_query = app_query.filter(JobApplication.user_id == current_user.id)
+    application = app_query.first()
+    if not application:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Application not found.")
+
+    asset_type_clean = asset_type.lower().strip()
+    if asset_type_clean not in ("cv", "cover_letter"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="DOCX supported for 'cv' and 'cover_letter'.")
+
+    target_asset = next(
+        (
+            a for a in application.assets
+            if (a.asset_type.value if hasattr(a.asset_type, "value") else str(a.asset_type)).lower() == asset_type_clean
+            and a.content_text
+        ),
+        None,
+    )
+    if not target_asset:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Asset '{asset_type}' not found.")
+
+    job = application.job_posting
+    job_title = job.job_title if job else "Position"
+    company_name = job.company_name if job else "Company"
+    profile = db.query(Profile).filter(Profile.user_id == application.user_id).first()
+    proxy_meta = (application.line_manager_info or {}).get("proxy_candidate") if isinstance(application.line_manager_info, dict) else {}
+    if not isinstance(proxy_meta, dict):
+        proxy_meta = {}
+    raw_name = (
+        (proxy_meta.get("full_name") or "").strip()
+        or (f"{profile.first_name or ''} {profile.last_name or ''}".strip() if profile else current_user.email.split("@")[0])
+    )
+    candidate_name = re.sub(r"(?i)\b(?:super[\s\-]?admin|admin|member)\b", "", raw_name).strip() or "Candidate"
+    proxy_photo = proxy_meta.get("photo_data") if proxy_meta.get("photo_data") is not None else (profile.photo_data if profile else None)
+
+    if asset_type_clean == "cv":
+        docx_bytes = generate_cv_docx(
+            content_text=target_asset.content_text,
+            candidate_name=candidate_name,
+            target_role=job_title,
+            target_company=company_name,
+        )
+    else:
+        docx_bytes = generate_cover_letter_docx(
+            content_text=target_asset.content_text,
+            candidate_name=candidate_name,
+            target_role=job_title,
+            target_company=company_name,
+            photo_data=proxy_photo,
+        )
+
+    clean_role = "".join(c if c.isalnum() else "_" for c in job_title).strip("_")
+    clean_company = "".join(c if c.isalnum() else "_" for c in company_name).strip("_")
+    filename = f"{candidate_name.replace(' ', '_')}_{asset_type_clean}_{clean_role}_{clean_company}.docx"
+    return Response(
+        content=docx_bytes,
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Content-Length": str(len(docx_bytes)),
+        },
+    )
+
+
+@router.patch("/{application_id}/status", response_model=JobApplicationResponse)
+def update_application_pipeline_status(
+    application_id: UUID,
+    payload: ApplicationStatusUpdateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> JobApplication:
+    """
+    Updates interactive application tracker stage:
+      unlocked -> applied -> followup_sent -> interview -> offer
+    Records applied_at timestamp when transitioning to 'applied'.
+    """
+    is_admin = getattr(current_user, "is_admin", False) or getattr(current_user, "is_superuser", False)
+    app_query = db.query(JobApplication).filter(JobApplication.id == application_id)
+    if not is_admin:
+        app_query = app_query.filter(JobApplication.user_id == current_user.id)
+    application = app_query.first()
+    if not application:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Application not found.")
+
+    application.application_status = payload.application_status
+    if payload.application_status == "applied":
+        if application.applied_at is None:
+            application.applied_at = datetime.now(timezone.utc)
+    elif payload.application_status == "followup_sent":
+        if application.status == ApplicationStatus.PACKAGE_READY:
+            application.status = ApplicationStatus.OUTREACH_SENT
+        lm = dict(application.line_manager_info) if isinstance(application.line_manager_info, dict) else {}
+        lm["outreach_sent_at"] = datetime.now(timezone.utc).isoformat()
+        application.line_manager_info = lm
+
+    db.commit()
+    db.refresh(application)
+    return application
 
 
 @router.post("/{application_id}/email", status_code=status.HTTP_200_OK)
