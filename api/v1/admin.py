@@ -9,21 +9,29 @@ import logging
 from typing import Any, List, Optional
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from api.deps import get_current_admin_user, get_super_admin_user, guarantee_superuser_if_admin_email
+from bots.hunter_bot import search_jobs
 from bots.network_bot import find_line_manager
+from bots.questionnaire_bot import QuestionnaireBot
 from database import get_db
 from enums import PlanType
 from models import SupportTicket, User
 from schemas import (
+    AdminProxyGenerateRequest,
+    AdminProxyParseResponse,
+    AdminProxySearchRequest,
     AdminRoleEmailRequest,
     AdminUserItem,
     AdminUserUpdate,
     DeepResearchRequest,
     DeepResearchResponse,
+    DiscoveryGenerateRequest,
+    DiscoveryGenerateResponse,
+    HunterJobItem,
     SupportTicketResponse,
 )
 from services import credit_service
@@ -283,5 +291,127 @@ def deep_research_hierarchy(
         seniority_map=hierarchy_map,
         target_manager_titles=target_titles,
         identified_managers=identified_managers,
+    )
+
+
+# ==============================================================================
+# ADMIN CANDIDATE PROXY MODE (Upload & Apply Behalf of Someone at 0 AED)
+# ==============================================================================
+
+def _map_location_to_country_code(location: Optional[str]) -> str:
+    loc = (location or "").lower()
+    if "saudi" in loc or "riyadh" in loc or "jeddah" in loc or "ksa" in loc:
+        return "sa"
+    if "qatar" in loc or "doha" in loc:
+        return "qa"
+    if "kuwait" in loc:
+        return "kw"
+    if "bahrain" in loc:
+        return "bh"
+    if "oman" in loc or "muscat" in loc:
+        return "om"
+    if "uk" in loc or "united kingdom" in loc or "london" in loc:
+        return "gb"
+    if "us" in loc or "united states" in loc or "america" in loc:
+        return "us"
+    return "ae"
+
+
+@router.post("/proxy/parse-cv", response_model=AdminProxyParseResponse)
+async def admin_proxy_parse_cv(
+    file: UploadFile = File(...),
+    admin_user: User = Depends(get_current_admin_user),
+    db: Session = Depends(get_db),
+) -> AdminProxyParseResponse:
+    """
+    ADMIN GATE: Parses any third-party candidate's PDF/DOCX/TXT resume for Proxy Mode
+    without touching the Admin's own Profile row.
+    """
+    filename = (file.filename or "").strip()
+    if not filename.lower().endswith((".pdf", ".docx", ".doc", ".txt")):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Please upload a valid PDF, DOCX, or TXT resume.",
+        )
+
+    file_bytes = await file.read()
+    if not file_bytes:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded CV file is empty.")
+
+    bot = QuestionnaireBot(db)
+    raw_text = bot._extract_text_from_bytes(file_bytes, filename)
+    parsed = bot.parse_uploaded_cv(file_bytes, filename)
+
+    first = (parsed.get("first_name") or "").strip()
+    last = (parsed.get("last_name") or "").strip()
+    full_name = f"{first} {last}".strip() or "Candidate"
+    inferred_title = (
+        (parsed.get("target_job_title") or "").strip()
+        or ((parsed.get("experience_json") or [{}])[0].get("title") if isinstance(parsed.get("experience_json"), list) and parsed.get("experience_json") else "")
+        or ""
+    )
+
+    return AdminProxyParseResponse(
+        full_name=full_name,
+        email=parsed.get("email") or None,
+        phone=parsed.get("phone") or None,
+        location=parsed.get("current_location") or "Dubai, UAE",
+        linkedin_url=parsed.get("linkedin_url") or None,
+        target_job_title=inferred_title,
+        raw_cv_text=raw_text or parsed.get("experience") or "",
+        skills=list(parsed.get("skills") or []),
+        experience_summary=parsed.get("experience") or "",
+    )
+
+
+@router.post("/proxy/search-jobs", response_model=List[HunterJobItem])
+@router.post("/proxy/search", response_model=List[HunterJobItem], include_in_schema=False)
+def admin_proxy_search_jobs(
+    payload: AdminProxySearchRequest,
+    admin_user: User = Depends(get_current_admin_user),
+) -> List[HunterJobItem]:
+    """
+    ADMIN GATE: Searches matching jobs on behalf of a proxy candidate (GCC or Worldwide)
+    with direct unmasked application links.
+    """
+    country_code = "us" if payload.worldwide and "worldwide" in (payload.location or "").lower() else _map_location_to_country_code(payload.location)
+    jobs = search_jobs(
+        query=payload.target_job_title,
+        country=country_code,
+        is_admin=True,
+        mask_links=False,
+    )
+    return [HunterJobItem(**j) for j in jobs[: payload.limit]]
+
+
+@router.post("/proxy/generate-bundle", response_model=DiscoveryGenerateResponse)
+@router.post("/proxy/generate", response_model=DiscoveryGenerateResponse, include_in_schema=False)
+def admin_proxy_generate_application(
+    payload: AdminProxyGenerateRequest,
+    admin_user: User = Depends(get_current_admin_user),
+    db: Session = Depends(get_db),
+) -> DiscoveryGenerateResponse:
+    """
+    ADMIN GATE: Generates a 100% white-labeled application bundle (+ optional Line Manager outreach)
+    for any proxy candidate at 0 AED and dispatches to the chosen delivery_email without altering
+    the Admin's own database Profile.
+    """
+    from api.v1.applications import generate_discovery_application
+
+    discovery_payload = DiscoveryGenerateRequest(
+        job_title=payload.job_title,
+        company_name=payload.company_name,
+        job_description=payload.job_description or "",
+        source_url=payload.apply_url or None,
+        publisher=payload.source or "Direct",
+        location=payload.location,
+        add_manager=payload.include_manager_addon,
+        delivery_email=payload.delivery_email,
+        candidate_override=payload.candidate_override,
+    )
+    return generate_discovery_application(
+        payload=discovery_payload,
+        current_user=admin_user,
+        db=db,
     )
 

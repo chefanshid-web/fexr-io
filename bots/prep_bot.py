@@ -183,7 +183,7 @@ class PrepBot:
             f"6. Format as clean, structured ATS-ready Markdown."
         )
         res = self._call_llm(prompt)
-        if res:
+        if res and not res.lstrip().startswith(("{", "[")):
             return self._clean_latex_formatting(res)
 
         comp_str = ", ".join(combined_competencies[:15]) or "Project Execution, Analytical Problem Solving, Communication"
@@ -243,7 +243,7 @@ class PrepBot:
             f"Job Description: {jd[:1500]}"
         )
         raw_output = self._call_llm(prompt)
-        if not raw_output:
+        if not raw_output or raw_output.lstrip().startswith(("{", "[")):
             skills_str = ", ".join((profile.skills or ["Execution", "Quality Excellence"])[:5])
             raw_output = (
                 f"{current_date_str}\n\n"
@@ -319,7 +319,7 @@ class PrepBot:
     def _generate_brief(self, company: str, jd: str) -> str:
         prompt = f"Create an executive company and role intelligence brief for an interview at {company} based on this JD:\n{jd[:1000]}."
         res = self._call_llm(prompt)
-        if res:
+        if res and not res.lstrip().startswith(("{", "[")):
             return res
         return (
             f"Executive Intelligence Brief: {company}\n\n"

@@ -79,6 +79,10 @@ export default function DashboardPage() {
   // Job Form state
   // Hunter Bot (Bot 6) Job Search
   const [targetJobTitle, setTargetJobTitle] = useState("");
+  const [proxyCandidate, setProxyCandidate] = useState<{
+    candidate_override: import("@/lib/api").CandidateOverridePayload;
+    delivery_email?: string;
+  } | null>(null);
   const [linkedInSearchId, setLinkedInSearchId] = useState("");
   const [targetCompanyFilter, setTargetCompanyFilter] = useState("");
   const [targetCountry, setTargetCountry] = useState("ae");
@@ -130,9 +134,29 @@ export default function DashboardPage() {
         }
         const preferredRole = profileRes?.target_job_title?.trim() || profileRes?.target_industry?.trim() || "";
         const savedLinkedIn = profileRes?.linkedin_url?.trim() || "";
-        setTargetJobTitle(preferredRole);
-        if (savedLinkedIn) setLinkedInSearchId(savedLinkedIn);
-        api.searchJobs(preferredRole, "ae", savedLinkedIn || undefined)
+        let initialQuery = preferredRole;
+        let initialLinkedIn = savedLinkedIn;
+
+        if (typeof window !== "undefined") {
+          const rawProxy = sessionStorage.getItem("flexir_proxy_candidate");
+          const meIsAdmin = Boolean(me.is_admin || me.is_super_admin || me.role === "admin");
+          if (rawProxy && meIsAdmin) {
+            try {
+              const parsedProxy = JSON.parse(rawProxy);
+              if (parsedProxy?.candidate_override?.target_job_title) {
+                setProxyCandidate(parsedProxy);
+                initialQuery = parsedProxy.candidate_override.target_job_title;
+                initialLinkedIn = parsedProxy.candidate_override.linkedin_url || "";
+              }
+            } catch {
+              sessionStorage.removeItem("flexir_proxy_candidate");
+            }
+          }
+        }
+
+        setTargetJobTitle(initialQuery);
+        if (initialLinkedIn) setLinkedInSearchId(initialLinkedIn);
+        api.searchJobs(initialQuery, "ae", initialLinkedIn || undefined)
           .then((jobs) => setHunterJobs(jobs))
           .catch((err) => console.warn("Hunter jobs load error:", err));
       } catch (err: any) {
@@ -284,7 +308,9 @@ export default function DashboardPage() {
         source_url: job.job_url || job.apply_url || null,
         publisher: job.publisher || null,
         location: job.location || null,
-        add_manager: false,
+        add_manager: Boolean(proxyCandidate && isAdmin),
+        delivery_email: proxyCandidate?.delivery_email || null,
+        candidate_override: isAdmin && proxyCandidate ? proxyCandidate.candidate_override : null,
       });
 
       if (res.payment_required) {
@@ -678,6 +704,29 @@ export default function DashboardPage() {
 
       {/* Main Container */}
       <main className="max-w-6xl mx-auto px-4 py-8 space-y-8 animate-in fade-in duration-300">
+        {/* Admin Proxy Mode Active Banner */}
+        {isAdmin && proxyCandidate && (
+          <div className="bg-amber-50 border border-amber-300 rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-amber-950">
+            <div>
+              <strong>Candidate Proxy Mode Active:</strong> Searching &amp; generating 100% white-label packages on behalf of{" "}
+              <strong>{proxyCandidate.candidate_override.full_name}</strong> ({proxyCandidate.candidate_override.target_job_title}) at 0 AED.
+              Delivery: <strong>{proxyCandidate.delivery_email || user?.email}</strong>.
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                if (typeof window !== "undefined") {
+                  sessionStorage.removeItem("flexir_proxy_candidate");
+                }
+                setProxyCandidate(null);
+              }}
+              className="px-3 py-1.5 rounded-xl bg-amber-200 hover:bg-amber-300 text-amber-950 font-bold cursor-pointer shrink-0"
+            >
+              Exit Proxy Mode
+            </button>
+          </div>
+        )}
+
         {/* Refund Toast Alert */}
         {refundToast && (
           <div className="fixed top-16 right-4 z-50 bg-red-600 text-white px-4 py-3 rounded-2xl shadow-xl text-xs font-bold flex items-center gap-2 animate-in slide-in-from-top-4 duration-300">

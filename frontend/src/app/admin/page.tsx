@@ -1,11 +1,19 @@
 // frontend/src/app/admin/page.tsx
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import Logo from "@/components/Logo";
-import { api, AdminUserItem, SupportTicket, UserResponse } from "@/lib/api";
+import {
+  api,
+  AdminUserItem,
+  CandidateOverridePayload,
+  DiscoveryGenerateResponse,
+  HunterJob,
+  SupportTicket,
+  UserResponse,
+} from "@/lib/api";
 
 interface AdminUserRow extends AdminUserItem {
   flashedGreen?: boolean;
@@ -20,6 +28,36 @@ export default function AdminDashboardPage() {
   const [loadingTickets, setLoadingTickets] = useState(false);
   const [loadingUsers, setLoadingUsers] = useState(false);
   const [resolvedTickets, setResolvedTickets] = useState<Record<string, boolean>>({});
+  const [adminTab, setAdminTab] = useState<"proxy" | "system">("proxy");
+
+  // Candidate Proxy Mode state
+  const cvFileInputRef = useRef<HTMLInputElement>(null);
+  const photoInputRef = useRef<HTMLInputElement>(null);
+  const [proxyForm, setProxyForm] = useState<CandidateOverridePayload>({
+    full_name: "",
+    email: "",
+    phone: "",
+    location: "Dubai, UAE",
+    linkedin_url: "",
+    target_job_title: "",
+    raw_cv_text: "",
+    skills: [],
+    experience_summary: "",
+    photo_data: null,
+  });
+  const [proxySkillsText, setProxySkillsText] = useState("");
+  const [proxyWorldwide, setProxyWorldwide] = useState(false);
+  const [proxyRegionLabel, setProxyRegionLabel] = useState("United Arab Emirates");
+  const [deliveryMode, setDeliveryMode] = useState<"candidate" | "admin" | "custom">("candidate");
+  const [customDeliveryEmail, setCustomDeliveryEmail] = useState("");
+  const [includeManagerAddon, setIncludeManagerAddon] = useState(true);
+  const [parsingProxyCv, setParsingProxyCv] = useState(false);
+  const [searchingProxyJobs, setSearchingProxyJobs] = useState(false);
+  const [proxyJobs, setProxyJobs] = useState<HunterJob[]>([]);
+  const [generatingProxyKey, setGeneratingProxyKey] = useState<string | null>(null);
+  const [generatedBundles, setGeneratedBundles] = useState<Record<string, DiscoveryGenerateResponse>>({});
+  const [proxyStatusMsg, setProxyStatusMsg] = useState<string | null>(null);
+  const [proxyErrorMsg, setProxyErrorMsg] = useState<string | null>(null);
 
   // Live user list fetched from backend
   const [users, setUsers] = useState<AdminUserRow[]>([]);
@@ -174,6 +212,155 @@ export default function AdminDashboardPage() {
     u.email.toLowerCase().includes(searchQuery.toLowerCase().trim())
   );
 
+  const handleProxyCvUpload = async (file?: File) => {
+    if (!file) return;
+    setProxyErrorMsg(null);
+    setProxyStatusMsg(null);
+    setParsingProxyCv(true);
+    try {
+      const parsed = await api.adminProxyParseCv(file);
+      setProxyForm((prev) => ({
+        ...prev,
+        full_name: parsed.full_name || prev.full_name,
+        email: parsed.email || prev.email || "",
+        phone: parsed.phone || prev.phone || "",
+        location: parsed.location || prev.location || "Dubai, UAE",
+        linkedin_url: parsed.linkedin_url || prev.linkedin_url || "",
+        target_job_title: parsed.target_job_title || prev.target_job_title,
+        raw_cv_text: parsed.raw_cv_text || "",
+        skills: parsed.skills || [],
+        experience_summary: parsed.experience_summary || "",
+      }));
+      setProxySkillsText((parsed.skills || []).join(", "));
+      setProxyStatusMsg(`Extracted CV details for ${parsed.full_name}. Review or adjust fields below, then search jobs.`);
+    } catch (err) {
+      setProxyErrorMsg(err instanceof Error ? err.message : "Failed to parse candidate CV.");
+    } finally {
+      setParsingProxyCv(false);
+    }
+  };
+
+  const handleProxyPhotoUpload = (file?: File) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === "string" ? reader.result : null;
+      setProxyForm((prev) => ({ ...prev, photo_data: result }));
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleProxySearchJobs = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!proxyForm.target_job_title.trim()) {
+      setProxyErrorMsg("Please enter a Target Job Title before searching jobs.");
+      return;
+    }
+    setProxyErrorMsg(null);
+    setSearchingProxyJobs(true);
+    try {
+      const jobs = await api.adminProxySearchJobs({
+        target_job_title: proxyForm.target_job_title.trim(),
+        location: proxyWorldwide ? "Worldwide" : proxyRegionLabel,
+        worldwide: proxyWorldwide,
+        limit: 15,
+      });
+      setProxyJobs(jobs);
+      setProxyStatusMsg(`Found ${jobs.length} matching jobs for ${proxyForm.target_job_title.trim()}.`);
+    } catch (err) {
+      setProxyErrorMsg(err instanceof Error ? err.message : "Failed to search jobs for candidate.");
+    } finally {
+      setSearchingProxyJobs(false);
+    }
+  };
+
+  const resolveProxyDeliveryEmail = (): string => {
+    if (deliveryMode === "admin") return currentUser?.email || "";
+    if (deliveryMode === "custom" && customDeliveryEmail.trim()) return customDeliveryEmail.trim();
+    return (proxyForm.email || "").trim() || (currentUser?.email || "");
+  };
+
+  const handleProxyGenerateBundle = async (job: HunterJob, idx: number) => {
+    if (!proxyForm.full_name.trim() || !proxyForm.target_job_title.trim()) {
+      setProxyErrorMsg("Candidate Full Name and Target Job Title are required.");
+      return;
+    }
+    const key = `${job.company_name}-${job.job_title}-${idx}`;
+    setGeneratingProxyKey(key);
+    setProxyErrorMsg(null);
+    try {
+      const parsedSkills = proxySkillsText
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const overridePayload: CandidateOverridePayload = {
+        ...proxyForm,
+        skills: parsedSkills.length ? parsedSkills : proxyForm.skills,
+      };
+      const deliveryEmail = resolveProxyDeliveryEmail();
+      const res = await api.adminProxyGenerateBundle({
+        job_title: job.job_title,
+        company_name: job.company_name,
+        location: job.location || proxyForm.location || "Dubai, UAE",
+        job_description: job.job_description || "",
+        apply_url: job.apply_url || job.job_url || "",
+        source: job.publisher || "Direct",
+        include_manager_addon: includeManagerAddon,
+        delivery_email: deliveryEmail,
+        candidate_override: overridePayload,
+      });
+      setGeneratedBundles((prev) => ({ ...prev, [key]: res }));
+      setProxyStatusMsg(
+        `Generated 100% white-label bundle for ${proxyForm.full_name} at 0 AED and prepared dispatch to ${res.delivery_email || deliveryEmail}.`
+      );
+    } catch (err) {
+      setProxyErrorMsg(err instanceof Error ? err.message : "Failed to generate candidate bundle.");
+    } finally {
+      setGeneratingProxyKey(null);
+    }
+  };
+
+  const handleOpenInDashboardProxy = () => {
+    const parsedSkills = proxySkillsText
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const payload = {
+      candidate_override: {
+        ...proxyForm,
+        skills: parsedSkills.length ? parsedSkills : proxyForm.skills,
+      },
+      delivery_email: resolveProxyDeliveryEmail(),
+    };
+    if (typeof window !== "undefined") {
+      sessionStorage.setItem("flexir_proxy_candidate", JSON.stringify(payload));
+    }
+    router.push("/dashboard");
+  };
+
+  const handleExitProxyMode = () => {
+    if (typeof window !== "undefined") {
+      sessionStorage.removeItem("flexir_proxy_candidate");
+    }
+    setProxyForm({
+      full_name: "",
+      email: "",
+      phone: "",
+      location: "Dubai, UAE",
+      linkedin_url: "",
+      target_job_title: "",
+      raw_cv_text: "",
+      skills: [],
+      experience_summary: "",
+      photo_data: null,
+    });
+    setProxySkillsText("");
+    setProxyJobs([]);
+    setGeneratedBundles({});
+    setProxyStatusMsg(null);
+    setProxyErrorMsg(null);
+  };
+
   return (
     <div className="min-h-screen bg-gray-50 text-gray-900 pb-16">
       {/* Header */}
@@ -216,21 +403,452 @@ export default function AdminDashboardPage() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h1 className="text-2xl font-black text-gray-900 tracking-tight">System & Account Control</h1>
-            <p className="text-xs text-gray-500">Live platform management, manual ledger grants, and dispute resolutions.</p>
+            <p className="text-xs text-gray-500">Upload &amp; apply on behalf of third-party candidates (0 AED) or manage accounts.</p>
           </div>
 
-          {/* User Search Bar */}
-          <div className="relative w-full sm:w-72">
-            <input
-              type="text"
-              placeholder="Search users by email..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-9 pr-4 py-2 bg-white border border-gray-300 rounded-xl text-xs outline-none focus:ring-2 focus:ring-blue-600 shadow-2xs"
-            />
-            <span className="absolute left-3 top-2.5 text-gray-400 text-xs">🔍</span>
+          <div className="flex items-center gap-2 bg-white border border-gray-200 p-1 rounded-2xl shadow-2xs">
+            <button
+              type="button"
+              onClick={() => setAdminTab("proxy")}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                adminTab === "proxy" ? "bg-blue-600 text-white shadow-sm" : "text-gray-600 hover:text-gray-900"
+              }`}
+            >
+              Search &amp; Apply Behalf of Candidate
+            </button>
+            <button
+              type="button"
+              onClick={() => setAdminTab("system")}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                adminTab === "system" ? "bg-gray-900 text-white shadow-sm" : "text-gray-600 hover:text-gray-900"
+              }`}
+            >
+              Users, God Mode &amp; Support
+            </button>
           </div>
         </div>
+
+        {/* Tab 1: Admin Candidate Proxy Mode */}
+        {adminTab === "proxy" && (
+          <section className="space-y-6">
+            <div className="bg-white rounded-3xl border border-blue-200 shadow-sm p-6 space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-100 pb-4">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] font-black uppercase tracking-wider bg-blue-600 text-white px-2.5 py-0.5 rounded-full">
+                      Admin Proxy Mode (0 AED)
+                    </span>
+                    <h2 className="text-base font-extrabold text-gray-900">
+                      Upload Candidate CV &amp; Search Jobs Behalf of Others
+                    </h2>
+                  </div>
+                  <p className="text-xs text-gray-500 mt-1">
+                    Generates 100% white-labeled PDF &amp; DOCX bundles without altering your Admin Profile.
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {proxyForm.full_name.trim() && (
+                    <button
+                      type="button"
+                      onClick={handleOpenInDashboardProxy}
+                      className="px-3.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-xs font-bold cursor-pointer"
+                    >
+                      Open in Dashboard Proxy View
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleExitProxyMode}
+                    className="px-3.5 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-bold cursor-pointer"
+                  >
+                    Exit Proxy Mode
+                  </button>
+                </div>
+              </div>
+
+              {proxyErrorMsg && (
+                <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-2.5 rounded-xl text-xs flex items-center justify-between">
+                  <span>{proxyErrorMsg}</span>
+                  <button type="button" onClick={() => setProxyErrorMsg(null)} className="font-bold ml-3 cursor-pointer">Close</button>
+                </div>
+              )}
+
+              {proxyStatusMsg && (
+                <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-2.5 rounded-xl text-xs flex items-center justify-between">
+                  <span>{proxyStatusMsg}</span>
+                  <button type="button" onClick={() => setProxyStatusMsg(null)} className="font-bold ml-3 cursor-pointer">Close</button>
+                </div>
+              )}
+
+              {/* Upload Row: CV PDF/DOCX + Optional Headshot */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div
+                  onClick={() => cvFileInputRef.current?.click()}
+                  className="border-2 border-dashed border-blue-300 hover:border-blue-500 bg-blue-50/40 rounded-2xl p-5 text-center cursor-pointer transition-colors"
+                >
+                  <input
+                    ref={cvFileInputRef}
+                    type="file"
+                    accept=".pdf,.doc,.docx,.txt"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) handleProxyCvUpload(f);
+                      e.target.value = "";
+                    }}
+                  />
+                  <div className="text-xs font-bold text-blue-900">
+                    {parsingProxyCv ? "Parsing Candidate CV..." : "Upload Candidate Resume (PDF / DOCX / TXT)"}
+                  </div>
+                  <p className="text-[11px] text-gray-500 mt-1">
+                    Auto-extracts Name, Email, Phone, LinkedIn, Skills, and Experience.
+                  </p>
+                </div>
+
+                <div
+                  onClick={() => photoInputRef.current?.click()}
+                  className="border-2 border-dashed border-gray-300 hover:border-gray-400 bg-gray-50 rounded-2xl p-5 text-center cursor-pointer transition-colors"
+                >
+                  <input
+                    ref={photoInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) handleProxyPhotoUpload(f);
+                      e.target.value = "";
+                    }}
+                  />
+                  <div className="text-xs font-bold text-gray-800">
+                    {proxyForm.photo_data ? "Cover Letter Photo Loaded (Click to Replace)" : "Optional Candidate Photo (Cover Letter Only)"}
+                  </div>
+                  <p className="text-[11px] text-gray-500 mt-1">
+                    Never added to ATS CV. Included only in white-label STAR Cover Letter header.
+                  </p>
+                </div>
+              </div>
+
+              {/* Editable Candidate Fields */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                <div>
+                  <label className="font-semibold text-gray-700 block mb-1">Candidate Full Name *</label>
+                  <input
+                    type="text"
+                    value={proxyForm.full_name}
+                    onChange={(e) => setProxyForm((p) => ({ ...p, full_name: e.target.value }))}
+                    placeholder="e.g. Sarah Al-Hashimi"
+                    className="w-full px-3.5 py-2 bg-gray-50 border border-gray-200 rounded-xl outline-none focus:border-blue-600"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-gray-700 block mb-1">Target Job Title *</label>
+                  <input
+                    type="text"
+                    value={proxyForm.target_job_title}
+                    onChange={(e) => setProxyForm((p) => ({ ...p, target_job_title: e.target.value }))}
+                    placeholder="e.g. Software Engineer, Accountant, Nurse"
+                    className="w-full px-3.5 py-2 bg-gray-50 border border-gray-200 rounded-xl outline-none focus:border-blue-600"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-gray-700 block mb-1">Candidate Email</label>
+                  <input
+                    type="email"
+                    value={proxyForm.email || ""}
+                    onChange={(e) => setProxyForm((p) => ({ ...p, email: e.target.value }))}
+                    placeholder="candidate@gmail.com"
+                    className="w-full px-3.5 py-2 bg-gray-50 border border-gray-200 rounded-xl outline-none focus:border-blue-600"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-gray-700 block mb-1">Phone</label>
+                  <input
+                    type="text"
+                    value={proxyForm.phone || ""}
+                    onChange={(e) => setProxyForm((p) => ({ ...p, phone: e.target.value }))}
+                    placeholder="+971 50 123 4567"
+                    className="w-full px-3.5 py-2 bg-gray-50 border border-gray-200 rounded-xl outline-none focus:border-blue-600"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-gray-700 block mb-1">Current Location</label>
+                  <input
+                    type="text"
+                    value={proxyForm.location || ""}
+                    onChange={(e) => setProxyForm((p) => ({ ...p, location: e.target.value }))}
+                    placeholder="Dubai, UAE"
+                    className="w-full px-3.5 py-2 bg-gray-50 border border-gray-200 rounded-xl outline-none focus:border-blue-600"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-gray-700 block mb-1">LinkedIn URL</label>
+                  <input
+                    type="text"
+                    value={proxyForm.linkedin_url || ""}
+                    onChange={(e) => setProxyForm((p) => ({ ...p, linkedin_url: e.target.value }))}
+                    placeholder="https://linkedin.com/in/..."
+                    className="w-full px-3.5 py-2 bg-gray-50 border border-gray-200 rounded-xl outline-none focus:border-blue-600"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                <div>
+                  <label className="font-semibold text-gray-700 block mb-1">Skills (comma-separated)</label>
+                  <input
+                    type="text"
+                    value={proxySkillsText}
+                    onChange={(e) => setProxySkillsText(e.target.value)}
+                    placeholder="Python, FastAPI, IFRS, Patient Care..."
+                    className="w-full px-3.5 py-2 bg-gray-50 border border-gray-200 rounded-xl outline-none focus:border-blue-600"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-gray-700 block mb-1">Experience Summary</label>
+                  <input
+                    type="text"
+                    value={proxyForm.experience_summary || ""}
+                    onChange={(e) => setProxyForm((p) => ({ ...p, experience_summary: e.target.value }))}
+                    placeholder="Key roles, years, and measurable achievements"
+                    className="w-full px-3.5 py-2 bg-gray-50 border border-gray-200 rounded-xl outline-none focus:border-blue-600"
+                  />
+                </div>
+              </div>
+
+              {/* Delivery Recipient + Search Controls */}
+              <form onSubmit={handleProxySearchJobs} className="bg-gray-50 border border-gray-200 rounded-2xl p-4 grid grid-cols-1 md:grid-cols-12 gap-3 items-end text-xs">
+                <div className="md:col-span-4 space-y-1">
+                  <label className="font-bold text-gray-700 block">Send 5-File Bundle To</label>
+                  <select
+                    value={deliveryMode}
+                    onChange={(e) => setDeliveryMode(e.target.value as "candidate" | "admin" | "custom")}
+                    className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl outline-none"
+                  >
+                    <option value="candidate">Candidate&apos;s Gmail ({proxyForm.email || "fill email above"})</option>
+                    <option value="admin">My Admin Gmail ({currentUser?.email})</option>
+                    <option value="custom">Custom Delivery Email</option>
+                  </select>
+                </div>
+
+                {deliveryMode === "custom" ? (
+                  <div className="md:col-span-3 space-y-1">
+                    <label className="font-bold text-gray-700 block">Custom Recipient Email</label>
+                    <input
+                      type="email"
+                      value={customDeliveryEmail}
+                      onChange={(e) => setCustomDeliveryEmail(e.target.value)}
+                      placeholder="recipient@gmail.com"
+                      className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl outline-none"
+                    />
+                  </div>
+                ) : (
+                  <div className="md:col-span-3 space-y-1">
+                    <label className="font-bold text-gray-700 block">Search Region</label>
+                    <select
+                      value={proxyWorldwide ? "worldwide" : proxyRegionLabel}
+                      onChange={(e) => {
+                        if (e.target.value === "worldwide") {
+                          setProxyWorldwide(true);
+                        } else {
+                          setProxyWorldwide(false);
+                          setProxyRegionLabel(e.target.value);
+                        }
+                      }}
+                      className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl outline-none"
+                    >
+                      <option value="United Arab Emirates">UAE / GCC (Abu Dhabi / Dubai)</option>
+                      <option value="Saudi Arabia">Saudi Arabia (KSA)</option>
+                      <option value="Qatar">Qatar (Doha)</option>
+                      <option value="United Kingdom">United Kingdom</option>
+                      <option value="worldwide">Worldwide</option>
+                    </select>
+                  </div>
+                )}
+
+                <div className="md:col-span-2 flex items-center gap-2 pb-2">
+                  <input
+                    id="proxy-mgr-toggle"
+                    type="checkbox"
+                    checked={includeManagerAddon}
+                    onChange={(e) => setIncludeManagerAddon(e.target.checked)}
+                    className="rounded border-gray-300"
+                  />
+                  <label htmlFor="proxy-mgr-toggle" className="text-[11px] font-semibold text-gray-700">
+                    Include Manager (0 AED)
+                  </label>
+                </div>
+
+                <div className="md:col-span-3">
+                  <button
+                    type="submit"
+                    disabled={searchingProxyJobs}
+                    className="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 disabled:bg-blue-300 text-white font-bold rounded-xl text-xs cursor-pointer"
+                  >
+                    {searchingProxyJobs ? "Searching Jobs..." : "Search Jobs for This Candidate"}
+                  </button>
+                </div>
+              </form>
+            </div>
+
+            {/* Discovered Proxy Job Results */}
+            {proxyJobs.length > 0 && (
+              <div className="grid grid-cols-1 gap-4">
+                {proxyJobs.map((job, idx) => {
+                  const key = `${job.company_name}-${job.job_title}-${idx}`;
+                  const bundle = generatedBundles[key];
+                  const isGen = generatingProxyKey === key;
+                  const mgr = bundle?.line_manager;
+                  const gmailHref =
+                    mgr?.email && bundle?.drafted_message
+                      ? `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(
+                          mgr.email
+                        )}&su=${encodeURIComponent(`quick note re: ${job.job_title} at ${job.company_name}`)}&body=${encodeURIComponent(
+                          bundle.drafted_message
+                        )}`
+                      : null;
+
+                  return (
+                    <div key={key} className="bg-white border border-gray-200 rounded-3xl p-5 shadow-2xs space-y-3">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <h3 className="text-sm font-extrabold text-gray-900">{job.job_title}</h3>
+                            <span className="text-[10px] font-bold bg-gray-100 text-gray-700 px-2 py-0.5 rounded-full">
+                              {job.publisher}
+                            </span>
+                          </div>
+                          <p className="text-xs text-gray-600 mt-0.5">
+                            {job.company_name} • {job.location || "UAE"}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          {(job.apply_url || job.job_url) && (
+                            <a
+                              href={job.apply_url || job.job_url || "#"}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="px-3 py-2 bg-gray-100 hover:bg-gray-200 text-gray-800 rounded-xl text-xs font-bold"
+                            >
+                              Apply Link
+                            </a>
+                          )}
+                          <button
+                            type="button"
+                            disabled={isGen}
+                            onClick={() => handleProxyGenerateBundle(job, idx)}
+                            className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-300 text-white rounded-xl text-xs font-bold cursor-pointer"
+                          >
+                            {isGen ? "Generating..." : "Generate & Send Bundle (0 AED)"}
+                          </button>
+                        </div>
+                      </div>
+
+                      {bundle && (
+                        <div className="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-4 space-y-3 text-xs">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-bold text-emerald-900">
+                              White-Label Bundle Ready ({bundle.fit_score}% Fit) • Sent to {bundle.delivery_email}
+                            </span>
+                            <div className="flex flex-wrap gap-2">
+                              <button
+                                type="button"
+                                onClick={() => api.downloadAssetPdf(bundle.application_id, "cv", `${proxyForm.full_name.replace(/\s+/g, "_")}_CV.pdf`)}
+                                className="px-2.5 py-1 bg-white border border-emerald-300 rounded-lg font-bold text-emerald-800 cursor-pointer"
+                              >
+                                Download CV (PDF)
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => api.downloadAssetPdf(bundle.application_id, "cover_letter", `${proxyForm.full_name.replace(/\s+/g, "_")}_Cover_Letter.pdf`)}
+                                className="px-2.5 py-1 bg-white border border-emerald-300 rounded-lg font-bold text-emerald-800 cursor-pointer"
+                              >
+                                Cover Letter (PDF)
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => api.downloadAssetPdf(bundle.application_id, "prep_pack", `${proxyForm.full_name.replace(/\s+/g, "_")}_Prep_Pack.pdf`)}
+                                className="px-2.5 py-1 bg-white border border-emerald-300 rounded-lg font-bold text-emerald-800 cursor-pointer"
+                              >
+                                Prep Pack (PDF)
+                              </button>
+                            </div>
+                          </div>
+
+                          {mgr && (
+                            <div className="bg-white border border-gray-200 rounded-xl p-3 space-y-1.5">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                  <span className="font-bold text-gray-900">
+                                    Decision Maker: {mgr.name} ({mgr.title})
+                                  </span>
+                                  {mgr.mx_valid && (
+                                    <span className="ml-2 text-[10px] font-bold text-blue-700 bg-blue-100 px-2 py-0.5 rounded-full">
+                                      MX Active ({mgr.email_pattern || "verified"})
+                                    </span>
+                                  )}
+                                  {mgr.email && (
+                                    <div className="text-[11px] text-purple-700 font-semibold mt-0.5">
+                                      Email: {mgr.email}
+                                    </div>
+                                  )}
+                                </div>
+                                <div className="flex flex-wrap gap-2">
+                                  {(mgr.linkedin_search_url || mgr.linkedin_url) && (
+                                    <a
+                                      href={mgr.linkedin_search_url || mgr.linkedin_url}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="px-2.5 py-1 bg-blue-50 border border-blue-200 text-blue-700 rounded-lg text-[11px] font-bold"
+                                    >
+                                      Find Decision-Makers on LinkedIn ↗
+                                    </a>
+                                  )}
+                                  {gmailHref && (
+                                    <a
+                                      href={gmailHref}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="px-2.5 py-1 bg-red-600 text-white rounded-lg text-[11px] font-bold"
+                                    >
+                                      Open in Gmail ↗
+                                    </a>
+                                  )}
+                                </div>
+                              </div>
+                              {bundle.drafted_message && (
+                                <p className="text-[11px] text-gray-700 italic">&quot;{bundle.drafted_message}&quot;</p>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* Tab 2: Users, God Mode & Support */}
+        {adminTab === "system" && (
+          <div className="space-y-8">
+          <div className="flex justify-end">
+            {/* User Search Bar */}
+            <div className="relative w-full sm:w-72">
+              <input
+                type="text"
+                placeholder="Search users by email..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="w-full pl-9 pr-4 py-2 bg-white border border-gray-300 rounded-xl text-xs outline-none focus:ring-2 focus:ring-blue-600 shadow-2xs"
+              />
+              <span className="absolute left-3 top-2.5 text-gray-400 text-xs">🔍</span>
+            </div>
+          </div>
 
         {/* Super-Admin Manage Admins (God Mode) Panel */}
         {isSuperAdmin && (
@@ -471,6 +1089,8 @@ export default function AdminDashboardPage() {
             )}
           </div>
         </section>
+          </div>
+        )}
       </main>
     </div>
   );

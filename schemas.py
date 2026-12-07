@@ -569,6 +569,50 @@ class TopUpRequest(BaseModel):
     provider: Optional[PaymentProvider] = PaymentProvider.STRIPE
 
 
+class CandidateOverridePayload(BaseModel):
+    full_name: str = Field(..., min_length=1, max_length=255)
+    email: Optional[str] = None
+    phone: Optional[str] = None
+    location: Optional[str] = "Dubai, UAE"
+    linkedin_url: Optional[str] = None
+    target_job_title: str = Field(..., min_length=1, max_length=255)
+    raw_cv_text: str = ""
+    skills: List[str] = Field(default_factory=list)
+    experience_summary: Optional[str] = ""
+    photo_data: Optional[str] = None
+
+
+class AdminProxyParseResponse(BaseModel):
+    full_name: str
+    email: Optional[str] = None
+    phone: Optional[str] = None
+    location: Optional[str] = "Dubai, UAE"
+    linkedin_url: Optional[str] = None
+    target_job_title: str = ""
+    raw_cv_text: str = ""
+    skills: List[str] = Field(default_factory=list)
+    experience_summary: Optional[str] = ""
+
+
+class AdminProxySearchRequest(BaseModel):
+    target_job_title: str = Field(..., min_length=1, max_length=255)
+    location: Optional[str] = "United Arab Emirates"
+    worldwide: bool = False
+    limit: int = Field(default=15, ge=1, le=50)
+
+
+class AdminProxyGenerateRequest(BaseModel):
+    job_title: str = Field(..., min_length=1, max_length=255)
+    company_name: str = Field(..., min_length=1, max_length=255)
+    location: Optional[str] = "Dubai, UAE"
+    job_description: Optional[str] = ""
+    apply_url: Optional[str] = ""
+    source: Optional[str] = "Direct"
+    include_manager_addon: bool = True
+    delivery_email: Optional[str] = None
+    candidate_override: CandidateOverridePayload
+
+
 class DiscoveryGenerateRequest(BaseModel):
     job_title: str = Field(..., min_length=1, max_length=255)
     company_name: str = Field(..., min_length=1, max_length=255)
@@ -578,6 +622,8 @@ class DiscoveryGenerateRequest(BaseModel):
     location: Optional[str] = None
     add_manager: bool = False
     provider: Optional[PaymentProvider] = PaymentProvider.STRIPE
+    delivery_email: Optional[str] = None
+    candidate_override: Optional[CandidateOverridePayload] = None
 
 
 class DiscoveryGenerateResponse(BaseModel):
@@ -595,5 +641,9 @@ class DiscoveryGenerateResponse(BaseModel):
     matched_skills: List[str] = Field(default_factory=list)
     missing_skills: List[str] = Field(default_factory=list)
     assets: List[PreparedAssetResponse] = Field(default_factory=list)
+    line_manager: Optional[dict[str, Any]] = None
+    drafted_message: Optional[str] = None
+    followup_message: Optional[str] = None
+    delivery_email: Optional[str] = None
     message: str
 

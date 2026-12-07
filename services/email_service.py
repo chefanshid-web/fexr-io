@@ -365,28 +365,7 @@ def _build_package_html(
     """
 
 
-def send_package_email(
-    email: str,
-    application_id: str,
-    assets: list = None,
-    job_info: Optional[Dict[str, Any]] = None,
-    manager_info: Optional[Dict[str, Any]] = None,
-    has_unlocked_manager: bool = False,
-    candidate_name: str = "Muhammed Ansheed KP",
-    photo_data: Optional[str] = None,
-) -> bool:
-    """
-    Dispatches the generated application assets (CV, Cover Letter, Prep Pack, Brief)
-    with binary PDF and DOCX attachments, direct application link, executive brief, assessment Q&A,
-    and line manager teaser directly to the candidate's email.
-    """
-    job_info = job_info or {}
-    manager_info = manager_info or {}
-    job_title = job_info.get("job_title", "Target Position")
-    company_name = job_info.get("company_name", "Target Employer")
-    source_url = job_info.get("source_url", "")
-
-    # Extract text from assets
+def _extract_assets_and_score(assets: list | None) -> tuple[Dict[str, str], int]:
     assets_map: Dict[str, str] = {}
     ats_score = 92
     if assets:
@@ -399,12 +378,20 @@ def send_package_email(
             assets_map[a_type] = content
             if getattr(a, "ats_score", None):
                 ats_score = int(a.ats_score)
+    return assets_map, ats_score
 
-    # Compile binary PDFs and DOCX for attachments
+
+def _build_bundle_attachments(
+    assets_map: Dict[str, str],
+    candidate_name: str,
+    job_title: str,
+    company_name: str,
+    photo_data: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """Compiles white-label PDF & DOCX attachments for CV, Cover Letter, Prep Pack, and Brief."""
     clean_candidate = re.sub(r"(?i)\b(?:super[\s\-]?admin|admin|member)\b", "", candidate_name or "").strip() or "Candidate"
-    attachments = []
+    attachments: List[Dict[str, Any]] = []
     try:
-        # 1. CV PDF (Strictly text-only, no photo, white-label)
         cv_text = assets_map.get("cv", "")
         if cv_text:
             cv_bytes = generate_cv_pdf(
@@ -418,7 +405,6 @@ def send_package_email(
                 "filename": f"Tailored_CV_{job_title.replace(' ', '_')}.pdf",
                 "content": list(cv_bytes),
             })
-            # CV DOCX (Strictly text-only, single column, white-label)
             try:
                 cv_docx_bytes = generate_cv_docx(
                     content_text=cv_text,
@@ -433,7 +419,6 @@ def send_package_email(
             except Exception as cv_docx_err:
                 logger.warning(f"Failed to generate CV DOCX attachment: {cv_docx_err}")
 
-        # 2. Cover Letter PDF (with candidate photo in header, white-label)
         cl_text = assets_map.get("cover_letter", "")
         if cl_text:
             cl_bytes = generate_cover_letter_pdf(
@@ -447,7 +432,6 @@ def send_package_email(
                 "filename": f"STAR_Cover_Letter_{company_name.replace(' ', '_')}.pdf",
                 "content": list(cl_bytes),
             })
-            # Cover Letter DOCX (with candidate photo, white-label)
             try:
                 cl_docx_bytes = generate_cover_letter_docx(
                     content_text=cl_text,
@@ -463,7 +447,6 @@ def send_package_email(
             except Exception as cl_docx_err:
                 logger.warning(f"Failed to generate Cover Letter DOCX attachment: {cl_docx_err}")
 
-        # 3. Prep Pack PDF
         prep_text = assets_map.get("prep_pack", "")
         if prep_text:
             prep_bytes = generate_prep_pack_pdf(prep_text, target_role=job_title, target_company=company_name)
@@ -472,16 +455,48 @@ def send_package_email(
                 "content": list(prep_bytes),
             })
 
-        # 4. Brief PDF
         brief_text = assets_map.get("brief", "")
         if brief_text:
-            brief_bytes = generate_asset_pdf("brief", brief_text, job_title, company_name, candidate_name)
+            brief_bytes = generate_asset_pdf("brief", brief_text, job_title, company_name, clean_candidate)
             attachments.append({
                 "filename": f"Executive_Brief_{company_name.replace(' ', '_')}.pdf",
                 "content": list(brief_bytes),
             })
     except Exception as pdf_err:
         logger.warning(f"Failed to generate PDF/DOCX attachments: {pdf_err}")
+    return attachments
+
+
+def send_package_email(
+    email: str,
+    application_id: str,
+    assets: list = None,
+    job_info: Optional[Dict[str, Any]] = None,
+    manager_info: Optional[Dict[str, Any]] = None,
+    has_unlocked_manager: bool = False,
+    candidate_name: str = "Candidate",
+    photo_data: Optional[str] = None,
+) -> bool:
+    """
+    Dispatches the generated application assets (CV, Cover Letter, Prep Pack, Brief)
+    with binary PDF and DOCX attachments, direct application link, executive brief, assessment Q&A,
+    and line manager teaser directly to the candidate's email.
+    """
+    job_info = job_info or {}
+    manager_info = manager_info or {}
+    job_title = job_info.get("job_title", "Target Position")
+    company_name = job_info.get("company_name", "Target Employer")
+    source_url = job_info.get("source_url", "")
+
+    assets_map, ats_score = _extract_assets_and_score(assets)
+    clean_candidate = re.sub(r"(?i)\b(?:super[\s\-]?admin|admin|member)\b", "", candidate_name or "").strip() or "Candidate"
+    attachments = _build_bundle_attachments(
+        assets_map=assets_map,
+        candidate_name=clean_candidate,
+        job_title=job_title,
+        company_name=company_name,
+        photo_data=photo_data,
+    )
 
     # Parse Q&A list for HTML preview
     qa_list = []
@@ -570,10 +585,115 @@ def send_package_email(
     return True
 
 
+def send_proxy_application_bundle(
+    email: str,
+    application_id: str,
+    assets: list = None,
+    job_info: Optional[Dict[str, Any]] = None,
+    candidate_name: str = "Candidate",
+    photo_data: Optional[str] = None,
+    manager_info: Optional[Dict[str, Any]] = None,
+) -> bool:
+    """
+    100% white-labeled application bundle delivery for Candidate Proxy Mode:
+    Attaches tailored white-label PDF + DOCX files with zero FLEXIR.AI, Fexr,
+    or admin watermarks anywhere in the email body or attachments.
+    """
+    job_info = job_info or {}
+    manager_info = manager_info or {}
+    job_title = job_info.get("job_title", "Target Position")
+    company_name = job_info.get("company_name", "Target Employer")
+    source_url = job_info.get("source_url", "")
+
+    assets_map, _ = _extract_assets_and_score(assets)
+    clean_candidate = re.sub(r"(?i)\b(?:super[\s\-]?admin|admin|member)\b", "", candidate_name or "").strip() or "Candidate"
+    attachments = _build_bundle_attachments(
+        assets_map=assets_map,
+        candidate_name=clean_candidate,
+        job_title=job_title,
+        company_name=company_name,
+        photo_data=photo_data,
+    )
+
+    apply_cta = (
+        f'<p><a href="{source_url}" style="display:inline-block;background:#1d4ed8;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:700;">Apply Directly to Posting</a></p>'
+        if source_url else ""
+    )
+    mgr_block = ""
+    if manager_info and manager_info.get("name"):
+        mgr_email = manager_info.get("email") or ""
+        mgr_linkedin = manager_info.get("linkedin_url") or ""
+        mgr_block = (
+            f'<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:14px;margin-top:16px;">'
+            f'<strong>Suggested Decision Maker:</strong> {manager_info.get("name")} ({manager_info.get("title", "Hiring Lead")})<br/>'
+            + (f'Work Email Candidate: <a href="mailto:{mgr_email}">{mgr_email}</a><br/>' if mgr_email else "")
+            + (f'LinkedIn Lookup: <a href="{mgr_linkedin}">{mgr_linkedin}</a>' if mgr_linkedin else "")
+            + "</div>"
+        )
+
+    subject = f"Application Bundle Ready: {job_title} at {company_name}"
+    html_content = (
+        f"<!DOCTYPE html><html><body style='font-family:Arial,sans-serif;color:#1e293b;background:#f8fafc;padding:24px;'>"
+        f"<div style='max-width:600px;margin:0 auto;background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:24px;'>"
+        f"<h2 style='margin-top:0;color:#0f172a;'>Application Package for {clean_candidate}</h2>"
+        f"<p>Attached is the tailored, white-labeled application bundle for <strong>{job_title}</strong> at <strong>{company_name}</strong>.</p>"
+        f"{apply_cta}{mgr_block}"
+        f"<p style='font-size:12px;color:#64748b;margin-top:20px;'>Attachments: Tailored CV (PDF &amp; DOCX), STAR Cover Letter (PDF &amp; DOCX), and Interview Prep Pack (PDF).</p>"
+        f"</div></body></html>"
+    )
+
+    if is_resend_configured():
+        try:
+            resend.api_key = settings.RESEND_API_KEY
+            resend.Emails.send({
+                "from": "Career Package <onboarding@resend.dev>",
+                "to": [email],
+                "subject": subject,
+                "html": html_content,
+                "attachments": attachments,
+            })
+            logger.info(f"White-label proxy bundle sent via Resend to {email} for {application_id}")
+            return True
+        except Exception as exc:
+            logger.warning(f"Resend proxy bundle dispatch failed ({exc}). Trying Gmail SMTP.")
+
+    if is_smtp_configured():
+        if send_smtp_email(
+            to_email=email,
+            subject=subject,
+            html_content=html_content,
+            attachments=attachments,
+        ):
+            return True
+
+    logger.info(f"White-label proxy bundle prepared for {email} ({application_id}, {len(attachments)} attachments)")
+    return True
+
+
 class EmailService:
     @staticmethod
     def send_otp_email(email: str, code: str) -> bool:
         return send_otp_email(email, code)
+
+    @staticmethod
+    def send_proxy_application_bundle(
+        email: str,
+        application_id: str,
+        assets: list = None,
+        job_info: Optional[Dict[str, Any]] = None,
+        candidate_name: str = "Candidate",
+        photo_data: Optional[str] = None,
+        manager_info: Optional[Dict[str, Any]] = None,
+    ) -> bool:
+        return send_proxy_application_bundle(
+            email=email,
+            application_id=application_id,
+            assets=assets,
+            job_info=job_info,
+            candidate_name=candidate_name,
+            photo_data=photo_data,
+            manager_info=manager_info,
+        )
 
     @staticmethod
     def send_package_email(

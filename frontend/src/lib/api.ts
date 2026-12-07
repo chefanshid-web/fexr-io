@@ -375,6 +375,50 @@ export interface MatchedJobsResponse {
   vacancies: MatchedJobVacancy[];
 }
 
+export interface CandidateOverridePayload {
+  full_name: string;
+  email?: string | null;
+  phone?: string | null;
+  location?: string | null;
+  linkedin_url?: string | null;
+  target_job_title: string;
+  raw_cv_text: string;
+  skills: string[];
+  experience_summary?: string | null;
+  photo_data?: string | null;
+}
+
+export interface AdminProxyParseResponse {
+  full_name: string;
+  email?: string | null;
+  phone?: string | null;
+  location?: string | null;
+  linkedin_url?: string | null;
+  target_job_title: string;
+  raw_cv_text: string;
+  skills: string[];
+  experience_summary?: string | null;
+}
+
+export interface AdminProxySearchRequest {
+  target_job_title: string;
+  location?: string;
+  worldwide?: boolean;
+  limit?: number;
+}
+
+export interface AdminProxyGenerateRequest {
+  job_title: string;
+  company_name: string;
+  location?: string;
+  job_description?: string;
+  apply_url?: string;
+  source?: string;
+  include_manager_addon?: boolean;
+  delivery_email?: string | null;
+  candidate_override: CandidateOverridePayload;
+}
+
 export interface DiscoveryGeneratePayload {
   job_title: string;
   company_name: string;
@@ -384,6 +428,8 @@ export interface DiscoveryGeneratePayload {
   location?: string | null;
   add_manager?: boolean;
   provider?: "stripe" | "tap";
+  delivery_email?: string | null;
+  candidate_override?: CandidateOverridePayload | null;
 }
 
 export interface DiscoveryGenerateResponse {
@@ -401,6 +447,19 @@ export interface DiscoveryGenerateResponse {
   matched_skills: string[];
   missing_skills: string[];
   assets: PreparedAsset[];
+  line_manager?: {
+    name?: string;
+    title?: string;
+    linkedin_url?: string;
+    linkedin_search_url?: string;
+    email?: string;
+    mx_valid?: boolean;
+    email_pattern?: string;
+    verification_status?: string;
+  } | null;
+  drafted_message?: string | null;
+  followup_message?: string | null;
+  delivery_email?: string | null;
   message: string;
 }
 
@@ -1034,6 +1093,39 @@ class ApiClient {
       throw new Error(data.detail || `Request failed with status ${res.status}`);
     }
     return data as InstantMatchResponse;
+  }
+  async adminProxyParseCv(file: File): Promise<AdminProxyParseResponse> {
+    const formData = new FormData();
+    formData.append("file", file);
+    const token = this.getToken();
+    const headers: Record<string, string> = {};
+    if (token) {
+      headers["Authorization"] = `Bearer ${token}`;
+    }
+    const res = await fetch(`${API_BASE_URL}/admin/proxy/parse-cv`, {
+      method: "POST",
+      headers,
+      body: formData,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.detail || `Proxy CV parse failed with status ${res.status}`);
+    }
+    return data as AdminProxyParseResponse;
+  }
+
+  async adminProxySearchJobs(payload: AdminProxySearchRequest): Promise<HunterJob[]> {
+    return this.request<HunterJob[]>("/admin/proxy/search-jobs", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async adminProxyGenerateBundle(payload: AdminProxyGenerateRequest): Promise<DiscoveryGenerateResponse> {
+    return this.request<DiscoveryGenerateResponse>("/admin/proxy/generate-bundle", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
   }
 }
 

@@ -13,6 +13,8 @@ Endpoints:
 import logging
 import time
 from decimal import Decimal
+import re
+from types import SimpleNamespace
 from typing import Any, Optional, List
 from uuid import UUID
 
@@ -518,17 +520,21 @@ def generate_discovery_application(
 ) -> DiscoveryGenerateResponse:
     """
     End-to-end 1-click generation from a discovered job card:
-      - Admin (is_admin=True): 0 AED, unlimited bypass (no profile or credit barriers).
+      - Admin (is_admin=True): 0 AED, unlimited bypass (supports optional candidate_override proxy).
       - 1st Free Unlock (free_unlocks_used == 0): 0 AED free bundle.
-      - Subsequent Unlocks: uses 10 wallet credits if available, else returns payment_required=True
-        with a 10 AED (+ 1.50 AED fee) / 20 AED checkout URL.
-      - Resolves real apply_url, runs MatcherBot + PrepBot synchronously, dispatches 5-attachment email via HeadBot.
+      - Subsequent Unlocks: uses 10 wallet credits if available, else returns payment_required=True.
     """
     is_admin = bool(
         getattr(current_user, "is_admin", False)
         or getattr(current_user, "is_superuser", False)
         or getattr(current_user, "role", "") == "admin"
     )
+    if payload.candidate_override is not None and not is_admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only Admin accounts can generate applications on behalf of third-party candidates.",
+        )
+
     has_sub = credit_service.has_active_subscription(current_user)
     is_first_free = (current_user.free_unlocks_used or 0) == 0
     wallet_credits = current_user.vacancy_credits or 0
@@ -566,41 +572,74 @@ def generate_discovery_application(
             message=f"Free application already used. Checkout of {amount} AED (+ 1.50 AED fee) required to unlock.",
         )
 
-    # Ensure a Profile exists (auto-provision baseline if Admin/user skipped onboarding)
-    profile = db.query(Profile).filter(Profile.user_id == current_user.id).first()
-    if not profile:
-        from bots.hunter_bot import _detect_job_domain
-        email_prefix = current_user.email.split("@")[0].replace(".", " ").title()
-        domain_key = _detect_job_domain(payload.job_title)
-        domain_defaults = {
-            "tech": ("Technology & Software Engineering", ["Software Engineering", "System Architecture", "APIs", "Problem Solving"]),
-            "finance": ("Finance & Accounting", ["Financial Reporting", "IFRS", "Audit & Tax", "Financial Modeling"]),
-            "healthcare": ("Healthcare & Clinical Services", ["Patient Care", "Clinical Compliance", "EMR Documentation", "Quality & Safety"]),
-            "engineering": ("Engineering & Construction", ["Project Delivery", "Technical Design", "QA/QC", "HSE Compliance"]),
-            "sales_marketing": ("Sales, Growth & Marketing", ["B2B Pipeline", "Campaign Strategy", "CRM & Analytics", "Stakeholder Management"]),
-            "operations": ("Operations, Logistics & Corporate", ["Process Optimization", "Cross-Functional Coordination", "KPI Execution", "Vendor Management"]),
-            "hospitality": ("Hospitality & Culinary", ["Service Excellence", "HACCP & Quality", "Operations Management", "Team Leadership"]),
-        }
-        inferred_ind, inferred_skills = domain_defaults.get(
-            domain_key,
-            ("Enterprise & Operations", ["Domain Execution", "Operations Management", "Communication", "Leadership"]),
-        )
-        profile = Profile(
+    override = payload.candidate_override
+    effective_delivery_email = (
+        (payload.delivery_email or (override.email if override else None) or current_user.email or "")
+        .strip()
+    )
+
+    if override is not None:
+        # Build non-destructive in-memory proxy Profile so Admin's own Profile row is NEVER modified
+        clean_name = re.sub(r"(?i)\b(?:super[\s\-]?admin|admin|member)\b", "", override.full_name).strip() or "Candidate"
+        parts = clean_name.split()
+        first_name = parts[0]
+        last_name = " ".join(parts[1:]) if len(parts) > 1 else ""
+        exp_summary = (override.experience_summary or override.raw_cv_text or "").strip()[:3500]
+        proxy_skills = [s.strip() for s in (override.skills or []) if isinstance(s, str) and s.strip()]
+        profile = SimpleNamespace(
             user_id=current_user.id,
-            first_name=email_prefix or "Candidate",
-            last_name="",
-            current_location="Dubai, UAE",
+            user=SimpleNamespace(email=(override.email or effective_delivery_email).strip()),
+            first_name=first_name,
+            last_name=last_name,
+            phone=(override.phone or "").strip() or None,
+            current_location=(override.location or "Dubai, UAE").strip(),
+            linkedin_url=(override.linkedin_url or "").strip() or None,
             target_countries=["uae"],
-            target_job_title=payload.job_title,
-            target_industry=inferred_ind,
-            skills=inferred_skills,
-            experience=[{"title": payload.job_title, "details": f"Relevant {inferred_ind} experience"}],
-            education=[{"degree": f"{inferred_ind} Qualification", "institution": "Accredited University"}],
-            completion_percentage=80,
+            target_job_title=(override.target_job_title or payload.job_title).strip(),
+            target_industry="Candidate Proxy",
+            target_company_type="Corporate",
+            skills=proxy_skills or ["Communication", "Execution", "Leadership"],
+            transferable_skills=list(proxy_skills[:5]),
+            experience=[{"title": override.target_job_title or payload.job_title, "details": exp_summary or "Verified CV experience"}],
+            education=[{"degree": "Candidate Education", "institution": "Verified Background"}],
+            photo_data=override.photo_data,
         )
-        db.add(profile)
-        db.commit()
-        db.refresh(profile)
+    else:
+        # Ensure a Profile exists (auto-provision baseline if Admin/user skipped onboarding)
+        profile = db.query(Profile).filter(Profile.user_id == current_user.id).first()
+        if not profile:
+            from bots.hunter_bot import _detect_job_domain
+            email_prefix = current_user.email.split("@")[0].replace(".", " ").title()
+            domain_key = _detect_job_domain(payload.job_title)
+            domain_defaults = {
+                "tech": ("Technology & Software Engineering", ["Software Engineering", "System Architecture", "APIs", "Problem Solving"]),
+                "finance": ("Finance & Accounting", ["Financial Reporting", "IFRS", "Audit & Tax", "Financial Modeling"]),
+                "healthcare": ("Healthcare & Clinical Services", ["Patient Care", "Clinical Compliance", "EMR Documentation", "Quality & Safety"]),
+                "engineering": ("Engineering & Construction", ["Project Delivery", "Technical Design", "QA/QC", "HSE Compliance"]),
+                "sales_marketing": ("Sales, Growth & Marketing", ["B2B Pipeline", "Campaign Strategy", "CRM & Analytics", "Stakeholder Management"]),
+                "operations": ("Operations, Logistics & Corporate", ["Process Optimization", "Cross-Functional Coordination", "KPI Execution", "Vendor Management"]),
+                "hospitality": ("Hospitality & Culinary", ["Service Excellence", "HACCP & Quality", "Operations Management", "Team Leadership"]),
+            }
+            inferred_ind, inferred_skills = domain_defaults.get(
+                domain_key,
+                ("Enterprise & Operations", ["Domain Execution", "Operations Management", "Communication", "Leadership"]),
+            )
+            profile = Profile(
+                user_id=current_user.id,
+                first_name=email_prefix or "Candidate",
+                last_name="",
+                current_location="Dubai, UAE",
+                target_countries=["uae"],
+                target_job_title=payload.job_title,
+                target_industry=inferred_ind,
+                skills=inferred_skills,
+                experience=[{"title": payload.job_title, "details": f"Relevant {inferred_ind} experience"}],
+                education=[{"degree": f"{inferred_ind} Qualification", "institution": "Accredited University"}],
+                completion_percentage=80,
+            )
+            db.add(profile)
+            db.commit()
+            db.refresh(profile)
 
     resolved_apply_url = resolve_job_apply_url(
         company_name=payload.company_name,
@@ -641,6 +680,49 @@ def generate_discovery_application(
             reference_id=str(application.id),
         )
 
+    line_manager_payload = None
+    drafted_intro = None
+    followup_intro = None
+    candidate_display_name = f"{profile.first_name} {profile.last_name}".strip() or "Candidate"
+
+    if is_admin and payload.add_manager:
+        network_bot = NetworkBot(db)
+        line_manager_payload = network_bot.find_line_manager(
+            company_name=payload.company_name,
+            job_title=payload.job_title,
+        ) or {}
+        if line_manager_payload:
+            skills_list = list(profile.skills or [])
+            drafted_intro = network_bot.draft_manager_intro(
+                manager_name=line_manager_payload.get("name", "Hiring Manager"),
+                manager_title=line_manager_payload.get("title", "Direct Manager"),
+                company=payload.company_name,
+                job_title=payload.job_title,
+                candidate_name=candidate_display_name,
+                candidate_skills=skills_list,
+            )
+            followup_intro = network_bot.draft_followup_email(
+                manager_name=line_manager_payload.get("name", "Hiring Manager"),
+                company=payload.company_name,
+                job_title=payload.job_title,
+                candidate_name=candidate_display_name,
+            )
+
+    if override is not None:
+        stored_lm = dict(line_manager_payload or {})
+        stored_lm["proxy_candidate"] = {
+            "full_name": candidate_display_name,
+            "email": override.email,
+            "delivery_email": effective_delivery_email,
+            "photo_data": override.photo_data,
+            "target_job_title": override.target_job_title,
+        }
+        application.line_manager_info = stored_lm
+        application.has_unlocked_manager = bool(line_manager_payload and line_manager_payload.get("linkedin_url"))
+    elif line_manager_payload:
+        application.line_manager_info = line_manager_payload
+        application.has_unlocked_manager = bool(line_manager_payload.get("linkedin_url"))
+
     application.is_unlocked = True
     application.unlocked_at = datetime.now(timezone.utc)
     application.apply_url = resolved_apply_url
@@ -654,7 +736,12 @@ def generate_discovery_application(
         prep_bot = PrepBot(db)
         prep_bot.generate_package(current_user, profile, application)
         head_bot = HeadBot(db)
-        head_bot.process_application_ready(application)
+        head_bot.process_application_ready(
+            application,
+            recipient_email=effective_delivery_email,
+            candidate_name_override=candidate_display_name if override is not None else None,
+            photo_data_override=override.photo_data if override is not None else None,
+        )
     except Exception as exc:
         logger.warning(f"Prep/Head pipeline warning during discovery generation for {application.id}: {exc}")
 
@@ -680,12 +767,20 @@ def generate_discovery_application(
         matched_skills=list(application.matched_skills or []),
         missing_skills=list(application.missing_skills or []),
         assets=assets_payload,
+        line_manager=line_manager_payload,
+        drafted_message=drafted_intro,
+        followup_message=followup_intro,
+        delivery_email=effective_delivery_email,
         message=(
-            "Admin Bypass: Tailored application package unlocked at 0 AED."
-            if is_admin
-            else "1st Job Application unlocked FREE! Tailored CV, Cover Letter & Prep Pack are ready."
-            if is_free_unlock
-            else "Application package generated and unlocked!"
+            f"Admin Proxy: Tailored white-label package generated at 0 AED for {candidate_display_name}."
+            if override is not None
+            else (
+                "Admin Bypass: Tailored application package unlocked at 0 AED."
+                if is_admin
+                else "1st Job Application unlocked FREE! Tailored CV, Cover Letter & Prep Pack are ready."
+                if is_free_unlock
+                else "Application package generated and unlocked!"
+            )
         ),
     )
 
@@ -1441,10 +1536,17 @@ def download_asset_pdf_endpoint(
     company_name = job.company_name if job else "Company"
 
     profile = db.query(Profile).filter(Profile.user_id == application.user_id).first()
-    raw_name = f"{profile.first_name or ''} {profile.last_name or ''}".strip() if profile else current_user.email.split("@")[0]
+    proxy_meta = (application.line_manager_info or {}).get("proxy_candidate") if isinstance(application.line_manager_info, dict) else {}
+    if not isinstance(proxy_meta, dict):
+        proxy_meta = {}
+    raw_name = (
+        (proxy_meta.get("full_name") or "").strip()
+        or (f"{profile.first_name or ''} {profile.last_name or ''}".strip() if profile else current_user.email.split("@")[0])
+    )
     import re as _re
     candidate_name = _re.sub(r"(?i)\b(?:super[\s\-]?admin|admin|member)\b", "", raw_name).strip() or current_user.email.split("@")[0]
     ats_score = target_asset.ats_score or 92
+    proxy_photo = proxy_meta.get("photo_data") if proxy_meta.get("photo_data") is not None else (profile.photo_data if profile else None)
 
     pdf_bytes = generate_asset_pdf(
         asset_type=asset_type_clean,
@@ -1453,7 +1555,7 @@ def download_asset_pdf_endpoint(
         target_company=company_name,
         candidate_name=candidate_name,
         ats_score=ats_score,
-        photo_data=profile.photo_data if profile else None,
+        photo_data=proxy_photo,
     )
 
     clean_role = "".join(c if c.isalnum() else "_" for c in job_title).strip("_")
@@ -1512,10 +1614,18 @@ def email_application_package(
             mgr_info = {"name": "Hiring Manager", "title": f"Head of {job_title}"}
 
     profile = db.query(Profile).filter(Profile.user_id == current_user.id).first()
-    candidate_name = f"{profile.first_name} {profile.last_name}".strip() if profile else current_user.email.split("@")[0]
+    proxy_meta = (application.line_manager_info or {}).get("proxy_candidate") if isinstance(application.line_manager_info, dict) else {}
+    if not isinstance(proxy_meta, dict):
+        proxy_meta = {}
+    candidate_name = (
+        (proxy_meta.get("full_name") or "").strip()
+        or (f"{profile.first_name} {profile.last_name}".strip() if profile else current_user.email.split("@")[0])
+    )
+    recipient_addr = (proxy_meta.get("delivery_email") or current_user.email).strip()
+    photo_val = proxy_meta.get("photo_data") if proxy_meta.get("photo_data") is not None else (profile.photo_data if profile else None)
 
     EmailService.send_package_email(
-        email=current_user.email,
+        email=recipient_addr,
         application_id=str(application.id),
         assets=application.assets,
         job_info={
@@ -1526,6 +1636,7 @@ def email_application_package(
         manager_info=mgr_info,
         has_unlocked_manager=application.has_unlocked_manager,
         candidate_name=candidate_name,
+        photo_data=photo_val,
     )
 
     # Record delivery log in EmailDeliveryLog

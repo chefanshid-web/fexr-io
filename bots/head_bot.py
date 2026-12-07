@@ -10,6 +10,7 @@ it marks the application complete and dispatches an email notification to the us
 from __future__ import annotations
 
 import logging
+from typing import Optional
 from sqlalchemy.orm import Session
 
 from enums import ApplicationStatus
@@ -24,10 +25,17 @@ class HeadBot:
     def __init__(self, db: Session):
         self.db = db
 
-    def process_application_ready(self, application: JobApplication) -> None:
+    def process_application_ready(
+        self,
+        application: JobApplication,
+        recipient_email: Optional[str] = None,
+        candidate_name_override: Optional[str] = None,
+        photo_data_override: Optional[str] = None,
+    ) -> None:
         """
         Called when PrepBot finishes generating all 4 assets.
-        Validates package status and triggers notifications.
+        Validates package status and triggers email bundle delivery.
+        Supports Admin Proxy candidate overrides cleanly without altering Admin's Profile.
         """
         job = application.job_posting
         user = self.db.query(User).filter(User.id == application.user_id).first()
@@ -38,9 +46,14 @@ class HeadBot:
 
         # Compile current active assets
         assets = {asset.asset_type: asset for asset in application.assets if asset.is_current}
-        
+
+        lm_raw = dict(application.line_manager_info or {})
+        proxy_meta = lm_raw.get("proxy_candidate") if isinstance(lm_raw.get("proxy_candidate"), dict) else {}
+
+        target_email = (recipient_email or proxy_meta.get("delivery_email") or user.email).strip()
+
         logger.info(
-            f"HeadBot: Application package ready for user {user.email}. "
+            f"HeadBot: Application package ready for delivery to {target_email}. "
             f"Role: '{job.job_title}' at '{job.company_name}'. Assets compiled: {list(assets.keys())}"
         )
 
@@ -48,26 +61,52 @@ class HeadBot:
         application.status = ApplicationStatus.PACKAGE_READY
         self.db.commit()
 
-        # Dispatch notification via Resend/email service with exact job and profile metadata
+        # Dispatch notification via Resend/SMTP service with exact job and candidate metadata
         try:
-            from services.email_service import send_package_email
+            from services.email_service import send_package_email, send_proxy_application_bundle
             profile = getattr(user, "profile", None)
-            candidate_name = f"{profile.first_name} {profile.last_name}".strip() if profile else (user.full_name or user.email.split("@")[0])
-            photo_data = profile.photo_data if profile else None
-            send_package_email(
-                email=user.email,
-                application_id=str(application.id),
-                assets=list(assets.values()),
-                job_info={
-                    "job_title": job.job_title,
-                    "company_name": job.company_name,
-                    "source_url": job.source_url or "",
-                },
-                manager_info=application.line_manager_info or {},
-                has_unlocked_manager=bool(application.line_manager_info and application.line_manager_info.get("linkedin_url")),
-                candidate_name=candidate_name,
-                photo_data=photo_data,
+            default_name = (
+                f"{profile.first_name} {profile.last_name}".strip()
+                if profile
+                else (user.full_name or user.email.split("@")[0])
             )
+            is_proxy = bool(proxy_meta or candidate_name_override)
+            candidate_name = (
+                (candidate_name_override or "").strip()
+                or (proxy_meta.get("full_name") or "").strip()
+                or default_name
+            )
+            photo_data = (
+                photo_data_override
+                if photo_data_override is not None
+                else (proxy_meta.get("photo_data") if proxy_meta.get("photo_data") is not None else (profile.photo_data if profile else None))
+            )
+            job_meta = {
+                "job_title": job.job_title,
+                "company_name": job.company_name,
+                "source_url": job.source_url or "",
+            }
+            if is_proxy:
+                send_proxy_application_bundle(
+                    email=target_email,
+                    application_id=str(application.id),
+                    assets=list(assets.values()),
+                    job_info=job_meta,
+                    candidate_name=candidate_name,
+                    photo_data=photo_data,
+                    manager_info=lm_raw,
+                )
+            else:
+                send_package_email(
+                    email=target_email,
+                    application_id=str(application.id),
+                    assets=list(assets.values()),
+                    job_info=job_meta,
+                    manager_info=lm_raw,
+                    has_unlocked_manager=bool(lm_raw and lm_raw.get("linkedin_url")),
+                    candidate_name=candidate_name,
+                    photo_data=photo_data,
+                )
         except Exception as exc:
             logger.warning(f"HeadBot: email dispatch failed: {exc}")
 
