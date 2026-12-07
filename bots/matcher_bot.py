@@ -168,4 +168,114 @@ Return STRICT JSON only matching this format:
                     continue
                 time.sleep(0.3)
         return ""
+_ATS_STOPWORDS = {
+    "and", "the", "for", "with", "are", "you", "your", "our", "will", "from", "this", "that",
+    "have", "has", "role", "team", "work", "working", "dubai", "uae", "gcc", "riyadh", "abu",
+    "dhabi", "saudi", "arabia", "qatar", "doha", "looking", "seeking", "focused", "across",
+    "strong", "proven", "skills", "experience", "candidate", "requirements", "responsibilities",
+    "high", "growth", "group", "company", "region", "mena", "years", "including", "ability",
+}
 
+
+def extract_secondary_bonus_skills(profile: Any, job_title: str, jd_text: str) -> list[str]:
+    """
+    Identifies candidate skills that sit outside the core JD / target_job_title requirements
+    (e.g., 'Python' on a Sales Executive CV) so they can be used strictly as a subtle bonus
+    highlight inside the Cover Letter without altering the search category.
+    """
+    skills = [str(s).strip() for s in (getattr(profile, "skills", None) or []) if str(s).strip()]
+    haystack = f"{job_title or ''} {jd_text or ''}".lower()
+    return [s for s in skills if s.lower() not in haystack][:3]
+
+
+def _extract_jd_keywords(
+    job_title: str,
+    jd_text: str,
+    matched_skills: Optional[list[str]] = None,
+    missing_skills: Optional[list[str]] = None,
+) -> list[str]:
+    candidates: list[str] = []
+    for skill in (matched_skills or []) + (missing_skills or []):
+        clean = str(skill).strip()
+        if clean and clean.lower() not in {"gcc regional experience"}:
+            candidates.append(clean)
+
+    # Extract significant role and domain phrases/tokens from title + JD
+    title_tokens = [
+        tok for tok in re.findall(r"[A-Za-z0-9+/&-]{3,}", job_title or "")
+        if tok.lower() not in _ATS_STOPWORDS
+    ]
+    candidates.extend(title_tokens)
+
+    jd_tokens = re.findall(r"[A-Za-z][A-Za-z0-9+/&-]{3,}", jd_text or "")
+    for tok in jd_tokens:
+        if tok.lower() not in _ATS_STOPWORDS:
+            candidates.append(tok)
+
+    deduped: list[str] = []
+    seen: set[str] = set()
+    for item in candidates:
+        key = item.lower()
+        if key not in seen:
+            seen.add(key)
+            deduped.append(item)
+        if len(deduped) >= 14:
+            break
+    return deduped or ["Domain Execution", "Stakeholder Alignment", "KPI Delivery"]
+
+
+def compute_ats_breakdown(
+    profile: Any,
+    job_title: str,
+    jd_text: str,
+    matched_skills: Optional[list[str]] = None,
+    missing_skills: Optional[list[str]] = None,
+    tailored_cv_text: str = "",
+    raw_cv_text: str = "",
+) -> dict[str, Any]:
+    """
+    Computes a Before vs. After ATS breakdown:
+      - baseline_ats_score: estimated raw uploaded CV match against JD (42-78%)
+      - tailored_ats_score: tailored CV ATS match after PrepBot optimization (90-96%)
+      - matched_keywords: top JD keywords matched/added in the tailored bundle
+    """
+    jd_keywords = _extract_jd_keywords(job_title, jd_text, matched_skills, missing_skills)
+
+    profile_parts = [
+        raw_cv_text or "",
+        str(getattr(profile, "target_job_title", "") or ""),
+        " ".join(str(s) for s in (getattr(profile, "skills", None) or [])),
+        json.dumps(getattr(profile, "experience", None) or []),
+        json.dumps(getattr(profile, "education", None) or []),
+    ]
+    raw_haystack = " ".join(profile_parts).lower()
+
+    raw_hits = sum(1 for kw in jd_keywords if kw.lower() in raw_haystack)
+    raw_ratio = raw_hits / max(1, len(jd_keywords))
+    baseline_score = int(round(42 + raw_ratio * 34))
+    baseline_score = max(42, min(78, baseline_score))
+
+    tailored_haystack = f"{tailored_cv_text or ''} {' '.join(matched_skills or [])}".lower()
+    tailored_hits = [kw for kw in jd_keywords if kw.lower() in tailored_haystack]
+    tailored_ratio = len(tailored_hits) / max(1, len(jd_keywords))
+    tailored_score = int(round(90 + tailored_ratio * 6))
+    tailored_score = max(90, min(96, tailored_score))
+    if tailored_score <= baseline_score:
+        tailored_score = min(96, max(90, baseline_score + 16))
+
+    # Top keywords prioritizing explicit matched/added JD skills
+    top_keywords: list[str] = []
+    seen_kw: set[str] = set()
+    for kw in list(matched_skills or []) + tailored_hits + jd_keywords:
+        clean_kw = str(kw).strip()
+        if clean_kw and clean_kw.lower() not in seen_kw:
+            seen_kw.add(clean_kw.lower())
+            top_keywords.append(clean_kw)
+        if len(top_keywords) >= 8:
+            break
+
+    return {
+        "baseline_ats_score": baseline_score,
+        "tailored_ats_score": tailored_score,
+        "matched_keywords": top_keywords,
+    }

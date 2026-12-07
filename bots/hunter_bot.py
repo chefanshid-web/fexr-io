@@ -7,6 +7,7 @@ using the JSearch API (via RapidAPI).
 """
 
 import logging
+import re
 import time
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import quote_plus
@@ -570,3 +571,83 @@ def search_jobs(
         return apify_cleaned
 
     return _generate_fallback_jobs(search_query, country_code, mask_links=mask_links)
+_LOCATION_COUNTRY_MAP: Dict[str, str] = {
+    "saudi": "sa",
+    "ksa": "sa",
+    "riyadh": "sa",
+    "jeddah": "sa",
+    "dammam": "sa",
+    "khobar": "sa",
+    "qatar": "qa",
+    "doha": "qa",
+    "kuwait": "kw",
+    "bahrain": "bh",
+    "manama": "bh",
+    "oman": "om",
+    "muscat": "om",
+    "uae": "ae",
+    "dubai": "ae",
+    "abu dhabi": "ae",
+    "sharjah": "ae",
+    "emirates": "ae",
+}
+
+
+def build_isolated_search_query(
+    target_job_title: Optional[str],
+    company: Optional[str] = None,
+) -> str:
+    """
+    Builds a strict job search query solely from the candidate's explicit target_job_title
+    (and optional company filter). Never appends secondary profile skills.
+    """
+    role = re.sub(r"\s+", " ", (target_job_title or "")).strip()
+    comp = re.sub(r"\s+", " ", (company or "")).strip()
+    if role and comp:
+        return f"{role} {comp}".strip()
+    return role or comp or "Operations Specialist"
+
+
+def _resolve_gcc_country(
+    country: Optional[str] = None,
+    location: Optional[str] = None,
+    is_admin: bool = False,
+) -> str:
+    if country and country.strip():
+        code = country.strip().lower()
+        if is_admin or code in GCC_COUNTRIES:
+            return code
+    loc_lower = (location or "").strip().lower()
+    if is_admin and "worldwide" in loc_lower:
+        return "us"
+    for kw, code in _LOCATION_COUNTRY_MAP.items():
+        if kw in loc_lower:
+            return code
+    return "ae"
+
+
+def search_jobs_for_user(
+    target_job_title: Optional[str] = None,
+    location: Optional[str] = None,
+    country: Optional[str] = None,
+    company: Optional[str] = None,
+    skills: Optional[List[str]] = None,
+    is_admin: bool = False,
+    mask_links: bool = True,
+    search_fn: Optional[Any] = None,
+) -> List[Dict[str, Any]]:
+    """
+    Executes a role-isolated job search for a candidate or proxy profile.
+    Any secondary `skills` passed in are intentionally ignored so minor technical keywords
+    (e.g. 'Python' on a Sales CV) never hijack the search query away from `target_job_title`.
+    """
+    _ = skills  # Intentionally unused: search query must stay isolated to target_job_title
+    isolated_query = build_isolated_search_query(target_job_title=target_job_title, company=company)
+    resolved_country = _resolve_gcc_country(country=country, location=location, is_admin=is_admin)
+    runner = search_fn or search_jobs
+    return runner(
+        query=isolated_query,
+        country=resolved_country,
+        is_admin=is_admin,
+        mask_links=mask_links,
+    )

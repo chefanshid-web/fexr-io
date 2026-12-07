@@ -122,6 +122,9 @@ export interface JobApplication {
   id: string;
   status: "analyzing" | "matched" | "preparing" | "package_ready" | "outreach_sent" | "failed";
   fit_score: number;
+  baseline_ats_score?: number;
+  tailored_ats_score?: number;
+  matched_keywords?: string[];
   matched_skills: string[];
   missing_skills: string[];
   predicted_assessments: Array<{ type: string; description?: string }>;
@@ -448,6 +451,9 @@ export interface DiscoveryGenerateResponse {
   checkout_url?: string | null;
   wallet_balance: number;
   fit_score: number;
+  baseline_ats_score?: number;
+  tailored_ats_score?: number;
+  matched_keywords?: string[];
   matched_skills: string[];
   missing_skills: string[];
   assets: PreparedAsset[];

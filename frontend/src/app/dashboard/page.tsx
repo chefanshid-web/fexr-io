@@ -958,7 +958,19 @@ export default function DashboardPage() {
                       job.job_url ||
                       `https://www.linkedin.com/jobs/search/?keywords=${encodeURIComponent(`${job.job_title} ${job.company_name}`)}`;
                     const isCardUnlocked = Boolean(sessionUnlocked?.is_unlocked || existingUnlockedApp?.is_unlocked);
-                    const cardFitScore = sessionUnlocked?.fit_score || existingUnlockedApp?.fit_score || 90;
+                    const cardTailoredScore =
+                      sessionUnlocked?.tailored_ats_score ||
+                      sessionUnlocked?.fit_score ||
+                      existingUnlockedApp?.fit_score ||
+                      92;
+                    const cardBaselineScore = sessionUnlocked?.baseline_ats_score;
+                    const cardKeywords = (
+                      sessionUnlocked?.matched_keywords?.length
+                        ? sessionUnlocked.matched_keywords
+                        : sessionUnlocked?.matched_skills?.length
+                        ? sessionUnlocked.matched_skills
+                        : existingUnlockedApp?.matched_skills || []
+                    ).slice(0, 6);
                     const hasMgrUnlocked = Boolean(
                       sessionUnlocked?.has_manager_addon || existingUnlockedApp?.has_unlocked_manager
                     );
@@ -998,7 +1010,9 @@ export default function DashboardPage() {
                               )}
                               {isCardUnlocked && (
                                 <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
-                                  Unlocked • {cardFitScore}% ATS Match
+                                  {cardBaselineScore && cardBaselineScore > 0
+                                    ? `ATS Score Jump: ${cardBaselineScore}% → ${cardTailoredScore}%`
+                                    : `Unlocked • ${cardTailoredScore}% ATS Match`}
                                 </span>
                               )}
                             </div>
@@ -1028,6 +1042,21 @@ export default function DashboardPage() {
 
                         {isCardUnlocked && activeAppId ? (
                           <div className="pt-3 border-t border-emerald-100 space-y-3">
+                            {cardKeywords.length > 0 && (
+                              <div className="flex flex-wrap items-center gap-1.5 bg-emerald-50/70 border border-emerald-200/80 rounded-xl px-3 py-2">
+                                <span className="text-[10px] font-bold uppercase tracking-wide text-emerald-800 mr-1">
+                                  Top Added Keywords:
+                                </span>
+                                {cardKeywords.map((kw) => (
+                                  <span
+                                    key={kw}
+                                    className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white text-emerald-800 border border-emerald-200"
+                                  >
+                                    + {kw}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div className="flex flex-wrap items-center gap-2">
                                 <button

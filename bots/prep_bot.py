@@ -25,6 +25,7 @@ from google import genai
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from bots.matcher_bot import compute_ats_breakdown, extract_secondary_bonus_skills
 from config import settings
 from enums import ApplicationStatus
 from models import JobApplication, PreparedAsset, Profile, User
@@ -46,6 +47,7 @@ class PrepBot:
         job = application.job_posting
         target_role = profile.target_job_title or job.job_title
         keywords = getattr(job, "extracted_keywords", None) or application.matched_skills or []
+        secondary_skills = extract_secondary_bonus_skills(profile, target_role, job.description_text)
 
         tasks = {
             "cv": lambda: self._generate_cv(
@@ -60,6 +62,7 @@ class PrepBot:
                 target_role,
                 job.company_name,
                 job.description_text,
+                secondary_skills=secondary_skills,
             ),
             "prep_pack": lambda: self._run_prep(
                 profile,
@@ -89,8 +92,18 @@ class PrepBot:
         if isinstance(prep_data, str):
             prep_data = self._clean_latex_formatting(prep_data)
 
+        # Compute tailored ATS score (90-96%) from synthesized CV against JD
+        breakdown = compute_ats_breakdown(
+            profile=profile,
+            job_title=target_role,
+            jd_text=job.description_text,
+            matched_skills=application.matched_skills,
+            missing_skills=application.missing_skills,
+            tailored_cv_text=cv_clean,
+        )
+
         # Save all assets with version management
-        self._save_asset(application, "cv", cv_clean, ats_score=92)
+        self._save_asset(application, "cv", cv_clean, ats_score=breakdown["tailored_ats_score"])
         self._save_asset(application, "cover_letter", cl_clean)
         self._save_asset(application, "prep_pack", prep_data, is_json=isinstance(prep_data, (dict, list)))
         self._save_asset(application, "brief", brief_clean)
@@ -226,9 +239,23 @@ class PrepBot:
             f"## Education\n" + ("\n".join(edu_lines) or "- Accredited Higher Education")
         )
 
-    def _generate_cover_letter(self, profile: Profile, role: str, company: str, jd: str) -> str:
+    def _generate_cover_letter(
+        self,
+        profile: Profile,
+        role: str,
+        company: str,
+        jd: str,
+        secondary_skills: Optional[list[str]] = None,
+    ) -> str:
         current_date_str = datetime.now(timezone.utc).strftime("%B %d, %Y")
         candidate_name = self._clean_candidate_name(profile)
+        bonus_skills = [s for s in (secondary_skills or []) if s]
+        bonus_prompt = (
+            f"- Mention secondary/adjacent skills ({', '.join(bonus_skills)}) ONLY as a subtle one-clause bonus "
+            f"value-add (e.g., workflow/reporting automation) without shifting focus away from the {role} role.\n"
+            if bonus_skills
+            else ""
+        )
         prompt = (
             f"Write a compelling 250-word STAR cover letter for candidate "
             f"{candidate_name} applying for the {role} position at {company}.\n\n"
@@ -237,6 +264,7 @@ class PrepBot:
             f"- NEVER mention any platform branding, watermarks, 'Confidential', or internal system tags like 'admin'.\n"
             f"- DO NOT use LaTeX formatting under any circumstances.\n"
             f"- Output plain text with standard symbols (e.g., 100%, 400+, $2.4M).\n"
+            f"{bonus_prompt}"
             f"- Sign off cleanly as '{candidate_name}'.\n\n"
             f"Candidate Skills: {', '.join(profile.skills or [])}\n"
             f"Candidate Experience: {json.dumps(profile.experience or [])}\n"
@@ -244,13 +272,19 @@ class PrepBot:
         )
         raw_output = self._call_llm(prompt)
         if not raw_output or raw_output.lstrip().startswith(("{", "[")):
-            skills_str = ", ".join((profile.skills or ["Execution", "Quality Excellence"])[:5])
+            core_skills = [s for s in (profile.skills or []) if s not in bonus_skills] or ["Execution", "Quality Excellence"]
+            skills_str = ", ".join(core_skills[:5])
+            bonus_clause = (
+                f" As an added bonus, my familiarity with {', '.join(bonus_skills[:2])} supports data-backed reporting and smoother team workflows."
+                if bonus_skills
+                else ""
+            )
             raw_output = (
                 f"{current_date_str}\n\n"
                 f"Dear Hiring Manager,\n\n"
                 f"I am writing to express my strong interest in the {role} role at {company}. "
                 f"With hands-on experience spanning {skills_str}, I bring proven discipline, customer-first execution, "
-                f"and adaptability in fast-paced cross-functional environments.\n\n"
+                f"and adaptability in fast-paced cross-functional environments.{bonus_clause}\n\n"
                 f"Across my previous assignments, I consistently delivered high quality standards, supported cross-functional teams "
                 f"during peak deadlines, and maintained strict operational benchmarks. I am excited to bring these "
                 f"strengths directly to {company} as your next {role}.\n\n"

@@ -749,9 +749,16 @@ export default function AdminDashboardPage() {
                       {bundle && (
                         <div className="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-4 space-y-3 text-xs">
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="font-bold text-emerald-900">
-                              White-Label Bundle Ready ({bundle.fit_score}% Fit) • Sent to {bundle.delivery_email}
-                            </span>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-bold text-emerald-900">
+                                White-Label Bundle Ready • Sent to {bundle.delivery_email}
+                              </span>
+                              <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300">
+                                {bundle.baseline_ats_score && bundle.tailored_ats_score
+                                  ? `ATS Score Jump: ${bundle.baseline_ats_score}% → ${bundle.tailored_ats_score}%`
+                                  : `${bundle.fit_score}% ATS Fit`}
+                              </span>
+                            </div>
                             <div className="flex flex-wrap gap-2">
                               <button
                                 type="button"
@@ -776,6 +783,24 @@ export default function AdminDashboardPage() {
                               </button>
                             </div>
                           </div>
+
+                          {(bundle.matched_keywords?.length || bundle.matched_skills?.length) ? (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-[10px] font-bold uppercase tracking-wide text-emerald-800 mr-1">
+                                Top Added Keywords:
+                              </span>
+                              {(bundle.matched_keywords?.length ? bundle.matched_keywords : bundle.matched_skills)
+                                .slice(0, 6)
+                                .map((kw) => (
+                                  <span
+                                    key={kw}
+                                    className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white text-emerald-800 border border-emerald-200"
+                                  >
+                                    + {kw}
+                                  </span>
+                                ))}
+                            </div>
+                          ) : null}
 
                           {mgr && (
                             <div className="bg-white border border-gray-200 rounded-xl p-3 space-y-1.5">

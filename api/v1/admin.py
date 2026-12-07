@@ -14,7 +14,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from api.deps import get_current_admin_user, get_super_admin_user, guarantee_superuser_if_admin_email
-from bots.hunter_bot import search_jobs
+from bots.hunter_bot import search_jobs, search_jobs_for_user
 from bots.network_bot import find_line_manager
 from bots.questionnaire_bot import QuestionnaireBot
 from database import get_db
@@ -375,11 +375,14 @@ def admin_proxy_search_jobs(
     with direct unmasked application links.
     """
     country_code = "us" if payload.worldwide and "worldwide" in (payload.location or "").lower() else _map_location_to_country_code(payload.location)
-    jobs = search_jobs(
-        query=payload.target_job_title,
+    jobs = search_jobs_for_user(
+        target_job_title=payload.target_job_title,
+        location=payload.location,
         country=country_code,
+        skills=payload.skills,
         is_admin=True,
         mask_links=False,
+        search_fn=search_jobs,
     )
     return [HunterJobItem(**j) for j in jobs[: payload.limit]]
 

@@ -603,6 +603,7 @@ class AdminProxySearchRequest(BaseModel):
     target_job_title: str = Field(..., min_length=1, max_length=255)
     location: Optional[str] = "United Arab Emirates"
     worldwide: bool = False
+    skills: List[str] = Field(default_factory=list)
     limit: int = Field(default=15, ge=1, le=50)
 
 
@@ -643,6 +644,9 @@ class DiscoveryGenerateResponse(BaseModel):
     checkout_url: Optional[str] = None
     wallet_balance: int = 0
     fit_score: int = 0
+    baseline_ats_score: int = 0
+    tailored_ats_score: int = 0
+    matched_keywords: List[str] = Field(default_factory=list)
     matched_skills: List[str] = Field(default_factory=list)
     missing_skills: List[str] = Field(default_factory=list)
     assets: List[PreparedAssetResponse] = Field(default_factory=list)

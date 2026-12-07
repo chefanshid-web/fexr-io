@@ -179,10 +179,15 @@ class QuestionnaireBot:
                 "HR Manager", "Talent Acquisition Partner", "Operations Manager", "Teacher",
                 "Demi Chef de Partie", "Chef de Partie", "Sous Chef", "Executive Chef", "Barista", "Hostess",
             ]
+            best_match: tuple[int, int, str] | None = None
             for role_kw in known_roles:
-                if re.search(rf"\b{re.escape(role_kw)}\b", text, re.IGNORECASE):
-                    target_job_title = role_kw
-                    break
+                m = re.search(rf"\b{re.escape(role_kw)}\b", text, re.IGNORECASE)
+                if m:
+                    candidate_rank = (m.start(), -len(role_kw), role_kw)
+                    if best_match is None or candidate_rank < best_match:
+                        best_match = candidate_rank
+            if best_match is not None:
+                target_job_title = best_match[2]
 
         # Experience & Education sections
         lower_text = text.lower()
@@ -292,6 +297,7 @@ class QuestionnaireBot:
             '  "phone": "+971...",\n'
             '  "current_location": "City, Country",\n'
             '  "linkedin_url": "https://linkedin.com/in/username (or null if absent)",\n'
+            '  "target_job_title": "Primary Target Role Title",\n'
             '  "skills": ["Skill 1", "Skill 2"],\n'
             '  "experience": [{"title": "Role", "company": "Company", "duration": "Dates", "details": "Summary"}],\n'
             '  "education": [{"degree": "Degree", "institution": "University", "year": "Year"}]\n'

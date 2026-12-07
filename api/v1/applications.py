@@ -24,8 +24,8 @@ from sqlalchemy.orm import Session
 
 from api.deps import get_current_user, get_current_user_profile
 from bots.head_bot import HeadBot
-from bots.matcher_bot import MatcherBot
-from bots.hunter_bot import search_jobs, resolve_job_apply_url
+from bots.matcher_bot import MatcherBot, compute_ats_breakdown
+from bots.hunter_bot import search_jobs, search_jobs_for_user, resolve_job_apply_url
 from bots.prep_bot import PrepBot
 from bots.network_bot import NetworkBot, draft_manager_intro, find_line_manager
 from config import settings
@@ -280,10 +280,16 @@ def search_jobs_endpoint(
         except ValueError:
             pass
 
-    if company and company.strip():
-        search_query = f"{search_query} {company.strip()}".strip()
-
-    jobs = search_jobs(query=search_query, country=country_code, is_admin=is_admin, mask_links=True)
+    jobs = search_jobs_for_user(
+        target_job_title=search_query,
+        location=getattr(user_profile, "current_location", None) if user_profile else None,
+        country=country_code,
+        company=company,
+        skills=getattr(user_profile, "skills", None) if user_profile else None,
+        is_admin=is_admin,
+        mask_links=True,
+        search_fn=search_jobs,
+    )
     return [HunterJobItem(**j) for j in jobs]
 
 
@@ -747,11 +753,30 @@ def generate_discovery_application(
 
     db.refresh(application)
 
-    assets_payload = [
-        PreparedAssetResponse.model_validate(a)
-        for a in (application.assets or [])
+    current_assets = [
+        a for a in (application.assets or [])
         if getattr(a, "is_current", True)
     ]
+    cv_asset_obj = next((a for a in current_assets if getattr(a, "asset_type", "") == "cv"), None)
+    ats_breakdown = compute_ats_breakdown(
+        profile=profile,
+        job_title=payload.job_title,
+        jd_text=jd_text,
+        matched_skills=list(application.matched_skills or []),
+        missing_skills=list(application.missing_skills or []),
+        tailored_cv_text=(getattr(cv_asset_obj, "content_text", "") or "") if cv_asset_obj else "",
+        raw_cv_text=(override.raw_cv_text if override and override.raw_cv_text else ""),
+    )
+    if cv_asset_obj is not None and cv_asset_obj.ats_score != ats_breakdown["tailored_ats_score"]:
+        cv_asset_obj.ats_score = ats_breakdown["tailored_ats_score"]
+        db.commit()
+        db.refresh(application)
+        current_assets = [
+            a for a in (application.assets or [])
+            if getattr(a, "is_current", True)
+        ]
+
+    assets_payload = [PreparedAssetResponse.model_validate(a) for a in current_assets]
 
     return DiscoveryGenerateResponse(
         application_id=str(application.id),
@@ -763,7 +788,10 @@ def generate_discovery_application(
         has_manager_addon=bool(application.has_manager_addon),
         payment_required=False,
         wallet_balance=current_user.vacancy_credits or 0,
-        fit_score=application.fit_score or 86,
+        fit_score=ats_breakdown["tailored_ats_score"] or application.fit_score or 92,
+        baseline_ats_score=ats_breakdown["baseline_ats_score"],
+        tailored_ats_score=ats_breakdown["tailored_ats_score"],
+        matched_keywords=ats_breakdown["matched_keywords"],
         matched_skills=list(application.matched_skills or []),
         missing_skills=list(application.missing_skills or []),
         assets=assets_payload,
