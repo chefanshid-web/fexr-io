@@ -9,6 +9,7 @@ Otherwise, falls back gracefully to console logging (mock mode) so the app never
 """
 
 import json
+import os
 import re
 import logging
 import smtplib
@@ -31,8 +32,10 @@ CHEF_OWNER_EMAIL = "chefanshid@gmail.com"
 
 
 def _is_production_env() -> bool:
-    """Returns True when running in production mode."""
-    return (getattr(settings, "ENVIRONMENT", "") or "").strip().lower() == "production"
+    """Returns True when running in production or Render cloud hosting."""
+    if (getattr(settings, "ENVIRONMENT", "") or "").strip().lower() == "production":
+        return True
+    return bool((os.getenv("RENDER") or os.getenv("RENDER_SERVICE_ID") or "").strip())
 
 
 def _resend_from_address() -> str:

@@ -125,3 +125,15 @@ def test_request_otp_respects_x_forwarded_for_per_user_ip(client):
             headers={"X-Forwarded-For": "198.51.100.25"},
         )
         assert other_user.status_code == 200
+
+
+def test_render_env_prevents_silent_mock_otp_success(monkeypatch):
+    from unittest.mock import patch
+    import services.email_service as email_mod
+
+    monkeypatch.setenv("RENDER", "true")
+    with patch.object(email_mod.settings, "ENVIRONMENT", "development"), \
+         patch.object(email_mod.settings, "RESEND_API_KEY", ""), \
+         patch.object(email_mod.settings, "SMTP_USER", ""), \
+         patch.object(email_mod.settings, "SMTP_APP_PASSWORD", ""):
+        assert email_mod.send_otp_email("cloud.user@gmail.com", "998877") is False

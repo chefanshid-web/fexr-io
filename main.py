@@ -122,6 +122,7 @@ def health_check():
         "status": "healthy",
         "service": settings.PROJECT_NAME,
         "database": "connected",
+        "otp_policy": "direct_recipient_only_v2",
     }
 
 

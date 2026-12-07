@@ -572,5 +572,9 @@ def get_connector_status() -> dict[str, bool]:
         "sendgrid_email": _is_configured(getattr(settings, "SENDGRID_API_KEY", "")),
         "mailgun_email": _is_configured(getattr(settings, "MAILGUN_API_KEY", "")) and bool(getattr(settings, "MAILGUN_DOMAIN", "")),
         "resend_email": _is_configured(getattr(settings, "RESEND_API_KEY", "")),
+        "resend_verified_sender": bool(
+            (getattr(settings, "RESEND_FROM_EMAIL", "") or "").strip()
+            and "onboarding@resend.dev" not in (getattr(settings, "RESEND_FROM_EMAIL", "") or "").lower()
+        ),
         "gmail_smtp": bool((getattr(settings, "SMTP_USER", "") or "").strip() and (getattr(settings, "SMTP_APP_PASSWORD", "") or "").strip()),
     }
