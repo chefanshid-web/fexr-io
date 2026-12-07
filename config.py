@@ -43,6 +43,7 @@ class Settings(BaseSettings):
 
     # Email Delivery
     RESEND_API_KEY: str = ""
+    RESEND_FROM_EMAIL: str = ""
     SENDGRID_API_KEY: str = ""
     SENDGRID_FROM_EMAIL: str = ""
     MAILGUN_API_KEY: str = ""

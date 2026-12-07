@@ -179,6 +179,17 @@ def login_json(
 _ip_rate_limits: dict[str, list[float]] = {}
 
 
+def _extract_client_ip(request: Request) -> str:
+    """Resolve originating client IP behind Render/Vercel reverse proxies."""
+    for header in ("x-forwarded-for", "cf-connecting-ip", "x-real-ip"):
+        raw = request.headers.get(header, "")
+        if raw:
+            first_ip = raw.split(",")[0].strip()
+            if first_ip:
+                return first_ip
+    return request.client.host if request.client and request.client.host else "unknown"
+
+
 @router.post("/request-otp", response_model=OTPResponse)
 def request_otp(
     payload: OTPRequest,
@@ -201,7 +212,7 @@ def request_otp(
     # Rate limiting (exempting platform superuser chefanshid@gmail.com)
     if normalized_email != 'chefanshid@gmail.com':
         # 1. Per-IP Rate Limiting (max 10 requests per minute)
-        client_ip = request.client.host if request.client and request.client.host else "unknown"
+        client_ip = _extract_client_ip(request)
         if client_ip != "unknown":
             now_ts = now.timestamp()
             history = [t for t in _ip_rate_limits.get(client_ip, []) if now_ts - t < 60]
@@ -282,7 +293,19 @@ def request_otp(
     db.commit()
 
     # Send OTP email
-    send_otp_email(normalized_email, code)
+    sent_ok = send_otp_email(normalized_email, code)
+    if not sent_ok:
+        # Roll back failed OTP attempt so the user is not locked behind cooldown/quota
+        db.delete(otp_record)
+        db.commit()
+        logger.error(
+            f"OTP delivery failed across all configured providers for {normalized_email}. "
+            "Verify SMTP_USER/SMTP_APP_PASSWORD or a verified RESEND_FROM_EMAIL domain on server."
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Unable to send verification email right now. Please try again in a minute.",
+        )
 
     # In dev mode when real email credentials are not configured, expose dev_otp for instant local login
     dev_otp_val = None

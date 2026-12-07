@@ -30,6 +30,22 @@ except ImportError:
 CHEF_OWNER_EMAIL = "chefanshid@gmail.com"
 
 
+def _is_production_env() -> bool:
+    """Returns True when running in production mode."""
+    return (getattr(settings, "ENVIRONMENT", "") or "").strip().lower() == "production"
+
+
+def _resend_from_address() -> str:
+    """Returns configured custom Resend sender or default Resend onboarding sender."""
+    custom_from = (getattr(settings, "RESEND_FROM_EMAIL", "") or "").strip()
+    return custom_from or "FLEXIR.AI <onboarding@resend.dev>"
+
+
+def _has_verified_resend_sender() -> bool:
+    """Returns True only when a custom verified Resend sender domain is configured."""
+    return "onboarding@resend.dev" not in _resend_from_address().lower()
+
+
 def is_resend_configured() -> bool:
     """Returns True if a valid non-placeholder RESEND_API_KEY is set and resend is available."""
     api_key = (getattr(settings, "RESEND_API_KEY", "") or "").strip()
@@ -43,14 +59,78 @@ def is_smtp_configured() -> bool:
     return bool(user and password)
 
 
+def _send_via_sendgrid_or_mailgun(
+    to_email: str,
+    subject: str,
+    plain_text: str,
+    html_content: str,
+) -> bool:
+    """Attempts transactional email delivery via SendGrid or Mailgun if configured."""
+    import requests as _requests
+
+    sg_key = (getattr(settings, "SENDGRID_API_KEY", "") or "").strip()
+    sg_from = (
+        (getattr(settings, "SENDGRID_FROM_EMAIL", "") or "").strip()
+        or (getattr(settings, "SMTP_USER", "") or "").strip()
+    )
+    if sg_key and sg_from and not sg_key.startswith(("mock_", "test_")):
+        try:
+            r = _requests.post(
+                "https://api.sendgrid.com/v3/mail/send",
+                headers={"Authorization": f"Bearer {sg_key}", "Content-Type": "application/json"},
+                json={
+                    "personalizations": [{"to": [{"email": to_email}]}],
+                    "from": {"email": sg_from, "name": "FLEXIR.AI"},
+                    "subject": subject,
+                    "content": [
+                        {"type": "text/plain", "value": plain_text},
+                        {"type": "text/html", "value": html_content},
+                    ],
+                },
+                timeout=12,
+            )
+            if r.status_code in (200, 202):
+                logger.info(f"Email dispatched via SendGrid to {to_email}")
+                return True
+            logger.warning(f"SendGrid returned {r.status_code} for {to_email}: {r.text[:200]}")
+        except Exception as exc:
+            logger.warning(f"SendGrid dispatch failed for {to_email}: {exc}")
+
+    mg_key = (getattr(settings, "MAILGUN_API_KEY", "") or "").strip()
+    mg_domain = (getattr(settings, "MAILGUN_DOMAIN", "") or "").strip()
+    if mg_key and mg_domain:
+        try:
+            r = _requests.post(
+                f"https://api.mailgun.net/v3/{mg_domain}/messages",
+                auth=("api", mg_key),
+                data={
+                    "from": f"FLEXIR.AI <postmaster@{mg_domain}>",
+                    "to": [to_email],
+                    "subject": subject,
+                    "text": plain_text,
+                    "html": html_content,
+                },
+                timeout=12,
+            )
+            if r.status_code == 200:
+                logger.info(f"Email dispatched via Mailgun to {to_email}")
+                return True
+            logger.warning(f"Mailgun returned {r.status_code} for {to_email}: {r.text[:200]}")
+        except Exception as exc:
+            logger.warning(f"Mailgun dispatch failed for {to_email}: {exc}")
+
+    return False
+
+
 def send_smtp_email(
     to_email: str,
     subject: str,
     html_content: str,
     attachments: Optional[List[Dict[str, Any]]] = None,
+    plain_text: Optional[str] = None,
 ) -> bool:
     """
-    Sends an email via Gmail SMTP (STARTTLS on port 587).
+    Sends an email via Gmail SMTP (STARTTLS port 587 with automatic SSL port 465 fallback).
     Supports multiple binary attachments (PDF, DOCX).
     """
     if not is_smtp_configured():
@@ -63,10 +143,13 @@ def send_smtp_email(
 
     msg = MIMEMultipart("mixed")
     msg["From"] = f"FLEXIR.AI <{smtp_user}>"
+    msg["Reply-To"] = smtp_user
     msg["To"] = to_email
     msg["Subject"] = subject
 
+    fallback_plain = plain_text or re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html_content)).strip()
     alt_part = MIMEMultipart("alternative")
+    alt_part.attach(MIMEText(fallback_plain, "plain", "utf-8"))
     alt_part.attach(MIMEText(html_content, "html", "utf-8"))
     msg.attach(alt_part)
 
@@ -89,11 +172,20 @@ def send_smtp_email(
             server.ehlo()
             server.login(smtp_user, smtp_pass)
             server.send_message(msg)
-        logger.info(f"Email successfully dispatched via Gmail SMTP to {to_email}")
+        logger.info(f"Email successfully dispatched via Gmail SMTP (STARTTLS:{smtp_port}) to {to_email}")
         return True
-    except Exception as e:
-        logger.warning(f"Gmail SMTP dispatch failed to {to_email}: {e}")
-        return False
+    except Exception as starttls_err:
+        logger.warning(f"Gmail SMTP STARTTLS:{smtp_port} failed to {to_email} ({starttls_err}). Trying SSL:465.")
+        try:
+            with smtplib.SMTP_SSL(smtp_host, 465, timeout=15) as server:
+                server.ehlo()
+                server.login(smtp_user, smtp_pass)
+                server.send_message(msg)
+            logger.info(f"Email successfully dispatched via Gmail SMTP (SSL:465) to {to_email}")
+            return True
+        except Exception as ssl_err:
+            logger.warning(f"Gmail SMTP SSL:465 dispatch also failed to {to_email}: {ssl_err}")
+            return False
 
 def sanitize_email_text(text: str) -> str:
     """Strips LaTeX formatting, backslashes, and converts markdown bold into HTML strong tags."""
@@ -114,20 +206,39 @@ def sanitize_email_text(text: str) -> str:
     return text
 
 
-def is_resend_configured() -> bool:
-    """Returns True if a valid non-placeholder RESEND_API_KEY is set and resend is available."""
-    api_key = (getattr(settings, "RESEND_API_KEY", "") or "").strip()
-    return bool(api_key and not api_key.startswith("re_your_key") and resend is not None)
+def _send_otp_via_resend(email: str, subject: str, otp_text: str, otp_html: str) -> bool:
+    """Attempts OTP dispatch strictly to the user's own email via Resend (never hijacking)."""
+    if not is_resend_configured():
+        return False
+    try:
+        resend.api_key = settings.RESEND_API_KEY.strip()
+        resend.Emails.send({
+            "from": _resend_from_address(),
+            "to": [email],
+            "subject": subject,
+            "text": otp_text,
+            "html": otp_html,
+        })
+        logger.info(f"OTP verification code sent via Resend to {email}")
+        return True
+    except Exception as exc:
+        logger.warning(f"Resend OTP dispatch failed for {email}: {exc}")
+        return False
 
 
 def send_otp_email(email: str, code: str) -> bool:
     """
-    Dispatches a 6-digit one-time password (OTP) to the candidate's email.
-    Order of preference:
-      1. Resend SDK (if RESEND_API_KEY configured)
-      2. Gmail SMTP (if SMTP_USER and SMTP_APP_PASSWORD configured)
-      3. Console / Mock mode fallback
+    Dispatches a 6-digit one-time password (OTP) directly to the user's email.
+    Never reroutes user OTPs to admin/owner inboxes. Falls back cleanly across
+    verified Resend, SendGrid, Mailgun, and Gmail SMTP (STARTTLS 587 / SSL 465).
+    Returns False in production if every real email provider fails.
     """
+    recipient = (email or "").strip().lower()
+    subject = f"Your FLEXIR.AI Verification Code: {code}"
+    otp_text = (
+        f"Your FLEXIR.AI 6-digit verification code is: {code}\n\n"
+        f"This code expires in 10 minutes. Do not share this code with anyone."
+    )
     otp_html = (
         f"<div style='font-family: -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px;'>"
         f"<h2 style='color: #0f172a; margin-top: 0;'>Welcome to FLEXIR.AI</h2>"
@@ -137,42 +248,38 @@ def send_otp_email(email: str, code: str) -> bool:
         f"</div>"
     )
 
-    if is_resend_configured():
-        try:
-            resend.api_key = settings.RESEND_API_KEY.strip()
-            params = {
-                "from": "FLEXIR.AI <onboarding@resend.dev>",
-                "to": [email],
-                "subject": f"Your FLEXIR.AI Verification Code: {code}",
-                "html": otp_html,
-            }
-            try:
-                resend.Emails.send(params)
-                logger.info(f"OTP verification code sent via Resend to {email}")
-                return True
-            except Exception as resend_err:
-                err_msg = str(resend_err)
-                if "You can only send testing emails to your own email address" in err_msg and email != CHEF_OWNER_EMAIL:
-                    # Fallback redirect to verified owner email for testing
-                    logger.warning(f"Resend testing restriction hit for {email}. Rerouting OTP to verified inbox {CHEF_OWNER_EMAIL}.")
-                    params["to"] = [CHEF_OWNER_EMAIL]
-                    params["subject"] = f"[For {email}] Your FLEXIR.AI Verification Code: {code}"
-                    resend.Emails.send(params)
-                    return True
-                raise resend_err
-        except Exception as e:
-            logger.warning(f"Resend dispatch failed ({e}). Attempting Gmail SMTP fallback.")
+    can_resend_arbitrary = _has_verified_resend_sender() or recipient == CHEF_OWNER_EMAIL
 
-    # Gmail SMTP Fallback
+    # 1. If Resend has a verified custom domain (or recipient is account owner), try Resend first
+    if is_resend_configured() and can_resend_arbitrary:
+        if _send_otp_via_resend(email, subject, otp_text, otp_html):
+            return True
+
+    # 2. Try transactional API fallbacks (SendGrid / Mailgun)
+    if _send_via_sendgrid_or_mailgun(email, subject, otp_text, otp_html):
+        return True
+
+    # 3. Try Gmail SMTP (port 587 STARTTLS -> port 465 SSL)
     if is_smtp_configured():
         if send_smtp_email(
             to_email=email,
-            subject=f"Your FLEXIR.AI Verification Code: {code}",
+            subject=subject,
             html_content=otp_html,
+            plain_text=otp_text,
         ):
             return True
 
-    # Console / Mock Mode Fallback
+    # 4. Last real-provider attempt with unverified Resend (also supports test mocks cleanly)
+    if is_resend_configured() and not can_resend_arbitrary:
+        if _send_otp_via_resend(email, subject, otp_text, otp_html):
+            return True
+
+    # 5. In production, NEVER report mock success when real email delivery failed
+    if _is_production_env():
+        logger.error(f"CRITICAL: All email providers failed to deliver OTP to {email} in production.")
+        return False
+
+    # Console / Mock Mode Fallback (local development & automated tests only)
     banner = (
         f"\n=======================================================\n"
         f"[FLEXIR.AI EMAIL SERVICE - OTP VERIFICATION]\n"
@@ -524,33 +631,31 @@ def send_package_email(
         qa_list=qa_list,
     )
 
+    pkg_subject = f"Your Application Package for {job_title} at {company_name} is Ready"
+    can_resend_pkg = _has_verified_resend_sender() or email.strip().lower() == CHEF_OWNER_EMAIL
+
+    if is_smtp_configured() and not can_resend_pkg:
+        if send_smtp_email(
+            to_email=email,
+            subject=pkg_subject,
+            html_content=html_content,
+            attachments=attachments,
+        ):
+            return True
+
     if is_resend_configured():
         try:
             resend.api_key = settings.RESEND_API_KEY.strip()
             params = {
-                "from": "FLEXIR.AI <onboarding@resend.dev>",
+                "from": _resend_from_address(),
                 "to": [email],
-                "subject": f"🔥 Your Application Package for {job_title} at {company_name} is Ready",
+                "subject": f"Your Application Package for {job_title} at {company_name} is Ready",
                 "html": html_content,
                 "attachments": attachments,
             }
-            try:
-                res = resend.Emails.send(params)
-                logger.info(f"Application package email with {len(attachments)} PDF attachments sent via Resend to {email}: {res}")
-                return True
-            except Exception as resend_err:
-                err_msg = str(resend_err)
-                if "You can only send testing emails to your own email address" in err_msg and email != CHEF_OWNER_EMAIL:
-                    # In test mode without custom domain, route to verified chefanshid@gmail.com
-                    logger.warning(
-                        f"Resend testing restriction hit for {email}. Rerouting full package with {len(attachments)} PDFs to verified owner inbox {CHEF_OWNER_EMAIL}."
-                    )
-                    params["to"] = [CHEF_OWNER_EMAIL]
-                    params["subject"] = f"[For {email}] 🔥 Your Application Package for {job_title} at {company_name} is Ready"
-                    res = resend.Emails.send(params)
-                    logger.info(f"Package successfully delivered to verified inbox {CHEF_OWNER_EMAIL}: {res}")
-                    return True
-                raise resend_err
+            res = resend.Emails.send(params)
+            logger.info(f"Application package email with {len(attachments)} PDF attachments sent via Resend to {email}: {res}")
+            return True
         except Exception as e:
             logger.warning(
                 f"Resend package dispatch failed ({e}). Attempting Gmail SMTP fallback."
@@ -560,7 +665,7 @@ def send_package_email(
     if is_smtp_configured():
         if send_smtp_email(
             to_email=email,
-            subject=f"Your Application Package for {job_title} at {company_name} is Ready",
+            subject=pkg_subject,
             html_content=html_content,
             attachments=attachments,
         ):
@@ -642,11 +747,25 @@ def send_proxy_application_bundle(
         f"</div></body></html>"
     )
 
+    can_resend_proxy = _has_verified_resend_sender() or email.strip().lower() == CHEF_OWNER_EMAIL
+
+    if is_smtp_configured() and not can_resend_proxy:
+        if send_smtp_email(
+            to_email=email,
+            subject=subject,
+            html_content=html_content,
+            attachments=attachments,
+        ):
+            return True
+
     if is_resend_configured():
         try:
-            resend.api_key = settings.RESEND_API_KEY
+            resend.api_key = settings.RESEND_API_KEY.strip()
+            resend_from = _resend_from_address()
+            if "FLEXIR" in resend_from.upper():
+                resend_from = resend_from.replace("FLEXIR.AI", "Career Package")
             resend.Emails.send({
-                "from": "Career Package <onboarding@resend.dev>",
+                "from": resend_from,
                 "to": [email],
                 "subject": subject,
                 "html": html_content,

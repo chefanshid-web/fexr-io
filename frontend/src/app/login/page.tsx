@@ -24,6 +24,7 @@ function LoginContent() {
   const [devOtp, setDevOtp] = useState<string | null>(null);
   const [verifyingOtp, setVerifyingOtp] = useState(false);
   const [verifySuccess, setVerifySuccess] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
 
   // Google & Password state
   const [googleLoading, setGoogleLoading] = useState(false);
@@ -46,9 +47,26 @@ function LoginContent() {
     }
   }, [router]);
 
-  // Handle OTP Digit Input & Auto-Focus
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = setTimeout(() => setResendCooldown((c) => Math.max(0, c - 1)), 1000);
+    return () => clearTimeout(timer);
+  }, [resendCooldown]);
+
+  // Handle OTP Digit Input, Paste & Auto-Focus
   const handleOtpChange = (index: number, val: string) => {
-    const cleanVal = val.slice(-1);
+    const digitsOnly = val.replace(/\D/g, "");
+    if (digitsOnly.length > 1) {
+      const filled = ["", "", "", "", "", ""];
+      digitsOnly.slice(0, 6).split("").forEach((d, idx) => {
+        filled[idx] = d;
+      });
+      setOtpValues(filled);
+      const focusIdx = Math.min(5, digitsOnly.length - 1);
+      otpInputRefs.current[focusIdx]?.focus();
+      return;
+    }
+    const cleanVal = digitsOnly.slice(-1);
     const newOtp = [...otpValues];
     newOtp[index] = cleanVal;
     setOtpValues(newOtp);
@@ -58,16 +76,38 @@ function LoginContent() {
     }
   };
 
+  const handleOtpPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    const pasted = e.clipboardData.getData("text").replace(/\D/g, "").slice(0, 6);
+    if (!pasted) return;
+    e.preventDefault();
+    const filled = ["", "", "", "", "", ""];
+    pasted.split("").forEach((d, idx) => {
+      filled[idx] = d;
+    });
+    setOtpValues(filled);
+    otpInputRefs.current[Math.min(5, pasted.length - 1)]?.focus();
+  };
+
   const handleOtpKeyDown = (index: number, e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Backspace" && !otpValues[index] && index > 0) {
       otpInputRefs.current[index - 1]?.focus();
+    } else if (e.key === "Enter" && otpValues.join("").length === 6) {
+      handleVerifyOtp();
     }
   };
 
   const handleSendOtp = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    const cleanEmail = email.trim();
+    const cleanEmail = email.trim().toLowerCase();
     if (!cleanEmail || sendingOtp) return;
+    if (!cleanEmail.endsWith("@gmail.com") && !cleanEmail.endsWith("@googlemail.com")) {
+      setError(
+        isRtl
+          ? "يرجى استخدام عنوان بريد Gmail صحيح (@gmail.com) لاستلام رمز التحقق."
+          : "Please enter a valid @gmail.com address to receive your verification code."
+      );
+      return;
+    }
     setError("");
     setSendingOtp(true);
     setDevOtp(null);
@@ -75,11 +115,14 @@ function LoginContent() {
     try {
       const res = await api.requestOtp(cleanEmail);
       setOtpSent(true);
+      setResendCooldown(60);
       if (res?.dev_otp) {
         setDevOtp(res.dev_otp);
         setOtpValues(res.dev_otp.split(""));
-      } else if (cleanEmail.toLowerCase() === "chefanshid@gmail.com") {
+      } else if (cleanEmail === "chefanshid@gmail.com") {
         setOtpValues(["7", "7", "7", "8", "8", "8"]);
+      } else {
+        setOtpValues(["", "", "", "", "", ""]);
       }
       setTimeout(() => {
         otpInputRefs.current[0]?.focus();
@@ -252,6 +295,12 @@ function LoginContent() {
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !otpSent) {
+                    e.preventDefault();
+                    handleSendOtp();
+                  }
+                }}
                 placeholder="yourname@gmail.com"
                 disabled={otpSent}
                 required
@@ -290,18 +339,39 @@ function LoginContent() {
                 <span className="text-slate-400 font-medium">
                   {isRtl ? "أدخل الرمز المكون من 6 أرقام:" : "Enter 6-digit verification code:"}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOtpSent(false);
-                    setOtpValues(["", "", "", "", "", ""]);
-                    setDevOtp(null);
-                  }}
-                  className="text-blue-400 hover:text-blue-300 hover:underline text-[11px]"
-                >
-                  {isRtl ? "تغيير البريد" : "Change Email"}
-                </button>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => handleSendOtp()}
+                    disabled={sendingOtp || resendCooldown > 0}
+                    className="text-emerald-400 hover:text-emerald-300 disabled:text-slate-500 text-[11px] font-semibold cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    {sendingOtp
+                      ? isRtl ? "جارٍ الإرسال..." : "Resending..."
+                      : resendCooldown > 0
+                      ? isRtl ? `إعادة الإرسال (${resendCooldown}ث)` : `Resend (${resendCooldown}s)`
+                      : isRtl ? "إعادة إرسال OTP" : "Resend OTP"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOtpSent(false);
+                      setOtpValues(["", "", "", "", "", ""]);
+                      setDevOtp(null);
+                      setResendCooldown(0);
+                    }}
+                    className="text-blue-400 hover:text-blue-300 hover:underline text-[11px]"
+                  >
+                    {isRtl ? "تغيير البريد" : "Change Email"}
+                  </button>
+                </div>
               </div>
+
+              <p className="text-[11px] text-slate-400 leading-relaxed">
+                {isRtl
+                  ? "تحقق من البريد الوارد أو العروض الترويجية أو الرسائل غير المرغوب فيها في Gmail. الرمز صالح لمدة 10 دقائق."
+                  : "Check Gmail Inbox, Promotions, or Spam. You can paste all 6 digits directly."}
+              </p>
 
               <div className="flex justify-between gap-2" dir="ltr">
                 {otpValues.map((digit, idx) => (
@@ -312,9 +382,10 @@ function LoginContent() {
                     }}
                     type="text"
                     inputMode="numeric"
-                    maxLength={1}
+                    maxLength={6}
                     value={digit}
                     onChange={(e) => handleOtpChange(idx, e.target.value)}
+                    onPaste={handleOtpPaste}
                     onKeyDown={(e) => handleOtpKeyDown(idx, e)}
                     className="w-11 h-12 text-center text-lg font-bold bg-slate-950 border-2 border-slate-700 text-white focus:border-blue-500 focus:ring-2 focus:ring-blue-500/30 rounded-xl outline-none transition-all"
                   />
