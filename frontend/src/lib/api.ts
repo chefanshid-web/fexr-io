@@ -340,13 +340,17 @@ export interface AdminUserUpdatePayload {
 }
 
 export interface AuthResponse {
-  access_token: string;
-  refresh_token?: string;
+  access_token?: string | null;
+  refresh_token?: string | null;
   token_type?: string;
   expires_in_minutes?: number;
   is_admin?: boolean;
   is_super_admin?: boolean;
   role?: string;
+  requires_otp?: boolean;
+  email?: string;
+  message?: string;
+  dev_otp?: string | null;
 }
 
 
@@ -562,8 +566,10 @@ class ApiClient {
 
         if (refreshRes.ok) {
           const data: AuthResponse = await refreshRes.json();
-          this.setToken(data.access_token, data.refresh_token);
-          return data.access_token;
+          if (data.access_token) {
+            this.setToken(data.access_token, data.refresh_token || undefined);
+            return data.access_token;
+          }
         }
       } catch (err) {
         console.error("Automatic session refresh failed:", err);
@@ -658,7 +664,9 @@ class ApiClient {
       method: "POST",
       body: JSON.stringify({ email: email.trim().toLowerCase(), password }),
     });
-    this.setToken(res.access_token, res.refresh_token);
+    if (res.access_token) {
+      this.setToken(res.access_token, res.refresh_token || undefined);
+    }
     return res;
   }
 
@@ -667,7 +675,9 @@ class ApiClient {
       method: "POST",
       body: JSON.stringify({ email: email.trim().toLowerCase(), password }),
     });
-    this.setToken(res.access_token, res.refresh_token);
+    if (res.access_token) {
+      this.setToken(res.access_token, res.refresh_token || undefined);
+    }
     return res;
   }
 
@@ -678,12 +688,21 @@ class ApiClient {
     });
   }
 
-  async verifyOtp(email: string, code: string): Promise<AuthResponse> {
+  async verifyOtp(email: string, code: string, password?: string): Promise<AuthResponse> {
+    const payload: Record<string, string> = {
+      email: email.trim().toLowerCase(),
+      code: code.trim(),
+    };
+    if (password && password.length >= 6) {
+      payload.password = password;
+    }
     const res = await this.request<AuthResponse>("/auth/verify-otp", {
       method: "POST",
-      body: JSON.stringify({ email: email.trim().toLowerCase(), code: code.trim() }),
+      body: JSON.stringify(payload),
     });
-    this.setToken(res.access_token, res.refresh_token);
+    if (res.access_token) {
+      this.setToken(res.access_token, res.refresh_token || undefined);
+    }
     return res;
   }
 
@@ -692,7 +711,9 @@ class ApiClient {
       method: "POST",
       body: JSON.stringify({ token }),
     });
-    this.setToken(res.access_token, res.refresh_token);
+    if (res.access_token) {
+      this.setToken(res.access_token, res.refresh_token || undefined);
+    }
     return res;
   }
 

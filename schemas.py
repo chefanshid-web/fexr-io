@@ -38,6 +38,7 @@ class OTPRequest(BaseModel):
 class OTPVerify(BaseModel):
     email: EmailStr
     code: str = Field(..., min_length=6, max_length=6, description="6-digit verification code")
+    password: Optional[str] = Field(None, min_length=6, description="Initial password when migrating a passwordless account")
 
 
 class OTPResponse(BaseModel):
@@ -51,13 +52,17 @@ class GoogleAuthRequest(BaseModel):
 
 
 class TokenResponse(BaseModel):
-    access_token: str
+    access_token: Optional[str] = None
     refresh_token: Optional[str] = None
     token_type: str = "bearer"
     expires_in_minutes: int
     is_admin: bool = False
     is_super_admin: bool = False
     role: str = "user"
+    requires_otp: bool = False
+    email: Optional[EmailStr] = None
+    message: Optional[str] = None
+    dev_otp: Optional[str] = None
 
 
 class RefreshTokenRequest(BaseModel):

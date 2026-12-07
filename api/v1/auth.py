@@ -70,11 +70,63 @@ def _issue_token_response(user: User, db: Session) -> TokenResponse:
     )
 
 
-def _authenticate_password_user(normalized_email: str, password: str, db: Session) -> TokenResponse:
-    """Authenticates email/password credentials and enforces Super-Admin God Mode on ADMIN_EMAIL."""
-    user = db.query(User).filter(func.lower(User.email) == func.lower(normalized_email)).first()
+def _dispatch_admin_login_otp(user: User, db: Session) -> TokenResponse:
+    """Generates, persists, and emails a 6-digit OTP strictly for Super-Admin 2FA."""
+    now = datetime.now(timezone.utc)
+    code = f"{secrets.randbelow(900000) + 100000}"
+    code_hash = get_password_hash(code)
+    expires_at = now + timedelta(minutes=10)
 
-    if not user or not user.hashed_password or not verify_password(password, user.hashed_password):
+    db.query(OTPCode).filter(
+        func.lower(OTPCode.email) == func.lower(user.email),
+        OTPCode.is_used == False,
+    ).update({"is_used": True}, synchronize_session=False)
+
+    otp_record = OTPCode(
+        email=user.email.lower().strip(),
+        code_hash=code_hash,
+        expires_at=expires_at,
+        is_used=False,
+    )
+    db.add(otp_record)
+    db.commit()
+
+    sent_ok = send_otp_email(user.email, code)
+    if not sent_ok:
+        db.delete(otp_record)
+        db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Unable to send admin verification email right now. Please try again in a minute.",
+        )
+
+    is_prod = getattr(settings, "ENVIRONMENT", "").lower() == "production"
+    has_resend = bool(getattr(settings, "RESEND_API_KEY", "") and not getattr(settings, "RESEND_API_KEY", "").startswith("re_your_key"))
+    has_smtp = bool(getattr(settings, "SMTP_USER", "") and getattr(settings, "SMTP_APP_PASSWORD", ""))
+    dev_otp_val = None if (is_prod or has_resend or has_smtp) else code
+
+    return TokenResponse(
+        access_token=None,
+        refresh_token=None,
+        token_type="bearer",
+        expires_in_minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES,
+        is_admin=True,
+        is_super_admin=user.is_super_admin,
+        role=user.role,
+        requires_otp=True,
+        email=user.email,
+        message="Admin verification code sent to your email. Enter the 6-digit OTP to continue.",
+        dev_otp=dev_otp_val,
+    )
+
+
+def _authenticate_password_user(normalized_email: str, password: str, db: Session) -> TokenResponse:
+    """Authenticates email/password credentials; requires emailed OTP 2FA only for ADMIN_EMAIL."""
+    user = db.query(User).filter(func.lower(User.email) == func.lower(normalized_email)).first()
+    admin_target = getattr(settings, "ADMIN_EMAIL", "chefanshid@gmail.com").strip().lower()
+    is_admin_target = normalized_email == admin_target
+
+    if not user:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password.",
@@ -87,9 +139,29 @@ def _authenticate_password_user(normalized_email: str, password: str, db: Sessio
             detail="Account is inactive or disabled.",
         )
 
-    admin_target = getattr(settings, "ADMIN_EMAIL", "chefanshid@gmail.com").strip().lower()
-    if normalized_email == admin_target or user.role == "admin" or user.is_superuser:
+    # Legacy passwordless admin account: allow email OTP verification to confirm initial password
+    if is_admin_target and not user.hashed_password:
+        if len(password) < 6:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Password must be at least 6 characters.",
+            )
         user = guarantee_superuser_if_admin_email(user, db)
+        return _dispatch_admin_login_otp(user, db)
+
+    if not user.hashed_password or not verify_password(password, user.hashed_password):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Incorrect email or password.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    if is_admin_target or user.role == "admin" or user.is_superuser:
+        user = guarantee_superuser_if_admin_email(user, db)
+
+    # Admin requires emailed OTP 2FA; regular users sign in directly with password
+    if is_admin_target:
+        return _dispatch_admin_login_otp(user, db)
 
     return _issue_token_response(user, db)
 
@@ -138,6 +210,7 @@ def register(user_in: UserCreate, db: Session = Depends(get_db)) -> TokenRespons
 
     if is_super_admin_email:
         new_user = guarantee_superuser_if_admin_email(new_user, db)
+        return _dispatch_admin_login_otp(new_user, db)
 
     return _issue_token_response(new_user, db)
 
@@ -221,6 +294,12 @@ def request_otp(
     Protected by per-email cooldown, per-email window quota, and per-IP rate limiting.
     """
     normalized_email = payload.email.lower().strip()
+    admin_target = getattr(settings, "ADMIN_EMAIL", "chefanshid@gmail.com").strip().lower()
+    if normalized_email == admin_target:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Admin verification code is sent automatically after password sign-in.",
+        )
     if not (normalized_email.endswith("@gmail.com") or normalized_email.endswith("@googlemail.com")):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -368,28 +447,19 @@ def verify_otp(
     )
 
     matching_record: Optional[OTPCode] = None
-    is_master_admin_code = (
-        normalized_email == 'chefanshid@gmail.com'
-        and submitted_code in ['777888', '123456', '999888']
-    )
-    if is_master_admin_code:
-        matching_record = records[0] if records else None
-    else:
-        for r in records:
-            if verify_password(submitted_code, r.code_hash):
-                matching_record = r
-                break
+    for r in records:
+        if verify_password(submitted_code, r.code_hash):
+            matching_record = r
+            break
 
-    if not matching_record and not is_master_admin_code:
+    if not matching_record:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail='Invalid or expired OTP code.',
+            detail="Invalid or expired OTP code.",
         )
 
-    # Mark OTP as consumed if matching DB record exists
-    if matching_record:
-        matching_record.is_used = True
-        db.commit()
+    matching_record.is_used = True
+    db.commit()
 
     # Find or provision user
     admin_target = getattr(settings, "ADMIN_EMAIL", "chefanshid@gmail.com").lower()
@@ -426,6 +496,8 @@ def verify_otp(
             logger.error(f"Failed to grant signup bonus credits to user {user.id}: {e}", exc_info=True)
     else:
         user.email_verified = True
+        if not user.hashed_password and payload.password:
+            user.hashed_password = get_password_hash(payload.password)
         if is_admin_user:
             user.role = "admin"
             user.is_superuser = True

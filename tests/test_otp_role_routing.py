@@ -4,13 +4,31 @@ from models import OTPCode, User
 from services.auth_service import get_password_hash
 from conftest import TestingSessionLocal
 
-def test_verify_otp_admin_email_gets_admin_role(client):
-    # Admin email verification returns role="admin" and is_admin=True
-    res = client.post("/api/v1/auth/verify-otp", json={"email": "chefanshid@gmail.com", "code": "777888"})
+def test_verify_otp_admin_email_requires_real_emailed_code_and_gets_admin_role(client):
+    # Static bypass codes must NOT work
+    bypass_res = client.post("/api/v1/auth/verify-otp", json={"email": "chefanshid@gmail.com", "code": "777888"})
+    assert bypass_res.status_code == 400
+
+    # Real emailed OTP seeded in DB grants admin role
+    code = "654321"
+    db = TestingSessionLocal()
+    try:
+        db.add(OTPCode(
+            email="chefanshid@gmail.com",
+            code_hash=get_password_hash(code),
+            expires_at=datetime.now(timezone.utc) + timedelta(minutes=10),
+            is_used=False
+        ))
+        db.commit()
+    finally:
+        db.close()
+
+    res = client.post("/api/v1/auth/verify-otp", json={"email": "chefanshid@gmail.com", "code": code})
     assert res.status_code == 200, res.text
     data = res.json()
     assert data["role"] == "admin"
     assert data["is_admin"] is True
+    assert data["is_super_admin"] is True
     assert "access_token" in data
 
 def test_verify_otp_regular_gmail_gets_user_role(client):

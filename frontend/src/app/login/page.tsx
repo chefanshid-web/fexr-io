@@ -16,6 +16,14 @@ function LoginContent() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+
+  // Admin-only 2FA Email OTP state
+  const [otpRequired, setOtpRequired] = useState(false);
+  const [otpCode, setOtpCode] = useState("");
+  const [otpNotice, setOtpNotice] = useState("");
+  const [devOtp, setDevOtp] = useState<string | null>(null);
+  const [resendCooldown, setResendCooldown] = useState(0);
+
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(false);
   const [error, setError] = useState("");
@@ -36,9 +44,15 @@ function LoginContent() {
     }
   }, [router]);
 
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = setTimeout(() => setResendCooldown((c) => Math.max(0, c - 1)), 1000);
+    return () => clearTimeout(timer);
+  }, [resendCooldown]);
+
   const isRtl = lang === "AR";
 
-  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+  const handlePasswordSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (loading) return;
 
@@ -69,6 +83,21 @@ function LoginContent() {
         ? await api.register(cleanEmail, password)
         : await api.login(cleanEmail, password);
 
+      if (res?.requires_otp) {
+        setOtpRequired(true);
+        setOtpCode("");
+        setDevOtp(res.dev_otp || null);
+        setResendCooldown(60);
+        setOtpNotice(
+          res.message ||
+            (isRtl
+              ? "تم إرسال رمز التحقق المكون من 6 أرقام إلى بريد المشرف."
+              : "A 6-digit verification code was sent to your admin Gmail inbox.")
+        );
+        setLoading(false);
+        return;
+      }
+
       setSuccess(true);
 
       if (res?.role === "admin" || res?.is_admin) {
@@ -91,6 +120,59 @@ function LoginContent() {
           ? "Could not create account. Please try again."
           : "Incorrect email or password."
       );
+      setLoading(false);
+    }
+  };
+
+  const handleVerifyAdminOtp = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (loading) return;
+
+    const cleanCode = otpCode.replace(/\D/g, "").slice(0, 6);
+    if (cleanCode.length !== 6) {
+      setError(
+        isRtl
+          ? "يرجى إدخال رمز التحقق المكون من 6 أرقام."
+          : "Please enter the 6-digit verification code from your email."
+      );
+      return;
+    }
+
+    setError("");
+    setLoading(true);
+
+    try {
+      const res = await api.verifyOtp(email.trim().toLowerCase(), cleanCode, password);
+      setSuccess(true);
+      if (res?.role === "admin" || res?.is_admin) {
+        router.push("/admin");
+      } else {
+        router.push("/dashboard");
+      }
+    } catch (err) {
+      setSuccess(false);
+      setError(err instanceof Error ? err.message : "Invalid or expired OTP code.");
+      setLoading(false);
+    }
+  };
+
+  const handleResendAdminOtp = async () => {
+    if (loading || resendCooldown > 0) return;
+    setError("");
+    setLoading(true);
+    try {
+      const res = await api.login(email.trim().toLowerCase(), password);
+      setResendCooldown(60);
+      setDevOtp(res.dev_otp || null);
+      setOtpNotice(
+        res.message ||
+          (isRtl
+            ? "تم إرسال رمز تحقق جديد إلى بريد المشرف."
+            : "A new 6-digit verification code was sent to your admin Gmail inbox.")
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not resend verification code.");
+    } finally {
       setLoading(false);
     }
   };
@@ -126,45 +208,46 @@ function LoginContent() {
           </p>
         </div>
 
-        {/* Sign In / Create Account Mode Toggle */}
-        <div
-          role="tablist"
-          aria-label={isRtl ? "وضع المصادقة" : "Authentication mode"}
-          className="grid grid-cols-2 gap-1.5 p-1 bg-slate-950/90 border border-slate-800 rounded-2xl"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={!isSignUp}
-            onClick={() => {
-              setIsSignUp(false);
-              setError("");
-            }}
-            className={`py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-              !isSignUp
-                ? "bg-blue-600 text-white shadow-sm"
-                : "text-slate-400 hover:text-slate-200"
-            }`}
+        {!otpRequired && (
+          <div
+            role="tablist"
+            aria-label={isRtl ? "وضع المصادقة" : "Authentication mode"}
+            className="grid grid-cols-2 gap-1.5 p-1 bg-slate-950/90 border border-slate-800 rounded-2xl"
           >
-            {isRtl ? "تسجيل الدخول" : "Sign In"}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={isSignUp}
-            onClick={() => {
-              setIsSignUp(true);
-              setError("");
-            }}
-            className={`py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-              isSignUp
-                ? "bg-emerald-600 text-white shadow-sm"
-                : "text-slate-400 hover:text-slate-200"
-            }`}
-          >
-            {isRtl ? "إنشاء حساب" : "Create Account"}
-          </button>
-        </div>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={!isSignUp}
+              onClick={() => {
+                setIsSignUp(false);
+                setError("");
+              }}
+              className={`py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                !isSignUp
+                  ? "bg-blue-600 text-white shadow-sm"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              {isRtl ? "تسجيل الدخول" : "Sign In"}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={isSignUp}
+              onClick={() => {
+                setIsSignUp(true);
+                setError("");
+              }}
+              className={`py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                isSignUp
+                  ? "bg-emerald-600 text-white shadow-sm"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              {isRtl ? "إنشاء حساب" : "Create Account"}
+            </button>
+          </div>
+        )}
 
         {error && (
           <div
@@ -176,116 +259,205 @@ function LoginContent() {
               type="button"
               onClick={() => setError("")}
               aria-label="Dismiss error"
-              className="font-bold ml-2 text-rose-400 hover:text-rose-200 cursor-pointer"
+              className="font-bold ms-2 text-rose-400 hover:text-rose-200 cursor-pointer"
             >
               ×
             </button>
           </div>
         )}
 
-        <form onSubmit={handleSubmit} method="post" className="space-y-4">
-          <div>
-            <label
-              htmlFor="email"
-              className="block text-xs font-semibold text-slate-300 mb-1.5"
-            >
-              {isRtl ? "البريد الإلكتروني" : "Email Address"}
-            </label>
-            <input
-              id="email"
-              name="email"
-              type="email"
-              inputMode="email"
-              autoComplete="username"
-              autoCapitalize="none"
-              autoCorrect="off"
-              spellCheck={false}
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="you@example.com"
-              required
-              className="w-full px-3.5 py-2.5 bg-slate-950/80 border border-slate-700 rounded-xl text-sm sm:text-xs text-slate-100 placeholder-slate-500 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 outline-none transition-all"
-            />
-          </div>
-
-          <div>
-            <div className="flex items-center justify-between mb-1.5">
+        {!otpRequired ? (
+          <form onSubmit={handlePasswordSubmit} method="post" className="space-y-4">
+            <div>
               <label
-                htmlFor="password"
-                className="block text-xs font-semibold text-slate-300"
+                htmlFor="email"
+                className="block text-xs font-semibold text-slate-300 mb-1.5"
               >
-                {isRtl ? "كلمة المرور" : "Password"}
+                {isRtl ? "البريد الإلكتروني" : "Email Address"}
               </label>
-              {isSignUp && (
-                <span className="text-[11px] text-slate-400">
-                  {isRtl ? "6 أحرف على الأقل" : "Min. 6 characters"}
-                </span>
-              )}
-            </div>
-            <div className="relative">
               <input
-                id="password"
-                name="password"
-                type={showPassword ? "text" : "password"}
-                autoComplete={isSignUp ? "new-password" : "current-password"}
-                minLength={6}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
+                id="email"
+                name="email"
+                type="email"
+                inputMode="email"
+                autoComplete="username"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@example.com"
                 required
-                className="w-full px-3.5 py-2.5 pe-16 bg-slate-950/80 border border-slate-700 rounded-xl text-sm sm:text-xs text-slate-100 placeholder-slate-500 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 outline-none transition-all"
+                className="w-full px-3.5 py-2.5 bg-slate-950/80 border border-slate-700 rounded-xl text-sm sm:text-xs text-slate-100 placeholder-slate-500 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 outline-none transition-all"
               />
-              <button
-                type="button"
-                onClick={() => setShowPassword((prev) => !prev)}
-                className="absolute inset-y-0 end-2.5 flex items-center text-[11px] font-semibold text-slate-400 hover:text-slate-200 cursor-pointer"
-              >
-                {showPassword
-                  ? isRtl
-                    ? "إخفاء"
-                    : "Hide"
-                  : isRtl
-                  ? "إظهار"
-                  : "Show"}
-              </button>
             </div>
-          </div>
 
-          <button
-            type="submit"
-            disabled={loading || success}
-            className={`w-full py-3 rounded-xl text-xs font-bold text-white shadow-lg transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 ${
-              success
-                ? "bg-emerald-600 hover:bg-emerald-500"
-                : "btn-primary"
-            }`}
-          >
-            {loading ? (
-              <>
-                <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                <span>
-                  {isSignUp
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label
+                  htmlFor="password"
+                  className="block text-xs font-semibold text-slate-300"
+                >
+                  {isRtl ? "كلمة المرور" : "Password"}
+                </label>
+                {isSignUp && (
+                  <span className="text-[11px] text-slate-400">
+                    {isRtl ? "6 أحرف على الأقل" : "Min. 6 characters"}
+                  </span>
+                )}
+              </div>
+              <div className="relative">
+                <input
+                  id="password"
+                  name="password"
+                  type={showPassword ? "text" : "password"}
+                  autoComplete={isSignUp ? "new-password" : "current-password"}
+                  minLength={6}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="••••••••"
+                  required
+                  className="w-full px-3.5 py-2.5 pe-16 bg-slate-950/80 border border-slate-700 rounded-xl text-sm sm:text-xs text-slate-100 placeholder-slate-500 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 outline-none transition-all"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  className="absolute inset-y-0 end-2.5 flex items-center text-[11px] font-semibold text-slate-400 hover:text-slate-200 cursor-pointer"
+                >
+                  {showPassword
                     ? isRtl
-                      ? "جارٍ إنشاء الحساب..."
-                      : "Creating Account..."
+                      ? "إخفاء"
+                      : "Hide"
                     : isRtl
-                    ? "جارٍ تسجيل الدخول..."
-                    : "Signing In..."}
+                    ? "إظهار"
+                    : "Show"}
+                </button>
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading || success}
+              className={`w-full py-3 rounded-xl text-xs font-bold text-white shadow-lg transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 ${
+                success
+                  ? "bg-emerald-600 hover:bg-emerald-500"
+                  : "btn-primary"
+              }`}
+            >
+              {loading ? (
+                <>
+                  <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                  <span>
+                    {isSignUp
+                      ? isRtl
+                        ? "جارٍ إنشاء الحساب..."
+                        : "Creating Account..."
+                      : isRtl
+                      ? "جارٍ تسجيل الدخول..."
+                      : "Signing In..."}
+                  </span>
+                </>
+              ) : success ? (
+                <span>
+                  {isRtl
+                    ? "تم تسجيل الدخول! جارٍ التحويل..."
+                    : "Authenticated & Entering Workspace..."}
                 </span>
-              </>
-            ) : success ? (
-              <span>
-                {isRtl
-                  ? "تم تسجيل الدخول! جارٍ التحويل..."
-                  : "Authenticated & Entering Workspace..."}
-              </span>
-            ) : isSignUp ? (
-              <span>{isRtl ? "إنشاء حساب والبدء" : "Create Account & Continue"}</span>
-            ) : (
-              <span>{isRtl ? "تسجيل الدخول" : "Sign In to Workspace"}</span>
+              ) : isSignUp ? (
+                <span>{isRtl ? "إنشاء حساب والبدء" : "Create Account & Continue"}</span>
+              ) : (
+                <span>{isRtl ? "تسجيل الدخول" : "Sign In to Workspace"}</span>
+              )}
+            </button>
+          </form>
+        ) : (
+          <form onSubmit={handleVerifyAdminOtp} className="space-y-4 animate-in fade-in duration-300">
+            <div className="bg-blue-950/50 border border-blue-800/80 text-blue-200 px-3.5 py-2.5 rounded-xl text-xs leading-relaxed">
+              {otpNotice}
+            </div>
+
+            {devOtp && (
+              <div className="bg-amber-950/50 border border-amber-600/70 text-amber-300 px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center justify-between">
+                <span>
+                  Local Dev OTP:{" "}
+                  <span className="font-mono font-bold tracking-wider text-amber-200">{devOtp}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setOtpCode(devOtp)}
+                  className="text-[11px] bg-amber-800/60 hover:bg-amber-700/60 text-amber-200 px-2 py-0.5 rounded cursor-pointer"
+                >
+                  Auto-Fill
+                </button>
+              </div>
             )}
-          </button>
-        </form>
+
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label
+                  htmlFor="admin-otp"
+                  className="block text-xs font-semibold text-slate-300"
+                >
+                  {isRtl ? "رمز التحقق من البريد (6 أرقام)" : "Admin Email OTP (6 digits)"}
+                </label>
+                <button
+                  type="button"
+                  onClick={handleResendAdminOtp}
+                  disabled={loading || resendCooldown > 0}
+                  className="text-[11px] font-semibold text-emerald-400 hover:text-emerald-300 disabled:text-slate-500 cursor-pointer disabled:cursor-not-allowed"
+                >
+                  {resendCooldown > 0 ? `Resend (${resendCooldown}s)` : "Resend OTP"}
+                </button>
+              </div>
+              <input
+                id="admin-otp"
+                name="otp"
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={6}
+                value={otpCode}
+                onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                placeholder="123456"
+                dir="ltr"
+                required
+                className="w-full px-3.5 py-3 bg-slate-950/80 border border-slate-700 rounded-xl text-center text-lg font-mono font-bold tracking-[0.4em] text-slate-100 placeholder-slate-600 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 outline-none transition-all"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading || success || otpCode.length < 6}
+              className={`w-full py-3 rounded-xl text-xs font-bold text-white shadow-lg transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 ${
+                success ? "bg-emerald-600 hover:bg-emerald-500" : "btn-primary"
+              }`}
+            >
+              {loading ? (
+                <>
+                  <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                  <span>{isRtl ? "جارٍ التحقق..." : "Verifying Admin OTP..."}</span>
+                </>
+              ) : success ? (
+                <span>{isRtl ? "تم التحقق! جارٍ فتح لوحة الإدارة..." : "Verified! Opening Admin Console..."}</span>
+              ) : (
+                <span>{isRtl ? "تحقق ودخول لوحة الإدارة" : "Verify OTP & Enter Admin"}</span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setOtpRequired(false);
+                setOtpCode("");
+                setDevOtp(null);
+                setError("");
+              }}
+              className="w-full text-center text-[11px] text-slate-400 hover:text-slate-200 cursor-pointer"
+            >
+              {isRtl ? "العودة لتسجيل الدخول" : "Back to Sign In"}
+            </button>
+          </form>
+        )}
 
         <div className="flex items-center justify-between text-xs text-slate-400 pt-2 border-t border-slate-800">
           <Link
