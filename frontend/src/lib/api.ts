@@ -648,6 +648,34 @@ class ApiClient {
   }
 
   private refreshPromise: Promise<string | null> | null = null;
+  private slowRequestCount = 0;
+
+  private async fetchWithColdStartMonitor(url: string, options: RequestInit = {}): Promise<Response> {
+    let triggeredSlow = false;
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+
+    if (typeof window !== "undefined") {
+      timerId = setTimeout(() => {
+        triggeredSlow = true;
+        this.slowRequestCount += 1;
+        window.dispatchEvent(new CustomEvent("flexir:cold-start", { detail: { active: true } }));
+      }, 3500);
+    }
+
+    try {
+      return await fetch(url, options);
+    } finally {
+      if (timerId !== null) {
+        clearTimeout(timerId);
+      }
+      if (triggeredSlow && typeof window !== "undefined") {
+        this.slowRequestCount = Math.max(0, this.slowRequestCount - 1);
+        if (this.slowRequestCount === 0) {
+          window.dispatchEvent(new CustomEvent("flexir:cold-start", { detail: { active: false } }));
+        }
+      }
+    }
+  }
 
   public isAuthenticated(): boolean {
     return !!this.getToken();
@@ -703,7 +731,7 @@ class ApiClient {
     const cleanEndpoint = endpoint.startsWith("/") ? endpoint : `/${endpoint}`;
     const targetUrl = `${API_BASE_URL}${cleanEndpoint}`;
 
-    const response = await fetch(targetUrl, {
+    const response = await this.fetchWithColdStartMonitor(targetUrl, {
       ...options,
       headers,
     });
@@ -893,7 +921,7 @@ class ApiClient {
       headers["Authorization"] = `Bearer ${token}`;
     }
 
-    const response = await fetch(`${API_BASE_URL}/intake/parse-cv`, {
+    const response = await this.fetchWithColdStartMonitor(`${API_BASE_URL}/intake/parse-cv`, {
       method: "POST",
       headers,
       body: formData,
@@ -1316,7 +1344,7 @@ async startVoiceSimulator(payload: {
     formData.append("file", file);
     formData.append("country", country);
     formData.append("work_mode", workMode);
-    const res = await fetch(`${API_BASE_URL}/public/instant-match/from-resume`, {
+    const res = await this.fetchWithColdStartMonitor(`${API_BASE_URL}/public/instant-match/from-resume`, {
       method: "POST",
       body: formData,
     });
@@ -1334,7 +1362,7 @@ async startVoiceSimulator(payload: {
     if (token) {
       headers["Authorization"] = `Bearer ${token}`;
     }
-    const res = await fetch(`${API_BASE_URL}/admin/proxy/parse-cv`, {
+    const res = await this.fetchWithColdStartMonitor(`${API_BASE_URL}/admin/proxy/parse-cv`, {
       method: "POST",
       headers,
       body: formData,

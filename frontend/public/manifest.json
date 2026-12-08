@@ -1,0 +1,21 @@
+{
+  "name": "FLEXIR.AI",
+  "short_name": "FLEXIR.AI",
+  "description": "AI Career Co-Pilot for UAE and GCC Job Seekers",
+  "start_url": "/match",
+  "display": "standalone",
+  "theme_color": "#0B1120",
+  "background_color": "#0B1120",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    },
+    {
+      "src": "/icon.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

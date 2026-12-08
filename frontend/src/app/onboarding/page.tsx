@@ -5,6 +5,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, ProfileIntakePayload } from "@/lib/api";
 import Logo from "@/components/Logo";
+import JourneyStepper from "@/components/JourneyStepper";
 
 const GCC_COUNTRIES = [
   { id: "uae", label: "United Arab Emirates 🇦🇪" },
@@ -322,14 +323,16 @@ export default function OnboardingPage() {
   return (
     <div className="min-h-screen bg-gray-50 flex flex-col justify-center items-center py-10 px-4">
       <div className="w-full max-w-2xl space-y-6">
+        <JourneyStepper currentStep={1} variant="light" />
+
         {/* Header Branding & Step Indicator */}
         <div className="text-center space-y-2">
           <div className="flex justify-center mb-1">
             <Logo size="md" />
           </div>
-          <h1 className="text-3xl font-black text-gray-900 tracking-tight">FLEXIR.AI Onboarding</h1>
+          <h1 className="text-3xl font-black text-gray-900 tracking-tight">Career Profile Setup</h1>
           <p className="text-xs text-gray-500">
-            Step {step} of 2: {step === 1 ? "Choose your setup path" : "Profile & Career Credentials"}
+            Step {step} of 2: {step === 1 ? "Upload your CV or enter details manually" : "Verify your target GCC role & details"}
           </p>
 
           <div className="w-48 h-1.5 bg-gray-200 rounded-full mx-auto overflow-hidden">
@@ -385,8 +388,8 @@ export default function OnboardingPage() {
               </div>
 
               <div>
-                <h3 className="text-base font-bold text-gray-900">Upload Existing CV</h3>
-                <p className="text-xs text-gray-500 mt-1">PDF or DOCX format</p>
+                <h3 className="text-base font-bold text-gray-900">Check My CV &amp; Auto-Fill</h3>
+                <p className="text-xs text-gray-500 mt-1">PDF or DOCX format (takes 5 seconds)</p>
               </div>
 
               {extracting ? (
@@ -435,7 +438,7 @@ export default function OnboardingPage() {
                     Target Career Pivot & Role Positioning
                   </h3>
                   <p className="text-[11px] text-blue-700">
-                    Adjust the target role and industry you want FLEXIR.AI to optimize for. Bot 3 & Bot 4 will infer transferable skills to match.
+                    Choose the role and GCC country you want to apply for so we can match live vacancies and calculate your match score accurately.
                   </p>
                 </div>
               </div>

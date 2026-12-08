@@ -1,9 +1,11 @@
 import "./globals.css";
 import GoogleAuthProvider from "@/components/GoogleAuthProvider";
+import GlobalUXWidgets from "@/components/GlobalUXWidgets";
 
 export const metadata = {
   title: "FLEXIR.AI - AI Career Co-Pilot for GCC Candidates",
   description: "ATS optimization, hiring manager intelligence, and tough interview simulation for the GCC market.",
+  manifest: "/manifest.json",
   icons: {
     icon: [
       { url: "/icon.svg", type: "image/svg+xml" },
@@ -14,6 +16,10 @@ export const metadata = {
   },
 };
 
+export const viewport = {
+  themeColor: "#0B1120",
+};
+
 export default function RootLayout({
   children,
 }: {
@@ -22,7 +28,10 @@ export default function RootLayout({
   return (
     <html lang="en">
       <body className="bg-gray-50 min-h-screen text-gray-900 antialiased font-sans">
-        <GoogleAuthProvider>{children}</GoogleAuthProvider>
+        <GoogleAuthProvider>
+          {children}
+          <GlobalUXWidgets />
+        </GoogleAuthProvider>
       </body>
     </html>
   );

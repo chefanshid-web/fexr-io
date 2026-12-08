@@ -4,6 +4,8 @@ import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import Logo from "@/components/Logo";
+import JourneyStepper from "@/components/JourneyStepper";
+import SamplePackModal from "@/components/SamplePackModal";
 import { api, InstantMatchItem, InstantMatchResponse } from "@/lib/api";
 
 const ROLE_PRESETS = [
@@ -78,6 +80,7 @@ export default function InstantMatchPage() {
   const [results, setResults] = useState<InstantMatchResponse | null>(null);
   const [comparisonTab, setComparisonTab] = useState<"flexir" | "ai_slop">("flexir");
   const [referralCode, setReferralCode] = useState<string | null>(null);
+  const [showSamplePack, setShowSamplePack] = useState(false);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -229,7 +232,11 @@ export default function InstantMatchPage() {
         </div>
       </header>
 
-      <main className="max-w-5xl mx-auto px-4 py-10 sm:py-14 space-y-12">
+      <main className="max-w-5xl mx-auto px-4 py-8 sm:py-12 space-y-10">
+        <div className="max-w-3xl mx-auto">
+          <JourneyStepper currentStep={1} variant="dark" />
+        </div>
+
         {/* Zero-Signup Hero Hook */}
         <section className="text-center space-y-5 max-w-3xl mx-auto">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-950/70 border border-blue-800/80 text-blue-300 text-[11px] font-bold tracking-wide">
@@ -246,9 +253,19 @@ export default function InstantMatchPage() {
           </h1>
 
           <p className="text-sm sm:text-base text-slate-400 max-w-2xl mx-auto leading-relaxed">
-            A job post gets 1,000+ applicants. Decision makers still read concise direct notes. Preview matching companies,
-            the hiring manager title to reach, and a humanized pitch in 60 seconds.
+            A job post gets 1,000+ applicants. Decision makers still read concise direct notes. Check your CV match score,
+            verified HR email guidance, and watermark-free tailored pack in 60 seconds.
           </p>
+
+          <div className="flex items-center justify-center gap-3 pt-1">
+            <button
+              type="button"
+              onClick={() => setShowSamplePack(true)}
+              className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-emerald-500/50 text-emerald-300 text-xs font-bold shadow-md cursor-pointer transition-all"
+            >
+              See a Real Sample Pack
+            </button>
+          </div>
         </section>
 
         {/* Zero-Signup Input Card */}
@@ -362,7 +379,7 @@ export default function InstantMatchPage() {
                     onClick={() => fileInputRef.current?.click()}
                     className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-emerald-400 font-bold text-xs cursor-pointer transition-colors"
                   >
-                    Drop your PDF / DOCX resume
+                    Check My CV (PDF / DOCX)
                   </button>
                   <input
                     ref={fileInputRef}
@@ -663,6 +680,13 @@ export default function InstantMatchPage() {
           </div>
         </div>
       </footer>
+
+      <SamplePackModal
+        isOpen={showSamplePack}
+        onClose={() => setShowSamplePack(false)}
+        ctaHref={referralCode ? `/login?ref=${encodeURIComponent(referralCode)}` : "/login"}
+        ctaLabel="Start Free & Claim 1st Pack"
+      />
     </div>
   );
 }

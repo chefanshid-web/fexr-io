@@ -8,6 +8,7 @@ import SimulationChat from "@/components/SimulationChat";
 import PaymentModal from "@/components/PaymentModal";
 import SupportModal from "@/components/SupportModal";
 import Logo from "@/components/Logo";
+import JourneyStepper from "@/components/JourneyStepper";
 import {
   api,
   ApplicationDetail,
@@ -21,6 +22,20 @@ import {
 } from "@/lib/api";
 
 type MainTab = "analyze" | "community" | "analytics";
+
+const GENERATION_PROGRESS_STEPS = [
+  "Scanning UAE job keywords...",
+  "Writing your watermark-free CV & Cover Letter...",
+  "Preparing your Interview Pack & Gmail delivery...",
+];
+
+const POPULAR_UAE_ROLES = [
+  "Sales Executive",
+  "Customer Service",
+  "Hospitality / Barista",
+  "Accountant",
+  "Operations Coordinator",
+];
 
 export default function DashboardPage() {
   const router = useRouter();
@@ -94,6 +109,7 @@ export default function DashboardPage() {
   const [copiedReferral, setCopiedReferral] = useState(false);
   const [updatingStatusId, setUpdatingStatusId] = useState<string | null>(null);
   const [revisingAppId, setRevisingAppId] = useState<string | null>(null);
+  const [genProgressIdx, setGenProgressIdx] = useState(0);
   const [packPreviewTarget, setPackPreviewTarget] = useState<{
     job: HunterJob;
     cardIndex?: number;
@@ -300,6 +316,36 @@ export default function DashboardPage() {
       setSearchingJobs(false);
     }
   };
+
+  const runQuickJobSearch = async (presetRole: string) => {
+    setTargetJobTitle(presetRole);
+    setError("");
+    setSearchingJobs(true);
+    try {
+      const results = await api.searchJobs(
+        presetRole,
+        targetCountry,
+        linkedInSearchId.trim() || undefined,
+        targetCompanyFilter.trim() || undefined
+      );
+      setHunterJobs(results);
+    } catch (err: any) {
+      setError(err instanceof Error ? err.message : "Failed to search jobs.");
+    } finally {
+      setSearchingJobs(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!generatingJobId) {
+      setGenProgressIdx(0);
+      return;
+    }
+    const timer = setInterval(() => {
+      setGenProgressIdx((prev) => (prev + 1) % GENERATION_PROGRESS_STEPS.length);
+    }, 2400);
+    return () => clearInterval(timer);
+  }, [generatingJobId]);
 
   const handleGenerateApplication = async (job: HunterJob, cardIndex?: number) => {
     setError("");
@@ -810,6 +856,16 @@ export default function DashboardPage() {
 
       {/* Main Container */}
       <main className="max-w-6xl mx-auto px-4 py-8 space-y-8 animate-in fade-in duration-300">
+        <JourneyStepper
+          currentStep={
+            applications.some((a) => a.is_unlocked) ||
+            Object.keys(unlockedHunterApps).length > 0
+              ? 3
+              : 2
+          }
+          variant="light"
+        />
+
         {/* Admin Proxy Mode Active Banner */}
         {isAdmin && proxyCandidate && (
           <div className="bg-amber-50 border border-amber-300 rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-amber-950">
@@ -943,14 +999,14 @@ export default function DashboardPage() {
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-xl">🎯</span>
                     <h2 className="text-base font-extrabold text-gray-900 tracking-tight">
-                      Hunter Job Discovery (Bot 6)
+                      Verified GCC Job Search
                     </h2>
                     <span className="bg-blue-100 text-blue-800 text-[10px] px-2.5 py-0.5 rounded-full font-black tracking-wide">
-                      JSEARCH API AGGREGATOR
+                      LIVE VACANCY FEED
                     </span>
                   </div>
                   <p className="text-xs text-gray-500 max-w-2xl leading-relaxed">
-                    Aggregate real-time job vacancies across LinkedIn, Bayt, Indeed, and more. Find live vacancies for free, then generate a tailored ATS CV and STAR package with 1 click.
+                    Browse real-time vacancies with verified company names and source IDs. Pick a match and create your watermark-free CV, Cover Letter &amp; Prep Pack in one click.
                   </p>
                 </div>
 
@@ -1110,15 +1166,39 @@ export default function DashboardPage() {
                 </span>
               </div>
 
+              {generatingJobId && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="bg-blue-50 border border-blue-200 rounded-2xl px-4 py-3 flex items-center gap-3 text-xs font-bold text-blue-900 shadow-2xs"
+                >
+                  <span className="w-4 h-4 border-2 border-blue-600 border-t-transparent rounded-full animate-spin shrink-0" />
+                  <span>{GENERATION_PROGRESS_STEPS[genProgressIdx]}</span>
+                </div>
+              )}
+
               {searchingJobs ? (
                 <div className="text-center py-12 bg-white rounded-3xl border border-gray-200 space-y-3">
                   <div className="w-8 h-8 border-3 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto" />
-                  <p className="text-gray-700 text-xs font-semibold">Hunting live opportunities via JSearch API...</p>
+                  <p className="text-gray-700 text-xs font-semibold">Scanning verified UAE &amp; GCC openings...</p>
                 </div>
               ) : hunterJobs.length === 0 ? (
-                <div className="text-center py-12 bg-white rounded-3xl border border-gray-200 space-y-3">
-                  <span className="text-3xl">🔍</span>
-                  <p className="text-gray-700 text-xs font-semibold">No live vacancies found right now — try broadening your job title or switching GCC country.</p>
+                <div className="text-center py-10 px-4 bg-white rounded-3xl border border-gray-200 space-y-4">
+                  <p className="text-gray-800 text-xs font-bold">
+                    No live vacancies found right now — try broadening your job title or pick a popular UAE role:
+                  </p>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    {POPULAR_UAE_ROLES.map((rolePreset) => (
+                      <button
+                        key={rolePreset}
+                        type="button"
+                        onClick={() => runQuickJobSearch(rolePreset)}
+                        className="px-3.5 py-1.5 rounded-full bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 text-xs font-bold cursor-pointer transition-colors"
+                      >
+                        {rolePreset}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               ) : (
                 <div className="grid grid-cols-1 gap-4">
@@ -1222,8 +1302,8 @@ export default function DashboardPage() {
                               {isCardUnlocked && (
                                 <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
                                   {cardBaselineScore && cardBaselineScore > 0
-                                    ? `ATS Score Jump: ${cardBaselineScore}% → ${cardTailoredScore}%`
-                                    : `Unlocked • ${cardTailoredScore}% ATS Match`}
+                                    ? `Match Score: ${cardBaselineScore}% -> ${cardTailoredScore}%`
+                                    : `Unlocked • ${cardTailoredScore}% Match Score`}
                                 </span>
                               )}
                             </div>
@@ -1446,10 +1526,10 @@ export default function DashboardPage() {
                               {isGenerating ? (
                                 <>
                                   <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                                  <span>Generating Tailored Application...</span>
+                                  <span>{GENERATION_PROGRESS_STEPS[genProgressIdx]}</span>
                                 </>
                               ) : (
-                                <span>Generate Application</span>
+                                <span>Send White-Label Pack</span>
                               )}
                             </button>
                           </div>

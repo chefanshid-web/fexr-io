@@ -5,6 +5,8 @@ import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import Logo from "@/components/Logo";
+import JourneyStepper from "@/components/JourneyStepper";
+import SamplePackModal from "@/components/SamplePackModal";
 import { api } from "@/lib/api";
 
 function LoginContent() {
@@ -28,6 +30,7 @@ function LoginContent() {
   const [success, setSuccess] = useState(false);
   const [error, setError] = useState("");
   const [referralCode, setReferralCode] = useState<string | null>(null);
+  const [showSamplePack, setShowSamplePack] = useState(false);
 
   useEffect(() => {
     const refParam = (searchParams.get("ref") || "").trim().toUpperCase();
@@ -214,9 +217,11 @@ function LoginContent() {
           <p className="text-xs text-slate-400 font-medium">
             {isRtl
               ? "المساعد الذكي لتخطي أنظمة التوظيف وحجز المقابلات في الخليج"
-              : "GCC AI Career Co-Pilot • ATS Optimizer & Interview Simulator"}
+              : "GCC AI Career Co-Pilot • Verified HR Emails & White-Label Packs"}
           </p>
         </div>
+
+        <JourneyStepper currentStep={1} variant="dark" />
 
         {!otpRequired && (
           <div
@@ -475,13 +480,20 @@ function LoginContent() {
           </form>
         )}
 
-        <div className="flex items-center justify-between text-xs text-slate-400 pt-2 border-t border-slate-800">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400 pt-2 border-t border-slate-800">
           <Link
             href="/match"
             className="text-[11px] font-semibold text-blue-400 hover:text-blue-300 hover:underline"
           >
             Preview matches first (60s) &rarr;
           </Link>
+          <button
+            type="button"
+            onClick={() => setShowSamplePack(true)}
+            className="text-[11px] font-bold text-emerald-300 hover:text-emerald-200 underline cursor-pointer"
+          >
+            See a Real Sample Pack
+          </button>
           <span className="text-[11px] text-emerald-400 font-semibold bg-emerald-950/60 border border-emerald-800/80 px-2.5 py-0.5 rounded-full">
             1st Job Application FREE
           </span>
@@ -497,6 +509,13 @@ function LoginContent() {
           </Link>
         </div>
       </div>
+
+      <SamplePackModal
+        isOpen={showSamplePack}
+        onClose={() => setShowSamplePack(false)}
+        ctaHref="/match"
+        ctaLabel="Preview Matches First (60s)"
+      />
     </div>
   );
 }
