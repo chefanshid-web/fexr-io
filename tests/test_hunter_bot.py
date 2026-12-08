@@ -194,3 +194,143 @@ def test_search_jobs_api_endpoint(client, auth_headers):
         assert data[0]["company_name"] == "Jumeirah Group"
         assert data[0]["external_job_id"] == "LI-4091827364"
         assert data[0]["source_board"] == "LinkedIn"
+
+
+def test_search_direct_careers_hidden_gem_and_source_type():
+    """source_type='direct_careers' discovers ATS portal listings tagged 'Direct Company Portal • Hidden Gem'."""
+    clear_jsearch_cache()
+    ddg_ats_html = """
+    <div class="result">
+      <a class="result__a" href="https://boards.greenhouse.io/careem/jobs/409199911">Senior Backend Engineer - Careem</a>
+      <a class="result__snippet">Remote friendly platform role building APIs in Dubai, UAE.</a>
+    </div>
+    <div class="result">
+      <a class="result__a" href="https://jobs.lever.co/tabby/8f92a1c4-0000-4444-aaaa-111122223333">Product Designer - Tabby</a>
+      <a class="result__snippet">Hybrid design system role in Dubai, UAE.</a>
+    </div>
+    """
+    mock_ddg = MagicMock()
+    mock_ddg.status_code = 200
+    mock_ddg.text = ddg_ats_html
+
+    from bots.hunter_bot import search_jobs_for_user
+
+    with patch("httpx.AsyncClient.get", new=AsyncMock(return_value=mock_ddg)):
+        jobs = search_jobs_for_user(
+            target_job_title="Engineer",
+            country="ae",
+            source_type="direct_careers",
+            mask_links=False,
+        )
+
+    assert len(jobs) == 2
+    assert jobs[0]["company_name"] == "Careem"
+    assert jobs[0]["external_job_id"] == "GH-409199911"
+    assert jobs[0]["source_board"] == "Greenhouse"
+    assert jobs[0]["source_badge"] == "Direct Company Portal \u2022 Hidden Gem"
+    assert jobs[0]["work_mode"] == "remote"
+    assert jobs[0]["apply_url"] == "https://boards.greenhouse.io/careem/jobs/409199911"
+
+    assert jobs[1]["company_name"] == "Tabby"
+    assert jobs[1]["external_job_id"] == "LV-8F92A1C4"
+    assert jobs[1]["source_board"] == "Lever"
+    assert jobs[1]["work_mode"] == "hybrid"
+
+
+def test_search_hiring_posts_warm_leads():
+    """source_type='hiring_posts' extracts manager/recruiter LinkedIn posts tagged 'Direct Manager Post • Warm Lead'."""
+    clear_jsearch_cache()
+    ddg_posts_html = """
+    <div class="result">
+      <a class="result__a" href="https://www.linkedin.com/posts/tariq-mansoor_hiring-backend-dubai-activity-7288112233445566">Tariq Al-Mansoor on LinkedIn: We are hiring a Remote Backend Engineer in Dubai</a>
+      <a class="result__snippet">DM me or email directly if you build Python APIs and want remote flexibility in UAE.</a>
+    </div>
+    """
+    mock_ddg = MagicMock()
+    mock_ddg.status_code = 200
+    mock_ddg.text = ddg_posts_html
+
+    from bots.hunter_bot import search_jobs_for_user
+
+    with patch("httpx.AsyncClient.get", new=AsyncMock(return_value=mock_ddg)):
+        posts = search_jobs_for_user(
+            target_job_title="Backend Engineer",
+            country="ae",
+            source_type="hiring_posts",
+            mask_links=True,
+        )
+
+    assert len(posts) == 1
+    assert posts[0]["company_name"] == "Tariq Al-Mansoor"
+    assert posts[0]["external_job_id"] == "LP-7288112233445566"
+    assert posts[0]["source_board"] == "LinkedIn Post"
+    assert posts[0]["source_badge"] == "Direct Manager Post \u2022 Warm Lead"
+    assert posts[0]["work_mode"] == "remote"
+    assert posts[0]["apply_url"].startswith("https://www.linkedin.com/posts/")
+
+
+def test_work_mode_remote_filtering_and_api_params(client, auth_headers):
+    """search_jobs_for_user and GET /api/v1/applications/search filter cleanly by work_mode='remote' and source_type."""
+    from bots.hunter_bot import search_jobs_for_user
+
+    mixed_jobs = [
+        {
+            "job_title": "Cloud Engineer (Remote)",
+            "company_name": "Careem",
+            "job_url": "https://www.linkedin.com/jobs/view/4092001001",
+            "apply_url": "https://www.linkedin.com/jobs/view/4092001001",
+            "job_description": "100% remote GCC engineering role.",
+            "publisher": "LinkedIn",
+            "location": "Dubai, UAE",
+        },
+        {
+            "job_title": "Site Reliability Engineer",
+            "company_name": "Noon",
+            "job_url": "https://www.linkedin.com/jobs/view/4092001002",
+            "apply_url": "https://www.linkedin.com/jobs/view/4092001002",
+            "job_description": "Full-time on-site office collaboration in Dubai HQ.",
+            "publisher": "LinkedIn",
+            "location": "Dubai, UAE",
+        },
+        {
+            "job_title": "Platform Engineer (Hybrid)",
+            "company_name": "Talabat",
+            "job_url": "https://www.linkedin.com/jobs/view/4092001003",
+            "apply_url": "https://www.linkedin.com/jobs/view/4092001003",
+            "job_description": "Hybrid work arrangement 3 days in office.",
+            "publisher": "LinkedIn",
+            "location": "Dubai, UAE",
+        },
+    ]
+
+    remote_only = search_jobs_for_user(
+        target_job_title="Engineer",
+        country="ae",
+        work_mode="remote",
+        mask_links=False,
+        search_fn=lambda **kwargs: mixed_jobs,
+    )
+    assert len(remote_only) == 1
+    assert remote_only[0]["company_name"] == "Careem"
+    assert remote_only[0]["work_mode"] == "remote"
+
+    remote_or_hybrid = search_jobs_for_user(
+        target_job_title="Engineer",
+        country="ae",
+        work_mode="remote_hybrid",
+        mask_links=False,
+        search_fn=lambda **kwargs: mixed_jobs,
+    )
+    assert {j["company_name"] for j in remote_or_hybrid} == {"Careem", "Talabat"}
+
+    with patch("api.v1.applications.search_jobs", return_value=mixed_jobs) as mock_search:
+        resp = client.get(
+            "/api/v1/applications/search?query=Engineer&country=ae&source_type=direct_careers&work_mode=remote",
+            headers=auth_headers,
+        )
+    assert resp.status_code == 200
+    assert mock_search.call_args.kwargs.get("source_type") == "direct_careers"
+    body = resp.json()
+    assert len(body) == 1
+    assert body[0]["company_name"] == "Careem"
+    assert body[0]["work_mode"] == "remote"

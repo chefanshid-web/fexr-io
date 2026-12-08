@@ -10,11 +10,12 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import hashlib
+import inspect
 import logging
 import re
 import time
 from typing import Any, Dict, List, Optional, Tuple
-from urllib.parse import parse_qs, quote_plus, urlencode, urlparse, urlunparse
+from urllib.parse import parse_qs, quote_plus, unquote, urlencode, urlparse, urlunparse
 from bs4 import BeautifulSoup
 import httpx
 
@@ -29,7 +30,7 @@ JSEARCH_API_URL = "https://jsearch.p.rapidapi.com/search"
 GCC_COUNTRIES = ["ae", "sa", "qa", "kw", "bh", "om"]
 
 # 24-Hour Cache for JSearch results: (normalized_query, country_code) -> (timestamp, List[raw_job_dict])
-_JSEARCH_CACHE: Dict[Tuple[str, str], Tuple[float, List[Dict[str, Any]]]] = {}
+_JSEARCH_CACHE: Dict[Tuple[str, ...], Tuple[float, List[Dict[str, Any]]]] = {}
 # Server-side URL registry so masked search cards can resolve their real portal URL upon unlock
 _JOB_URL_REGISTRY: Dict[Tuple[str, str], str] = {}
 CACHE_TTL_SECONDS = 24 * 3600  # 24 hours
@@ -136,6 +137,37 @@ _BLOCKED_COMPANY_SUBSTRINGS = (
     "sample company",
 )
 
+_COUNTRY_CITY_HINTS: Dict[str, str] = {
+    "ae": "Dubai UAE",
+    "sa": "Riyadh Saudi Arabia",
+    "qa": "Doha Qatar",
+    "kw": "Kuwait City Kuwait",
+    "bh": "Manama Bahrain",
+    "om": "Muscat Oman",
+}
+
+_ATS_PORTAL_DOMAINS = (
+    "boards.greenhouse.io",
+    "jobs.lever.co",
+    "apply.workable.com",
+    "jobs.smartrecruiters.com",
+    "bamboohr.com",
+)
+
+
+def detect_work_mode(title: str, description: str, location: str = "") -> str:
+    """Classifies listing work arrangement into 'hybrid', 'remote', or 'onsite'."""
+    haystack = f"{title or ''} {description or ''} {location or ''}".lower()
+    if "hybrid" in haystack:
+        return "hybrid"
+    if any(
+        kw in haystack
+        for kw in ("remote", "work from home", "wfh", "telecommute", "work anywhere")
+    ):
+        return "remote"
+    return "onsite"
+
+
 _COUNTRY_LOCATION_LABELS: Dict[str, str] = {
     "ae": "United Arab Emirates",
     "sa": "Saudi Arabia",
@@ -231,7 +263,20 @@ def extract_source_board_and_id(
             host = ""
 
     if "linkedin.com" in host or "linkedin" in pub_lower:
-        board, prefix = "LinkedIn", "LI"
+        if "/posts/" in url_lower or "/pulse/" in url_lower or "post" in pub_lower:
+            board, prefix = "LinkedIn Post", "LP"
+        else:
+            board, prefix = "LinkedIn", "LI"
+    elif "greenhouse.io" in host or "greenhouse" in pub_lower:
+        board, prefix = "Greenhouse", "GH"
+    elif "lever.co" in host or "lever" in pub_lower:
+        board, prefix = "Lever", "LV"
+    elif "workable.com" in host or "workable" in pub_lower:
+        board, prefix = "Workable", "WK"
+    elif "smartrecruiters.com" in host or "smartrecruiters" in pub_lower:
+        board, prefix = "SmartRecruiters", "SR"
+    elif "bamboohr.com" in host or "bamboohr" in pub_lower:
+        board, prefix = "BambooHR", "BH"
     elif "indeed." in host or "indeed" in pub_lower:
         board, prefix = "Indeed", "IN"
     elif "naukrigulf" in host or "naukrigulf" in pub_lower:
@@ -250,11 +295,36 @@ def extract_source_board_and_id(
 
     # Extract board-specific vacancy ID from URL first, then raw_job_id
     combined = f"{clean_url} {raw_job_id or ''}".strip()
-    if prefix == "LI":
+    if prefix == "LP":
+        m = re.search(r"activity[-:](\d{6,})|posts/[^/?#]*-(\d{6,})|pulse/[^/?#]*-(\d{6,})", combined, flags=re.IGNORECASE)
+        if m:
+            vid = m.group(1) or m.group(2) or m.group(3)
+            return board, f"LP-{vid}"
+    elif prefix == "LI":
         m = re.search(r"(?:/jobs/view/(?:[^/?#\s]*-)?)(\d{3,})|currentJobId=(\d{3,})|jobPosting:(\d{3,})", combined, flags=re.IGNORECASE)
         if m:
             vid = m.group(1) or m.group(2) or m.group(3)
             return board, f"LI-{vid}"
+    elif prefix == "GH":
+        m = re.search(r"/jobs/(\d{4,})", clean_url, flags=re.IGNORECASE)
+        if m:
+            return board, f"GH-{m.group(1)}"
+    elif prefix == "LV":
+        m = re.search(r"jobs\.lever\.co/[^/]+/([a-zA-Z0-9-]{6,})", clean_url, flags=re.IGNORECASE)
+        if m:
+            return board, f"LV-{m.group(1).split('-')[0].upper()}"
+    elif prefix == "WK":
+        m = re.search(r"/j/([a-zA-Z0-9_-]{4,})", clean_url, flags=re.IGNORECASE)
+        if m:
+            return board, f"WK-{m.group(1).upper()}"
+    elif prefix == "SR":
+        m = re.search(r"jobs\.smartrecruiters\.com/[^/]+/([a-zA-Z0-9_-]{5,})", clean_url, flags=re.IGNORECASE)
+        if m:
+            return board, f"SR-{m.group(1)[:12]}"
+    elif prefix == "BH":
+        m = re.search(r"/careers/(\d{2,})", clean_url, flags=re.IGNORECASE)
+        if m:
+            return board, f"BH-{m.group(1)}"
     elif prefix == "IN":
         m = re.search(r"[?&](?:jk|vjk)=([a-zA-Z0-9_-]{4,})", clean_url, flags=re.IGNORECASE)
         if m:
@@ -388,6 +458,220 @@ async def fetch_linkedin_guest_jobs_async(
     return results
 
 
+def _extract_ddg_target_url(raw_href: str) -> str:
+    """Resolves DuckDuckGo /l/?uddg= redirect URLs back into direct HTTPS portal links."""
+    href = (raw_href or "").strip()
+    if not href:
+        return ""
+    if href.startswith("//"):
+        href = f"https:{href}"
+    if "duckduckgo.com/l/" in href:
+        qs = parse_qs(urlparse(href).query)
+        target = (qs.get("uddg") or [""])[0]
+        if target:
+            return unquote(target)
+    return href
+
+
+def _extract_ats_company(url: str) -> str:
+    """Extracts clean company name from direct ATS career portal URLs."""
+    try:
+        parsed = urlparse(url)
+        host = (parsed.netloc or "").lower()
+        parts = [p for p in (parsed.path or "").split("/") if p]
+        slug = ""
+        if any(d in host for d in ("boards.greenhouse.io", "jobs.lever.co", "apply.workable.com", "jobs.smartrecruiters.com")):
+            slug = parts[0] if parts else ""
+        elif "bamboohr.com" in host:
+            slug = host.split(".")[0]
+        if not slug:
+            return ""
+        spaced = re.sub(r"([a-z])([A-Z])", r"\1 \2", slug)
+        cleaned = re.sub(r"[-_]+", " ", spaced).strip()
+        return cleaned.title() if cleaned.islower() else cleaned
+    except Exception:
+        return ""
+
+
+def _infer_source_badge(url: Optional[str], explicit_badge: Optional[str] = None) -> Optional[str]:
+    if explicit_badge:
+        return explicit_badge
+    low = (url or "").lower()
+    if any(dom in low for dom in _ATS_PORTAL_DOMAINS):
+        return "Direct Company Portal • Hidden Gem"
+    if "linkedin.com/posts/" in low or "linkedin.com/pulse/" in low:
+        return "Direct Manager Post • Warm Lead"
+    return None
+
+
+async def fetch_public_xray_links_async(dork_query: str, limit: int = 12) -> List[Dict[str, str]]:
+    """Queries public DuckDuckGo HTML search for direct ATS portals or LinkedIn hiring posts."""
+    q = (dork_query or "").strip()
+    if not q:
+        return []
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+        ),
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    }
+    try:
+        async with httpx.AsyncClient(timeout=12.0, follow_redirects=True) as client:
+            resp = await client.get(
+                "https://html.duckduckgo.com/html/",
+                params={"q": q},
+                headers=headers,
+            )
+            if resp.status_code != 200 or not (resp.text or "").strip():
+                return []
+    except Exception as exc:
+        logger.warning(f"Public X-Ray lookup failed for '{q}': {exc}")
+        return []
+
+    soup = BeautifulSoup(resp.text, "html.parser")
+    items: List[Dict[str, str]] = []
+    for res in soup.select("div.result") or soup.select(".web-result"):
+        link_el = res.select_one("a.result__a") or res.select_one("h2 a")
+        snip_el = res.select_one("a.result__snippet") or res.select_one(".result__snippet")
+        if not link_el:
+            continue
+        href = canonicalize_job_url(_extract_ddg_target_url(link_el.get("href") or ""))
+        title_txt = re.sub(r"\s+", " ", link_el.get_text(" ", strip=True)).strip()
+        snip_txt = re.sub(r"\s+", " ", snip_el.get_text(" ", strip=True) if snip_el else "").strip()
+        if href:
+            items.append({"url": href, "title": title_txt, "snippet": snip_txt})
+        if len(items) >= limit:
+            break
+    return items
+
+
+def search_direct_careers_jobs(
+    query: str,
+    country: str = "ae",
+    mask_links: bool = True,
+    limit: int = 10,
+) -> List[Dict[str, Any]]:
+    """
+    'Hidden Jobs' Direct ATS Career Portal Finder:
+    Targets Greenhouse, Lever, Workable, SmartRecruiters, and BambooHR company boards.
+    """
+    q = (query or "").strip() or "Operations"
+    loc_label = _COUNTRY_LOCATION_LABELS.get((country or "ae").strip().lower(), "United Arab Emirates")
+    dork = (
+        f"(site:boards.greenhouse.io OR site:jobs.lever.co OR site:apply.workable.com "
+        f"OR site:jobs.smartrecruiters.com OR site:bamboohr.com) {q} {loc_label}"
+    )
+
+    raw_links = _run_coro_sync(fetch_public_xray_links_async(dork, limit=limit * 2))
+    fetched_iso = datetime.now(timezone.utc).isoformat()
+    results: List[Dict[str, Any]] = []
+    seen_ids: set[str] = set()
+
+    for entry in raw_links:
+        real_url = entry["url"]
+        if not any(dom in real_url.lower() for dom in _ATS_PORTAL_DOMAINS):
+            continue
+        company = _extract_ats_company(real_url)
+        raw_title = entry["title"]
+        clean_title = re.sub(r"\s*[-|•].*$", "", raw_title).strip() or f"{q} Opportunity"
+        if not is_valid_real_job(company, real_url):
+            continue
+        board, ext_id = extract_source_board_and_id(real_url, "")
+        if ext_id in seen_ids:
+            continue
+        seen_ids.add(ext_id)
+        _register_job_url(company, clean_title, real_url)
+        snippet = entry["snippet"] or f"Direct company ATS opening at {company} in {loc_label}."
+        results.append({
+            "job_title": clean_title,
+            "company_name": company,
+            "job_url": None if mask_links else real_url,
+            "apply_url": None if mask_links else real_url,
+            "real_url": real_url,
+            "external_job_id": ext_id,
+            "source_board": board,
+            "source_badge": "Direct Company Portal • Hidden Gem",
+            "job_description": f"{snippet} Direct ATS portal opening at {company} ({board}).",
+            "publisher": board,
+            "posted_date": "Direct ATS Portal",
+            "location": loc_label,
+            "is_unlocked": not mask_links,
+            "verified_live_at": fetched_iso,
+        })
+        if len(results) >= limit:
+            break
+    return results
+
+
+def search_hiring_posts(
+    query: str,
+    country: str = "ae",
+    mask_links: bool = False,
+    limit: int = 10,
+) -> List[Dict[str, Any]]:
+    """
+    'Warm Hiring Posts' Finder:
+    Surfaces public LinkedIn manager/recruiter hiring posts in the user's GCC market.
+    """
+    q = (query or "").strip() or "Hiring"
+    city_hint = _COUNTRY_CITY_HINTS.get((country or "ae").strip().lower(), "Dubai UAE")
+    dork = f'(site:linkedin.com/posts OR site:linkedin.com/pulse) "hiring" "{q}" {city_hint}'
+
+    raw_links = _run_coro_sync(fetch_public_xray_links_async(dork, limit=limit * 2))
+    fetched_iso = datetime.now(timezone.utc).isoformat()
+    results: List[Dict[str, Any]] = []
+    seen_ids: set[str] = set()
+
+    for entry in raw_links:
+        real_url = entry["url"]
+        low_url = real_url.lower()
+        if "linkedin.com/posts/" not in low_url and "linkedin.com/pulse/" not in low_url:
+            continue
+        raw_title = entry["title"]
+        snippet = entry["snippet"] or ""
+        poster = ""
+        m_on = re.match(r"^([^|:•]+?)\s+on LinkedIn\b", raw_title, flags=re.IGNORECASE)
+        if m_on:
+            poster = m_on.group(1).strip()
+        elif " - " in raw_title:
+            poster = raw_title.split(" - ")[0].strip()
+        elif " | " in raw_title:
+            poster = raw_title.split(" | ")[0].strip()
+        if not poster:
+            m_slug = re.search(r"/posts/([a-zA-Z0-9-]+?)(?:_|-activity)", real_url)
+            if m_slug:
+                poster = m_slug.group(1).replace("-", " ").title()
+
+        if not is_valid_real_job(poster, real_url):
+            continue
+        board, ext_id = extract_source_board_and_id(real_url, "LinkedIn Post")
+        if ext_id in seen_ids:
+            continue
+        seen_ids.add(ext_id)
+        _register_job_url(poster, raw_title, real_url)
+        clean_title = re.sub(r"\s*\|\s*LinkedIn.*$", "", raw_title, flags=re.IGNORECASE).strip() or f"Hiring: {q}"
+        results.append({
+            "job_title": clean_title,
+            "company_name": poster,
+            "job_url": real_url,
+            "apply_url": real_url,
+            "real_url": real_url,
+            "external_job_id": ext_id,
+            "source_board": "LinkedIn Post",
+            "source_badge": "Direct Manager Post • Warm Lead",
+            "job_description": f"{snippet or clean_title} (Warm recruiter/manager post on LinkedIn).",
+            "publisher": "LinkedIn Post",
+            "posted_date": "Warm Hiring Post",
+            "location": city_hint,
+            "is_unlocked": not mask_links,
+            "verified_live_at": fetched_iso,
+        })
+        if len(results) >= limit:
+            break
+    return results
+
+
 def fetch_linkedin_guest_jobs(
     query: str,
     country: str = "ae",
@@ -406,30 +690,36 @@ def search_jobs(
     country: str = "ae",
     is_admin: bool = False,
     mask_links: bool = True,
+    source_type: str = "all",
 ) -> List[Dict[str, Any]]:
     """
-    Search for live jobs across LinkedIn, Bayt, Indeed, etc. via JSearch API (RapidAPI).
+    Search for live jobs across LinkedIn, Bayt, Indeed, Direct ATS Portals, or Warm Hiring Posts.
     Geo-fenced to GCC countries (AE, SA, QA, KW, BH, OM, prioritizing UAE) for users; worldwide for admin.
-    Direct application links masked until unlocked.
+    Direct application links masked until unlocked (except public hiring posts linking straight to the post).
     """
     country_code = (country or "ae").strip().lower()
     if not is_admin:
         if country_code not in GCC_COUNTRIES:
             country_code = "ae"
 
+    src_mode = (source_type or "all").strip().lower()
+    if src_mode not in {"all", "direct_careers", "hiring_posts"}:
+        src_mode = "all"
+
     search_query = (query or "").strip()
     if not search_query:
         search_query = "Jobs in UAE"
 
-    cache_key = (search_query.lower(), country_code.lower())
+    cache_key = (search_query.lower(), country_code.lower(), src_mode)
     now = time.time()
 
     # Check 24-hour cache
     if cache_key in _JSEARCH_CACHE:
         cached_time, cached_items = _JSEARCH_CACHE[cache_key]
         if now - cached_time < CACHE_TTL_SECONDS:
-            logger.info(f"HunterBot cache hit for query='{search_query}', country='{country_code}' (age: {int(now - cached_time)}s).")
-            # Apply link masking dynamically based on current user context
+            logger.info(
+                f"HunterBot cache hit for query='{search_query}', country='{country_code}', source='{src_mode}' (age: {int(now - cached_time)}s)."
+            )
             cached_result = []
             for item in cached_items:
                 real_url = item.get("real_url") or ""
@@ -439,13 +729,16 @@ def search_jobs(
                 ext_id = item.get("external_job_id")
                 if not board or not ext_id:
                     board, ext_id = extract_source_board_and_id(real_url, item.get("publisher", ""))
+                badge = _infer_source_badge(real_url, item.get("source_badge"))
+                link_visible = (not mask_links) or src_mode == "hiring_posts"
                 cached_result.append({
                     "job_title": item["job_title"],
                     "company_name": item["company_name"],
-                    "job_url": None if mask_links else real_url,
-                    "apply_url": None if mask_links else real_url,
+                    "job_url": real_url if link_visible else None,
+                    "apply_url": real_url if link_visible else None,
                     "external_job_id": ext_id,
                     "source_board": board,
+                    "source_badge": badge,
                     "job_description": item["job_description"],
                     "publisher": item["publisher"],
                     "posted_date": item["posted_date"],
@@ -455,6 +748,23 @@ def search_jobs(
                 })
             return cached_result
 
+    if src_mode == "direct_careers":
+        ats_jobs = search_direct_careers_jobs(query=search_query, country=country_code, mask_links=mask_links)
+        if ats_jobs:
+            _JSEARCH_CACHE[cache_key] = (now, ats_jobs)
+            return ats_jobs
+        search_query_for_jsearch = (
+            f"{search_query} site:boards.greenhouse.io OR site:jobs.lever.co "
+            f"OR site:apply.workable.com OR site:jobs.smartrecruiters.com OR site:bamboohr.com"
+        )
+    elif src_mode == "hiring_posts":
+        warm_posts = search_hiring_posts(query=search_query, country=country_code, mask_links=mask_links)
+        if warm_posts:
+            _JSEARCH_CACHE[cache_key] = (now, warm_posts)
+        return warm_posts
+    else:
+        search_query_for_jsearch = search_query
+
     api_key = getattr(settings, "JSEARCH_API_KEY", "")
 
     headers = {
@@ -462,7 +772,7 @@ def search_jobs(
         "X-RapidAPI-Host": "jsearch.p.rapidapi.com",
     }
     params = {
-        "query": search_query,
+        "query": search_query_for_jsearch,
         "page": "1",
         "num_pages": "1",
         "country": country_code,
@@ -500,6 +810,9 @@ def search_jobs(
                 loc = f"{item.get('job_city', '')}, {item.get('job_country', '')}".strip(", ") or "UAE"
 
                 # Store raw item for cache and register URL for post-unlock resolution
+                badge = _infer_source_badge(real_url)
+                if src_mode == "direct_careers" and not badge:
+                    badge = "Direct Company Portal • Hidden Gem"
                 _register_job_url(company, title, real_url)
                 fetched_iso = datetime.now(timezone.utc).isoformat()
                 raw_cache_items.append({
@@ -508,6 +821,7 @@ def search_jobs(
                     "real_url": real_url,
                     "external_job_id": ext_id,
                     "source_board": board,
+                    "source_badge": badge,
                     "job_description": desc,
                     "publisher": pub,
                     "posted_date": str(posted_at)[:10] if str(posted_at).startswith("20") else "Recently Posted",
@@ -522,6 +836,7 @@ def search_jobs(
                     "apply_url": None if mask_links else real_url,
                     "external_job_id": ext_id,
                     "source_board": board,
+                    "source_badge": badge,
                     "job_description": desc,
                     "publisher": pub,
                     "posted_date": str(posted_at)[:10] if str(posted_at).startswith("20") else "Recently Posted",
@@ -540,6 +855,10 @@ def search_jobs(
         )
     except Exception as exc:
         logger.warning(f"JSearch API request exception: {exc}. Checking Apify/Guest live backups.")
+
+    if src_mode != "all":
+        logger.info(f"No live verified {src_mode} vacancies returned for query='{search_query}', country='{country_code}'.")
+        return []
 
     apify_raw = search_apify_jobs(search_query, country_code=country_code)
     if apify_raw:
@@ -720,6 +1039,12 @@ def enrich_expat_job_listing(
         board, ext_id = extract_source_board_and_id(raw_link, str(enriched.get("publisher") or ""))
         enriched["source_board"] = enriched.get("source_board") or board
         enriched["external_job_id"] = enriched.get("external_job_id") or ext_id
+    if not enriched.get("source_badge"):
+        raw_link = enriched.get("real_url") or enriched.get("apply_url") or enriched.get("job_url") or ""
+        badge = _infer_source_badge(raw_link)
+        if badge:
+            enriched["source_badge"] = badge
+    enriched["work_mode"] = detect_work_mode(title, desc, loc)
 
     verified_iso = enriched.get("verified_live_at") or datetime.now(timezone.utc).isoformat()
     enriched["verified_live_at"] = verified_iso
@@ -783,24 +1108,43 @@ def search_jobs_for_user(
     skills: Optional[List[str]] = None,
     nationality: Optional[str] = None,
     visa_status: Optional[str] = None,
+    source_type: str = "all",
+    work_mode: str = "all",
     is_admin: bool = False,
     mask_links: bool = True,
     search_fn: Optional[Any] = None,
 ) -> List[Dict[str, Any]]:
     """
     Executes a role-isolated job search for a candidate or proxy profile.
+    Supports source_type ('all' | 'direct_careers' | 'hiring_posts') and
+    work_mode ('all' | 'onsite' | 'remote_hybrid' | 'remote' | 'hybrid').
     Filters out Emiratisation/Saudization/Nitaqat roles for non-GCC-national expats
     and enriches every listing with Verified Live timestamps, expat eligibility, and rationale.
     """
     isolated_query = build_isolated_search_query(target_job_title=target_job_title, company=company)
     resolved_country = _resolve_gcc_country(country=country, location=location, is_admin=is_admin)
+    src_mode = (source_type or "all").strip().lower()
+    if src_mode not in {"all", "direct_careers", "hiring_posts"}:
+        src_mode = "all"
+    wm_filter = (work_mode or "all").strip().lower()
+
     runner = search_fn or search_jobs
-    raw_jobs = runner(
-        query=isolated_query,
-        country=resolved_country,
-        is_admin=is_admin,
-        mask_links=mask_links,
-    )
+    call_kwargs: Dict[str, Any] = {
+        "query": isolated_query,
+        "country": resolved_country,
+        "is_admin": is_admin,
+        "mask_links": mask_links,
+    }
+    try:
+        sig = inspect.signature(runner)
+        has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+        if has_var_kw or "source_type" in sig.parameters:
+            call_kwargs["source_type"] = src_mode
+    except Exception:
+        if src_mode != "all":
+            call_kwargs["source_type"] = src_mode
+
+    raw_jobs = runner(**call_kwargs)
 
     allow_national_only = is_gcc_national(nationality)
     filtered_jobs: List[Dict[str, Any]] = []
@@ -818,13 +1162,23 @@ def search_jobs_for_user(
             item.get("job_description", ""),
         ):
             continue
-        filtered_jobs.append(
-            enrich_expat_job_listing(
-                item,
-                candidate_role=isolated_query,
-                candidate_skills=skills,
-                visa_status=visa_status,
-                nationality=nationality,
-            )
+
+        enriched = enrich_expat_job_listing(
+            item,
+            candidate_role=isolated_query,
+            candidate_skills=skills,
+            visa_status=visa_status,
+            nationality=nationality,
         )
+        item_wm = enriched.get("work_mode") or "onsite"
+        if wm_filter == "onsite" and item_wm != "onsite":
+            continue
+        if wm_filter == "remote" and item_wm != "remote":
+            continue
+        if wm_filter == "hybrid" and item_wm != "hybrid":
+            continue
+        if wm_filter == "remote_hybrid" and item_wm not in {"remote", "hybrid"}:
+            continue
+
+        filtered_jobs.append(enriched)
     return filtered_jobs

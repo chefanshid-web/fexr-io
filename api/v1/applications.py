@@ -248,6 +248,8 @@ def search_jobs_endpoint(
     country: Optional[str] = None,
     linkedin_id: Optional[str] = None,
     company: Optional[str] = None,
+    source_type: str = "all",
+    work_mode: str = "all",
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> List[HunterJobItem]:
@@ -296,6 +298,8 @@ def search_jobs_endpoint(
         skills=getattr(user_profile, "skills", None) if user_profile else None,
         nationality=getattr(user_profile, "nationality", None) if user_profile else None,
         visa_status=getattr(user_profile, "visa_status", None) if user_profile else None,
+        source_type=source_type,
+        work_mode=work_mode,
         is_admin=is_admin,
         mask_links=True,
         search_fn=search_jobs,

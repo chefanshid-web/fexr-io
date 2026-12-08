@@ -573,6 +573,8 @@ export interface HunterJob {
   apply_url?: string;
   external_job_id?: string | null;
   source_board?: string | null;
+  source_badge?: string | null;
+  work_mode?: string | null;
   job_description: string;
   publisher: string;
   posted_date?: string;
@@ -1284,13 +1286,17 @@ async startVoiceSimulator(payload: {
     query: string,
     country: string = "ae",
     linkedinId?: string,
-    company?: string
+    company?: string,
+    sourceType: string = "all",
+    workMode: string = "all"
   ): Promise<HunterJob[]> {
     const searchParams = new URLSearchParams();
     searchParams.set("query", query);
     searchParams.set("country", country);
     if (linkedinId && linkedinId.trim()) searchParams.set("linkedin_id", linkedinId.trim());
     if (company && company.trim()) searchParams.set("company", company.trim());
+    if (sourceType && sourceType !== "all") searchParams.set("source_type", sourceType);
+    if (workMode && workMode !== "all") searchParams.set("work_mode", workMode);
     return this.request<HunterJob[]>(`/applications/search?${searchParams.toString()}`);
   }
 

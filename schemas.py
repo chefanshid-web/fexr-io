@@ -573,6 +573,8 @@ class HunterJobItem(BaseModel):
     apply_url: Optional[str] = None
     external_job_id: Optional[str] = None
     source_board: Optional[str] = None
+    source_badge: Optional[str] = None
+    work_mode: Optional[str] = "onsite"
     job_description: str
     publisher: str
     posted_date: Optional[str] = "Recently Posted"

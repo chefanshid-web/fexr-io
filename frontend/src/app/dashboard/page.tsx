@@ -101,6 +101,8 @@ export default function DashboardPage() {
   const [linkedInSearchId, setLinkedInSearchId] = useState("");
   const [targetCompanyFilter, setTargetCompanyFilter] = useState("");
   const [targetCountry, setTargetCountry] = useState("ae");
+  const [sourceTypeFilter, setSourceTypeFilter] = useState<"all" | "direct_careers" | "hiring_posts">("all");
+  const [workModeFilter, setWorkModeFilter] = useState<"all" | "onsite" | "remote_hybrid">("all");
   const [hunterJobs, setHunterJobs] = useState<HunterJob[]>([]);
   const [searchingJobs, setSearchingJobs] = useState(false);
   const [generatingJobId, setGeneratingJobId] = useState<string | null>(null);
@@ -186,7 +188,14 @@ export default function DashboardPage() {
         setTargetJobTitle(initialQuery);
         setTargetCountry(savedCountry);
         if (initialLinkedIn) setLinkedInSearchId(initialLinkedIn);
-        api.searchJobs(initialQuery, savedCountry, initialLinkedIn || undefined)
+        api.searchJobs(
+          initialQuery,
+          savedCountry,
+          initialLinkedIn || undefined,
+          undefined,
+          "all",
+          "all"
+        )
           .then((jobs) => setHunterJobs(jobs))
           .catch((err) => console.warn("Hunter jobs load error:", err));
       } catch (err: any) {
@@ -297,17 +306,22 @@ export default function DashboardPage() {
     return matchesQuery && matchesPlatform && matchesLocation;
   });
 
-  const handleSearchJobs = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
+  const executeJobSearch = async (
+    queryOverride?: string,
+    nextSourceType: "all" | "direct_careers" | "hiring_posts" = sourceTypeFilter,
+    nextWorkMode: "all" | "onsite" | "remote_hybrid" = workModeFilter
+  ) => {
     setError("");
     setSearchingJobs(true);
     try {
-      const q = targetJobTitle.trim();
+      const q = (queryOverride !== undefined ? queryOverride : targetJobTitle).trim();
       const results = await api.searchJobs(
         q,
         targetCountry,
         linkedInSearchId.trim() || undefined,
-        targetCompanyFilter.trim() || undefined
+        targetCompanyFilter.trim() || undefined,
+        nextSourceType,
+        nextWorkMode
       );
       setHunterJobs(results);
     } catch (err: any) {
@@ -317,23 +331,14 @@ export default function DashboardPage() {
     }
   };
 
+  const handleSearchJobs = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    await executeJobSearch();
+  };
+
   const runQuickJobSearch = async (presetRole: string) => {
     setTargetJobTitle(presetRole);
-    setError("");
-    setSearchingJobs(true);
-    try {
-      const results = await api.searchJobs(
-        presetRole,
-        targetCountry,
-        linkedInSearchId.trim() || undefined,
-        targetCompanyFilter.trim() || undefined
-      );
-      setHunterJobs(results);
-    } catch (err: any) {
-      setError(err instanceof Error ? err.message : "Failed to search jobs.");
-    } finally {
-      setSearchingJobs(false);
-    }
+    await executeJobSearch(presetRole, sourceTypeFilter, workModeFilter);
   };
 
   useEffect(() => {
@@ -1136,6 +1141,71 @@ export default function DashboardPage() {
                   </button>
                 </div>
               </form>
+
+              {/* Feed Source & Work Mode Discovery Tabs */}
+              <div className="pt-3 border-t border-gray-100 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-[11px] font-bold text-gray-600 uppercase tracking-wider">
+                    Feed Source:
+                  </span>
+                  <div className="inline-flex flex-wrap rounded-xl border border-gray-200 bg-gray-50 p-1 text-xs font-bold gap-1">
+                    {(
+                      [
+                        { id: "all", label: "All Verified Jobs" },
+                        { id: "direct_careers", label: "Hidden Company Portals" },
+                        { id: "hiring_posts", label: "Direct Hiring Posts" },
+                      ] as const
+                    ).map((src) => (
+                      <button
+                        key={src.id}
+                        type="button"
+                        onClick={() => {
+                          setSourceTypeFilter(src.id);
+                          executeJobSearch(undefined, src.id, workModeFilter);
+                        }}
+                        className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
+                          sourceTypeFilter === src.id
+                            ? "bg-slate-900 text-white shadow-2xs"
+                            : "text-gray-600 hover:text-gray-900"
+                        }`}
+                      >
+                        {src.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-[11px] font-bold text-gray-600 uppercase tracking-wider">
+                    Work Mode:
+                  </span>
+                  <div className="inline-flex flex-wrap rounded-xl border border-gray-200 bg-gray-50 p-1 text-xs font-bold gap-1">
+                    {(
+                      [
+                        { id: "all", label: "All Modes" },
+                        { id: "onsite", label: "On-Site" },
+                        { id: "remote_hybrid", label: "Hybrid / Remote" },
+                      ] as const
+                    ).map((wm) => (
+                      <button
+                        key={wm.id}
+                        type="button"
+                        onClick={() => {
+                          setWorkModeFilter(wm.id);
+                          executeJobSearch(undefined, sourceTypeFilter, wm.id);
+                        }}
+                        className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
+                          workModeFilter === wm.id
+                            ? "bg-emerald-600 text-white shadow-2xs"
+                            : "text-gray-600 hover:text-gray-900"
+                        }`}
+                      >
+                        {wm.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
             </div>
 
             {/* 1-Click Launch Toast Notification */}
@@ -1279,6 +1349,22 @@ export default function DashboardPage() {
                               {job.posted_date && (
                                 <span className="text-[11px] text-gray-400 font-medium">
                                   • {job.posted_date}
+                                </span>
+                              )}
+                              {job.source_badge && (
+                                <span
+                                  className={`text-[10px] font-extrabold px-2.5 py-0.5 rounded-full border ${
+                                    job.source_badge.includes("Warm Lead")
+                                      ? "bg-purple-50 text-purple-800 border-purple-200"
+                                      : "bg-indigo-50 text-indigo-800 border-indigo-200"
+                                  }`}
+                                >
+                                  {job.source_badge}
+                                </span>
+                              )}
+                              {job.work_mode && (
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-gray-100 text-gray-700 border border-gray-200 capitalize">
+                                  {job.work_mode}
                                 </span>
                               )}
                               {job.verified_live_label && (
@@ -1513,8 +1599,18 @@ export default function DashboardPage() {
                           </div>
                         ) : (
                           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-gray-100">
-                            <div className="text-[11px] text-gray-500 font-medium">
+                            <div className="text-[11px] text-gray-500 font-medium flex flex-wrap items-center gap-2">
                               <span>Tailored ATS CV + STAR Cover Letter + Interview Pack + Direct Apply Link</span>
+                              {job.source_board === "LinkedIn Post" && (job.apply_url || job.job_url) && (
+                                <a
+                                  href={job.apply_url || job.job_url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="px-2.5 py-1 bg-purple-50 hover:bg-purple-100 text-purple-800 border border-purple-200 rounded-lg font-bold"
+                                >
+                                  View Hiring Post
+                                </a>
+                              )}
                             </div>
 
                             <button
