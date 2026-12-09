@@ -74,7 +74,7 @@ export default function RefundPolicyPage() {
         <section className="space-y-3 bg-slate-900/70 border border-slate-800 rounded-2xl p-6">
           <h2 className="text-lg font-bold text-white">4. How to Request a Refund</h2>
           <p className="text-sm text-slate-300 leading-relaxed">
-            Payments processed via <strong>Paddle</strong> (our Merchant of Record), <strong>Stripe</strong>, or <strong>Tap Payments</strong> can be refunded to the original payment method within 3-5 business days. Send your account email and transaction ID to{" "}
+            Payments processed via <strong>Dodo Payments</strong> (our Merchant of Record), <strong>Stripe</strong>, or <strong>Tap Payments</strong> can be refunded to the original payment method within 3-5 business days. Send your account email and transaction ID to{" "}
             <a href="mailto:chefanshid@gmail.com" className="text-emerald-400 hover:underline">
               chefanshid@gmail.com
             </a>{" "}

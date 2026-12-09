@@ -496,4 +496,229 @@ def test_paddle_webhook_signature_idempotency_and_fulfillment(client, db_session
         assert mock_headbot.call_count == 1
 
 
+def test_dodo_checkout_live_and_sandbox_fallback(client, db_session, test_user, auth_headers):
+    """
+    Verifies Dodo Payments checkout & topup creation:
+      1. Without live Dodo keys -> cleanly returns mock_dodo checkout URL pointing to flexir-ai.pages.dev.
+      2. With DODO_API_KEY + product ID configured -> calls Dodo /checkouts with product_cart, metadata, and return_url.
+    """
+    from config import settings
+
+    with patch.object(settings, "FRONTEND_URL", "https://flexir-ai.pages.dev"), \
+         patch.object(settings, "DODO_API_KEY", ""), \
+         patch.object(settings, "DODO_PRODUCT_TOPUP_25", ""):
+        sandbox_resp = client.post(
+            "/api/v1/payments/topup",
+            headers=auth_headers,
+            json={"tier": "topup_25", "provider": "dodo"},
+        )
+    assert sandbox_resp.status_code == 200
+    assert "https://flexir-ai.pages.dev/dashboard?mock_dodo=" in sandbox_resp.json()["checkout_url"]
+
+    captured = {}
+
+    class FakeDodoResp:
+        status_code = 200
+
+        @staticmethod
+        def json():
+            return {
+                "session_id": "cks_dodo_live_123",
+                "checkout_url": "https://checkout.dodopayments.com/session/cks_dodo_live_123",
+            }
+
+    def fake_dodo_post(url, json=None, headers=None, timeout=10):
+        captured["url"] = url
+        captured["json"] = json
+        captured["headers"] = headers
+        return FakeDodoResp()
+
+    with patch.object(settings, "FRONTEND_URL", "https://flexir-ai.pages.dev"), \
+         patch.object(settings, "DODO_API_KEY", "dodo_live_secret_key"), \
+         patch.object(settings, "DODO_ENVIRONMENT", "test_mode"), \
+         patch.object(settings, "DODO_PRODUCT_BUNDLE", "pdt_bundle_20"), \
+         patch("services.payment_service.requests.post", side_effect=fake_dodo_post):
+        live_resp = client.post(
+            "/api/v1/payments/checkout",
+            headers=auth_headers,
+            json={
+                "plan_type": "starter",
+                "provider": "dodo",
+                "amount": 20,
+                "currency": "AED",
+                "credits": 10,
+                "purchase_tier": "tier_bundle_with_manager_20",
+                "application_id": "22222222-2222-2222-2222-222222222222",
+                "add_manager": True,
+            },
+        )
+    assert live_resp.status_code == 200
+    assert live_resp.json()["checkout_url"] == "https://checkout.dodopayments.com/session/cks_dodo_live_123"
+    assert captured["url"] == "https://test.dodopayments.com/checkouts"
+    assert captured["json"]["product_cart"] == [{"product_id": "pdt_bundle_20", "quantity": 1}]
+    assert captured["json"]["metadata"]["tier"] == "tier_bundle_with_manager_20"
+    assert captured["json"]["metadata"]["application_id"] == "22222222-2222-2222-2222-222222222222"
+    assert captured["json"]["metadata"]["include_manager"] == "true"
+    assert captured["json"]["return_url"].startswith("https://flexir-ai.pages.dev/dashboard?payment=success")
+
+
+def test_dodo_webhook_standard_webhooks_signature_idempotency_and_fulfillment(client, db_session, test_user, auth_headers):
+    """
+    Verifies POST /api/v1/payments/webhook/dodo:
+      - Rejects missing/invalid Standard Webhooks headers (webhook-id, webhook-timestamp, webhook-signature) with HTTP 400.
+      - Verifies whsec_ base64 HMAC-SHA256 signature on payment.succeeded and subscription.active.
+      - Credits topup_25 idempotently AND unlocks target application + Line Manager + HeadBot 5-file bundle once.
+    """
+    import base64
+    import hashlib
+    import hmac
+    import json as py_json
+    from config import settings
+    from enums import ApplicationStatus
+    from models import JobApplication, JobPosting
+
+    raw_key = b"super_secret_dodo_webhook_key_32b"
+    dodo_wh_secret = "whsec_" + base64.b64encode(raw_key).decode("utf-8")
+
+    def sign_dodo(wh_id: str, wh_ts: str, body_bytes: bytes) -> dict:
+        signed = f"{wh_id}.{wh_ts}.".encode("utf-8") + body_bytes
+        digest = base64.b64encode(hmac.new(raw_key, signed, hashlib.sha256).digest()).decode("utf-8")
+        return {
+            "webhook-id": wh_id,
+            "webhook-timestamp": wh_ts,
+            "webhook-signature": f"v1,{digest}",
+        }
+
+    # Case A: Wallet top-up (25 credits) + idempotency
+    initial_vac = test_user.vacancy_credits or 0
+    with patch.object(settings, "DODO_API_KEY", ""):
+        res_topup = client.post(
+            "/api/v1/payments/topup",
+            headers=auth_headers,
+            json={"tier": "topup_25", "provider": "dodo"},
+        )
+    assert res_topup.status_code == 200
+    topup_tx_id = res_topup.json()["transaction_id"]
+
+    topup_event = {
+        "type": "payment.succeeded",
+        "data": {
+            "payment_id": "pay_dodo_001",
+            "status": "succeeded",
+            "metadata": {
+                "transaction_id": topup_tx_id,
+                "user_id": str(test_user.id),
+                "tier": "topup_25",
+            },
+        },
+    }
+    raw_topup = py_json.dumps(topup_event).encode("utf-8")
+    headers_topup = sign_dodo("msg_001", "1733730000", raw_topup)
+
+    with patch.object(settings, "DODO_WEBHOOK_SECRET", dodo_wh_secret):
+        # Missing headers -> 400
+        assert client.post("/api/v1/payments/webhook/dodo", content=raw_topup).status_code == 400
+        # Invalid signature -> 400
+        assert (
+            client.post(
+                "/api/v1/payments/webhook/dodo",
+                content=raw_topup,
+                headers={
+                    "webhook-id": "msg_001",
+                    "webhook-timestamp": "1733730000",
+                    "webhook-signature": "v1,invalidbase64sig==",
+                },
+            ).status_code
+            == 400
+        )
+        # Valid signature -> 200 + +25 credits
+        ok = client.post("/api/v1/payments/webhook/dodo", content=raw_topup, headers=headers_topup)
+        assert ok.status_code == 200
+        db_session.refresh(test_user)
+        assert test_user.vacancy_credits == initial_vac + 25
+
+        # Replay -> 200, no duplicate credits
+        ok2 = client.post("/api/v1/payments/webhook/dodo", content=raw_topup, headers=headers_topup)
+        assert ok2.status_code == 200
+        db_session.refresh(test_user)
+        assert test_user.vacancy_credits == initial_vac + 25
+
+    # Case B: Target application unlock + Line Manager add-on + HeadBot 5-file dispatch via subscription.active/payment.succeeded
+    test_user.free_unlocks_used = 1
+    test_user.vacancy_credits = 0
+    db_session.commit()
+
+    job = JobPosting(
+        user_id=test_user.id,
+        job_title="Director of Engineering",
+        company_name="Noon",
+        description_text="Lead core commerce architecture in Dubai.",
+        source_url="https://boards.greenhouse.io/noon/jobs/777",
+    )
+    db_session.add(job)
+    db_session.commit()
+
+    app = JobApplication(
+        user_id=test_user.id,
+        job_posting_id=job.id,
+        status=ApplicationStatus.PACKAGE_READY,
+        is_unlocked=False,
+        has_manager_addon=False,
+    )
+    db_session.add(app)
+    db_session.commit()
+
+    res_unlock = client.post(
+        f"/api/v1/applications/{app.id}/unlock",
+        headers=auth_headers,
+        json={"add_manager": True, "provider": "dodo"},
+    )
+    assert res_unlock.status_code == 200
+    assert res_unlock.json()["payment_required"] is True
+
+    unlock_tx = (
+        db_session.query(PaymentTransaction)
+        .filter(
+            PaymentTransaction.user_id == test_user.id,
+            PaymentTransaction.provider == PaymentProvider.DODO,
+            PaymentTransaction.status == PaymentStatus.PENDING,
+        )
+        .first()
+    )
+    assert unlock_tx is not None
+
+    unlock_event = {
+        "type": "subscription.active",
+        "data": {
+            "subscription_id": "sub_dodo_001",
+            "checkout_session_id": unlock_tx.provider_transaction_id,
+            "metadata": {
+                "transaction_id": str(unlock_tx.id),
+                "user_id": str(test_user.id),
+                "tier": "tier_bundle_with_manager_20",
+                "application_id": str(app.id),
+                "include_manager": "true",
+            },
+        },
+    }
+    raw_unlock = py_json.dumps(unlock_event).encode("utf-8")
+    headers_unlock = sign_dodo("msg_002", "1733730010", raw_unlock)
+
+    with patch.object(settings, "DODO_WEBHOOK_SECRET", dodo_wh_secret), \
+         patch("bots.head_bot.HeadBot.process_application_ready", return_value=True) as mock_headbot:
+        r_ok = client.post("/api/v1/payments/webhook/dodo", content=raw_unlock, headers=headers_unlock)
+        assert r_ok.status_code == 200
+        assert mock_headbot.call_count == 1
+
+        db_session.refresh(app)
+        assert app.is_unlocked is True
+        assert app.has_manager_addon is True
+
+        # Replay -> idempotent
+        r_dup = client.post("/api/v1/payments/webhook/dodo", content=raw_unlock, headers=headers_unlock)
+        assert r_dup.status_code == 200
+        assert mock_headbot.call_count == 1
+
+
+
 

@@ -271,6 +271,7 @@ export default function DashboardPage() {
     const mockPayment = params.get("mock_payment");
     const mockTap = params.get("mock_tap");
     const mockPaddle = params.get("mock_paddle");
+    const mockDodo = params.get("mock_dodo");
 
     if (paymentState === "success") {
       setAppliedJobToast(
@@ -297,9 +298,9 @@ export default function DashboardPage() {
       return;
     }
 
-    if (mockPayment || mockTap || mockPaddle) {
+    if (mockPayment || mockTap || mockPaddle || mockDodo) {
       setAppliedJobToast(
-        "Sandbox checkout link triggered (live Paddle/Stripe/Tap keys are not yet active on the backend)."
+        "Sandbox checkout link triggered (live Dodo/Stripe/Tap keys are not yet active on the backend)."
       );
       window.history.replaceState({}, "", "/dashboard");
     }

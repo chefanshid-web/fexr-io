@@ -68,6 +68,15 @@ class Settings(BaseSettings):
     PADDLE_PRICE_TOPUP_25: str = ""
     PADDLE_PRICE_TOPUP_50: str = ""
     PADDLE_PRICE_PRO_MONTHLY: str = ""
+    DODO_API_KEY: str = ""
+    DODO_WEBHOOK_SECRET: str = ""
+    DODO_ENVIRONMENT: str = "test_mode"
+    DODO_PRODUCT_SINGLE: str = ""
+    DODO_PRODUCT_BUNDLE: str = ""
+    DODO_PRODUCT_ADDON_MANAGER: str = ""
+    DODO_PRODUCT_TOPUP_25: str = ""
+    DODO_PRODUCT_TOPUP_50: str = ""
+    DODO_PRODUCT_PRO_MONTHLY: str = ""
 
     # AI Models
     GEMINI_API_KEY: str = "AIzaSy_mock_gemini_key_fexr"

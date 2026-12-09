@@ -193,3 +193,39 @@ async def paddle_webhook(
         logger.exception(f"Unexpected error processing Paddle webhook: {exc}")
         return Response(content="Internal error", status_code=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+
+@router.post("/webhook/dodo", include_in_schema=False)
+async def dodo_webhook(
+    request: Request,
+    webhook_id: Optional[str] = Header(None, alias="webhook-id"),
+    webhook_timestamp: Optional[str] = Header(None, alias="webhook-timestamp"),
+    webhook_signature: Optional[str] = Header(None, alias="webhook-signature"),
+    db: Session = Depends(get_db),
+) -> Response:
+    """
+    Dodo Payments webhook listener.
+    Requires Standard Webhooks headers (webhook-id, webhook-timestamp, webhook-signature)
+    verified via HMAC-SHA256 against DODO_WEBHOOK_SECRET.
+    """
+    if not webhook_id or not webhook_timestamp or not webhook_signature:
+        logger.warning("Dodo webhook received without required Standard Webhooks headers.")
+        return Response(content="Missing signature headers", status_code=status.HTTP_400_BAD_REQUEST)
+
+    raw_body = await request.body()
+    gateway = PaymentGateway(db)
+
+    try:
+        success = gateway.handle_webhook(
+            provider=PaymentProvider.DODO,
+            raw_body=raw_body,
+            signature=webhook_signature,
+            headers=dict(request.headers),
+        )
+        if not success:
+            return Response(content="Signature or payload invalid", status_code=status.HTTP_400_BAD_REQUEST)
+        return Response(content="Webhook processed", status_code=status.HTTP_200_OK)
+
+    except Exception as exc:
+        logger.exception(f"Unexpected error processing Dodo webhook: {exc}")
+        return Response(content="Internal error", status_code=status.HTTP_500_INTERNAL_SERVER_ERROR)
+

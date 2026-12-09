@@ -10,6 +10,7 @@ Supports:
 
 from __future__ import annotations
 
+import base64
 import hmac
 import hashlib
 import json
@@ -218,7 +219,9 @@ class PaymentGateway:
         self.db.commit()
         self.db.refresh(tx)
 
-        if provider == PaymentProvider.PADDLE:
+        if provider == PaymentProvider.DODO:
+            checkout_url = self._create_dodo_checkout(user, tx)
+        elif provider == PaymentProvider.PADDLE:
             checkout_url = self._create_paddle_transaction(user, tx)
         elif provider == PaymentProvider.STRIPE:
             checkout_url = self._create_stripe_session(
@@ -422,6 +425,77 @@ class PaymentGateway:
         self.db.commit()
         return f"{frontend_base}/dashboard?mock_paddle={tx.id}"
 
+    @staticmethod
+    def _resolve_dodo_product_id(purchase_tier: Optional[str]) -> str:
+        """Maps internal tier identifier to configured Dodo Payments Product ID."""
+        tier_map = {
+            "tier_single_unlock_10": settings.DODO_PRODUCT_SINGLE,
+            "tier_vacancy_1": settings.DODO_PRODUCT_SINGLE,
+            "tier_bundle_with_manager_20": settings.DODO_PRODUCT_BUNDLE,
+            "tier_manager_addon_10": settings.DODO_PRODUCT_ADDON_MANAGER,
+            "tier_contact_1": settings.DODO_PRODUCT_ADDON_MANAGER,
+            "topup_25": settings.DODO_PRODUCT_TOPUP_25,
+            "tier_wallet_topup_25": settings.DODO_PRODUCT_TOPUP_25,
+            "tier_vacancy_5": settings.DODO_PRODUCT_TOPUP_25,
+            "topup_50": settings.DODO_PRODUCT_TOPUP_50,
+            "tier_wallet_topup_50": settings.DODO_PRODUCT_TOPUP_50,
+            "tier_vacancy_10": settings.DODO_PRODUCT_TOPUP_50,
+            "tier_unlimited": settings.DODO_PRODUCT_PRO_MONTHLY,
+        }
+        return (tier_map.get(purchase_tier or "", "") or "").strip()
+
+    def _create_dodo_checkout(self, user: User, tx: PaymentTransaction) -> str:
+        """Creates a Dodo Payments Merchant-of-Record Checkout Session and returns hosted checkout URL."""
+        frontend_base = self._resolve_frontend_base()
+        pending_ctx = tx.raw_payload if isinstance(tx.raw_payload, dict) else {}
+        dodo_key = (settings.DODO_API_KEY or "").strip()
+        product_id = self._resolve_dodo_product_id(tx.purchase_tier)
+        is_live = (settings.DODO_ENVIRONMENT or "").strip().lower() == "live_mode"
+        api_url = (
+            "https://live.dodopayments.com/checkouts"
+            if is_live
+            else "https://test.dodopayments.com/checkouts"
+        )
+
+        if dodo_key and not dodo_key.startswith(("dodo_mock", "mock_")) and product_id:
+            headers = {
+                "Authorization": f"Bearer {dodo_key}",
+                "Content-Type": "application/json",
+            }
+            payload = {
+                "product_cart": [{"product_id": product_id, "quantity": 1}],
+                "customer": {"email": user.email},
+                "metadata": {
+                    "transaction_id": str(tx.id),
+                    "user_id": str(user.id),
+                    "tier": tx.purchase_tier or "",
+                    "application_id": str(pending_ctx.get("pending_application_id") or ""),
+                    "include_manager": str(bool(pending_ctx.get("add_manager"))).lower(),
+                },
+                "return_url": f"{frontend_base}/dashboard?payment=success&tx={tx.id}",
+            }
+            try:
+                resp = requests.post(api_url, json=payload, headers=headers, timeout=10)
+                if resp.status_code in (200, 201):
+                    data = resp.json()
+                    tx_data = data.get("data") if isinstance(data.get("data"), dict) else data
+                    if isinstance(tx_data, dict):
+                        sess_id = tx_data.get("session_id") or tx_data.get("id")
+                        if sess_id:
+                            tx.provider_transaction_id = sess_id
+                            self.db.commit()
+                        checkout_url = tx_data.get("checkout_url") or tx_data.get("url")
+                        return checkout_url or f"{frontend_base}/dashboard?payment=success&tx={tx.id}"
+                else:
+                    logger.warning(f"Dodo checkout creation returned HTTP {resp.status_code}: {resp.text[:250]}")
+            except Exception as exc:
+                logger.exception(f"Dodo Payments API request failed: {exc}")
+
+        # Clean sandbox/mock fallback when live Dodo API key or product ID is unset
+        tx.provider_transaction_id = f"dodo_mock_{uuid.uuid4().hex[:8]}"
+        self.db.commit()
+        return f"{frontend_base}/dashboard?mock_dodo={tx.id}"
+
     def handle_webhook(
         self,
         provider: PaymentProvider,
@@ -430,13 +504,83 @@ class PaymentGateway:
         headers: Optional[dict[str, Any]] = None,
     ) -> bool:
         """Dispatches provider-specific webhook verification and processes credit grants."""
-        if provider == PaymentProvider.PADDLE:
+        if provider == PaymentProvider.DODO:
+            return self._handle_dodo_webhook(raw_body, headers or {})
+        elif provider == PaymentProvider.PADDLE:
             return self._handle_paddle_webhook(raw_body, signature, headers or {})
         elif provider == PaymentProvider.STRIPE:
             return self._handle_stripe_webhook(raw_body, signature)
         elif provider == PaymentProvider.TAP:
             return self._handle_tap_webhook(raw_body, headers or {})
         return False
+
+    @staticmethod
+    def _verify_dodo_signature(raw_body: bytes, headers: dict[str, Any]) -> bool:
+        """Verifies Standard Webhooks HMAC-SHA256 signature (webhook-id, webhook-timestamp, webhook-signature)."""
+        secret = (settings.DODO_WEBHOOK_SECRET or "").strip()
+        if not secret:
+            return False
+
+        lower_headers = {str(k).lower(): str(v) for k, v in (headers or {}).items()}
+        wh_id = (lower_headers.get("webhook-id") or "").strip()
+        wh_ts = (lower_headers.get("webhook-timestamp") or "").strip()
+        wh_sig = (lower_headers.get("webhook-signature") or "").strip()
+        if not wh_id or not wh_ts or not wh_sig:
+            return False
+
+        raw_secret = secret[6:] if secret.startswith("whsec_") else secret
+        try:
+            key_bytes = base64.b64decode(raw_secret) if secret.startswith("whsec_") else raw_secret.encode("utf-8")
+        except Exception:
+            return False
+
+        signed_payload = f"{wh_id}.{wh_ts}.".encode("utf-8") + raw_body
+        expected_b64 = base64.b64encode(hmac.new(key_bytes, signed_payload, hashlib.sha256).digest()).decode("utf-8")
+
+        for token in wh_sig.split():
+            sig_part = token.split(",", 1)[1].strip() if "," in token else token.strip()
+            if hmac.compare_digest(sig_part, expected_b64):
+                return True
+        return False
+
+    def _handle_dodo_webhook(self, raw_body: bytes, headers: dict[str, Any]) -> bool:
+        """Verifies Standard Webhooks signature and fulfills Dodo payment.succeeded / subscription.active events idempotently."""
+        if not self._verify_dodo_signature(raw_body, headers):
+            logger.warning("Dodo webhook signature verification failed.")
+            return False
+
+        try:
+            event = json.loads(raw_body.decode("utf-8"))
+        except Exception:
+            return False
+
+        if not isinstance(event, dict):
+            return False
+
+        event_type = (event.get("type") or event.get("event_type") or "").strip().lower()
+        if event_type in ("payment.succeeded", "subscription.active"):
+            data_obj = event.get("data") or {}
+            if not isinstance(data_obj, dict):
+                return False
+            provider_tx_id = (
+                data_obj.get("checkout_session_id")
+                or data_obj.get("payment_id")
+                or data_obj.get("subscription_id")
+                or data_obj.get("id")
+            )
+            meta = data_obj.get("metadata") if isinstance(data_obj.get("metadata"), dict) else {}
+            fallback_tx_id = meta.get("transaction_id")
+            user_id_str = meta.get("user_id")
+            if not provider_tx_id and not fallback_tx_id:
+                return False
+            return self._fulfill_payment(
+                provider_tx_id=provider_tx_id,
+                user_id_str=user_id_str,
+                payload=data_obj,
+                fallback_tx_id=fallback_tx_id,
+            )
+
+        return True
 
     @staticmethod
     def _verify_paddle_signature(raw_body: bytes, signature: Optional[str]) -> bool:

@@ -14,7 +14,8 @@ class PlanType(str, Enum):
 
 
 class PaymentProvider(str, Enum):
-    PADDLE = "paddle"                # Merchant of Record: Cards, Apple Pay, Google Pay
+    DODO = "dodo"                    # Dodo Payments: Merchant of Record (Cards, Apple Pay, Google Pay)
+    PADDLE = "paddle"                # Historical enum entry preserved for DB compatibility
     STRIPE = "stripe"                # Global credit/debit cards
     TAP = "tap"                      # GCC: Mada, KNET, Benefit, Apple Pay
 
