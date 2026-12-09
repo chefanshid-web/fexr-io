@@ -65,6 +65,7 @@ app = FastAPI(
 # CORS Configuration
 origins = [
     "https://frontend-opal-tau-20.vercel.app",
+    "https://flexir-ai.pages.dev",
     "http://localhost:3000",
     "http://localhost:5173",
     "http://127.0.0.1:3000",
@@ -76,7 +77,7 @@ origins = list({o.rstrip("/") for o in origins if o})
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
-    allow_origin_regex=r"^https:\/\/.*\.vercel\.app$",
+    allow_origin_regex=r"^https:\/\/.*\.(vercel\.app|pages\.dev)$",
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"],
     allow_headers=["*"],
@@ -92,7 +93,7 @@ async def http_exception_handler(request: Request, exc: HTTPException):
         content={"detail": exc.detail},
         headers=exc.headers,
     )
-    if origin and (origin in origins or origin.endswith(".vercel.app")):
+    if origin and (origin in origins or origin.endswith((".vercel.app", ".pages.dev"))):
         response.headers["Access-Control-Allow-Origin"] = origin
         response.headers["Access-Control-Allow-Credentials"] = "true"
         response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD"
@@ -108,7 +109,7 @@ async def global_exception_handler(request: Request, exc: Exception):
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         content={"detail": "An internal server error occurred. Please try again later."},
     )
-    if origin and (origin in origins or origin.endswith(".vercel.app")):
+    if origin and (origin in origins or origin.endswith((".vercel.app", ".pages.dev"))):
         response.headers["Access-Control-Allow-Origin"] = origin
         response.headers["Access-Control-Allow-Credentials"] = "true"
         response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD"
