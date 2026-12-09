@@ -12,7 +12,7 @@ const rawApiUrl = (process.env.NEXT_PUBLIC_API_URL || "https://fexr-io.onrender.
 export const API_BASE_URL = rawApiUrl.endsWith("/api/v1") ? rawApiUrl : `${rawApiUrl}/api/v1`;
 
 export type PlanType = "free" | "starter" | "pro_monthly";
-export type PaymentProvider = "stripe" | "tap";
+export type PaymentProvider = "paddle" | "stripe" | "tap";
 
 export interface UserResponse {
   id: string;
@@ -320,12 +320,12 @@ export interface ApplicationUnlockResponse {
 
 export interface TopUpPayload {
   tier: string;
-  provider?: PaymentProvider | "stripe" | "tap";
+  provider?: PaymentProvider | "paddle" | "stripe" | "tap";
 }
 
 export interface CheckoutPayload {
   plan_type: PlanType | "starter" | "pro_monthly";
-  provider: PaymentProvider | "stripe" | "tap";
+  provider: PaymentProvider | "paddle" | "stripe" | "tap";
   amount: number;
   currency: string;
   credits: number;
@@ -451,7 +451,7 @@ export interface DiscoveryGeneratePayload {
   publisher?: string | null;
   location?: string | null;
   add_manager?: boolean;
-  provider?: "stripe" | "tap";
+  provider?: "paddle" | "stripe" | "tap";
   language?: "en" | "ar" | "bilingual";
   delivery_email?: string | null;
   candidate_override?: CandidateOverridePayload | null;
@@ -1252,7 +1252,7 @@ class ApiClient {
 
   async unlockApplication(
     applicationId: string,
-    payload: { add_manager?: boolean; provider?: "stripe" | "tap" } = {}
+    payload: { add_manager?: boolean; provider?: "paddle" | "stripe" | "tap" } = {}
   ): Promise<ApplicationUnlockResponse> {
     return this.request<ApplicationUnlockResponse>(`/applications/${applicationId}/unlock`, {
       method: "POST",

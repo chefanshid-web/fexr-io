@@ -160,3 +160,36 @@ async def tap_webhook(
         logger.exception(f"Unexpected error processing Tap webhook: {exc}")
         return Response(content="Internal error", status_code=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+
+@router.post("/webhook/paddle", include_in_schema=False)
+async def paddle_webhook(
+    request: Request,
+    paddle_signature: Optional[str] = Header(None, alias="Paddle-Signature"),
+    db: Session = Depends(get_db),
+) -> Response:
+    """
+    Paddle Billing webhook listener.
+    Requires Paddle-Signature (ts=...;h1=...) verified via HMAC-SHA256 against PADDLE_WEBHOOK_SECRET.
+    """
+    if not paddle_signature:
+        logger.warning("Paddle webhook received without Paddle-Signature header.")
+        return Response(content="Missing signature header", status_code=status.HTTP_400_BAD_REQUEST)
+
+    raw_body = await request.body()
+    gateway = PaymentGateway(db)
+
+    try:
+        success = gateway.handle_webhook(
+            provider=PaymentProvider.PADDLE,
+            raw_body=raw_body,
+            signature=paddle_signature,
+            headers=dict(request.headers),
+        )
+        if not success:
+            return Response(content="Signature or payload invalid", status_code=status.HTTP_400_BAD_REQUEST)
+        return Response(content="Webhook processed", status_code=status.HTTP_200_OK)
+
+    except Exception as exc:
+        logger.exception(f"Unexpected error processing Paddle webhook: {exc}")
+        return Response(content="Internal error", status_code=status.HTTP_500_INTERNAL_SERVER_ERROR)
+

@@ -270,6 +270,7 @@ export default function DashboardPage() {
     const paymentState = params.get("payment");
     const mockPayment = params.get("mock_payment");
     const mockTap = params.get("mock_tap");
+    const mockPaddle = params.get("mock_paddle");
 
     if (paymentState === "success") {
       setAppliedJobToast(
@@ -296,9 +297,9 @@ export default function DashboardPage() {
       return;
     }
 
-    if (mockPayment || mockTap) {
+    if (mockPayment || mockTap || mockPaddle) {
       setAppliedJobToast(
-        "Sandbox checkout link triggered (live Stripe/Tap keys are not yet active on the backend)."
+        "Sandbox checkout link triggered (live Paddle/Stripe/Tap keys are not yet active on the backend)."
       );
       window.history.replaceState({}, "", "/dashboard");
     }

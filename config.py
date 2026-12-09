@@ -59,6 +59,15 @@ class Settings(BaseSettings):
     STRIPE_WEBHOOK_SECRET: str = "whsec_mock_stripe_secret"
     TAP_API_KEY: str = "sk_test_mock_tap_key"
     TAP_WEBHOOK_SECRET: str = "mock_tap_webhook_secret"
+    PADDLE_API_KEY: str = ""
+    PADDLE_WEBHOOK_SECRET: str = ""
+    PADDLE_ENVIRONMENT: str = "sandbox"
+    PADDLE_PRICE_SINGLE: str = ""
+    PADDLE_PRICE_BUNDLE: str = ""
+    PADDLE_PRICE_ADDON_MANAGER: str = ""
+    PADDLE_PRICE_TOPUP_25: str = ""
+    PADDLE_PRICE_TOPUP_50: str = ""
+    PADDLE_PRICE_PRO_MONTHLY: str = ""
 
     # AI Models
     GEMINI_API_KEY: str = "AIzaSy_mock_gemini_key_fexr"

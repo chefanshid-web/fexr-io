@@ -19,6 +19,9 @@ export default function PrivacyPage() {
             <Link href="/terms" className="text-slate-300 hover:text-white transition-colors">
               Terms of Service
             </Link>
+            <Link href="/refund" className="text-slate-300 hover:text-white transition-colors">
+              Refund Policy
+            </Link>
             <Link
               href="/login"
               className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white transition-colors"
@@ -68,7 +71,7 @@ export default function PrivacyPage() {
         <section className="space-y-3 bg-slate-900/70 border border-slate-800 rounded-2xl p-6">
           <h2 className="text-lg font-bold text-white">3. Payments &amp; Security</h2>
           <p className="text-sm text-slate-300 leading-relaxed">
-            Paid credit packages and subscriptions are processed by <strong>Stripe</strong> and <strong>Tap Payments</strong> (GCC Mada, KNET, Benefit, Apple Pay, and cards). FLEXIR.AI never stores raw credit or debit card numbers on its servers. All traffic is protected via HTTPS/TLS and signed JWT session tokens.
+            Paid credit packages and subscriptions are processed by <strong>Paddle</strong> (Merchant of Record), <strong>Stripe</strong>, and <strong>Tap Payments</strong> (GCC Mada, KNET, Benefit, Apple Pay, Google Pay, and cards). FLEXIR.AI never stores raw credit or debit card numbers on its servers. All traffic is protected via HTTPS/TLS and signed JWT session tokens.
           </p>
         </section>
 
@@ -100,6 +103,9 @@ export default function PrivacyPage() {
             </Link>
             <Link href="/terms" className="hover:text-slate-300 transition-colors">
               Terms of Service
+            </Link>
+            <Link href="/refund" className="hover:text-slate-300 transition-colors">
+              Refund Policy
             </Link>
           </div>
         </div>

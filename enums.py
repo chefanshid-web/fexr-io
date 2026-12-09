@@ -14,6 +14,7 @@ class PlanType(str, Enum):
 
 
 class PaymentProvider(str, Enum):
+    PADDLE = "paddle"                # Merchant of Record: Cards, Apple Pay, Google Pay
     STRIPE = "stripe"                # Global credit/debit cards
     TAP = "tap"                      # GCC: Mada, KNET, Benefit, Apple Pay
 

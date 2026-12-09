@@ -19,6 +19,9 @@ export default function TermsPage() {
             <Link href="/privacy" className="text-slate-300 hover:text-white transition-colors">
               Privacy Policy
             </Link>
+            <Link href="/refund" className="text-slate-300 hover:text-white transition-colors">
+              Refund Policy
+            </Link>
             <Link
               href="/login"
               className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white transition-colors"
@@ -57,7 +60,11 @@ export default function TermsPage() {
         <section className="space-y-3 bg-slate-900/70 border border-slate-800 rounded-2xl p-6">
           <h2 className="text-lg font-bold text-white">3. Credits, Pricing &amp; Refunds</h2>
           <p className="text-sm text-slate-300 leading-relaxed">
-            New accounts receive 1 complimentary job application unlock. Additional unlocks, wallet top-ups, and monthly subscriptions are billed in AED via Stripe or Tap Payments (plus applicable payment gateway processing fees displayed before checkout). Verified bounced-contact unlock disputes submitted through the Support &amp; Dispute Ticket modal are eligible for automatic credit restoration.
+            New accounts receive 1 complimentary job application unlock (0 AED). Subsequent Single Unlocks (10 AED), Bundle + UAE Line Manager Add-On (20 AED), Wallet Top-Ups (25 AED / 50 AED), and Pro Unlimited Monthly plans (99 AED/mo) are billed via <strong>Paddle</strong> (Merchant of Record), <strong>Stripe</strong>, or <strong>Tap Payments</strong> (+ 1.50 AED gateway fee where applicable). Purchases are protected by our 7-day refund policy; see our{" "}
+            <Link href="/refund" className="text-blue-400 hover:underline">
+              Refund &amp; Cancellation Policy
+            </Link>
+            .
           </p>
         </section>
 
@@ -85,6 +92,9 @@ export default function TermsPage() {
             </Link>
             <Link href="/terms" className="text-slate-300 font-semibold">
               Terms of Service
+            </Link>
+            <Link href="/refund" className="hover:text-slate-300 transition-colors">
+              Refund Policy
             </Link>
           </div>
         </div>

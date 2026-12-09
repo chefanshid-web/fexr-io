@@ -274,3 +274,226 @@ def test_tap_webhook_signature_and_auto_unlock_with_headbot_dispatch(client, db_
         assert mock_headbot.call_count == 1
 
 
+def test_paddle_checkout_live_and_sandbox_fallback(client, db_session, test_user, auth_headers):
+    """
+    Verifies Paddle checkout & topup creation:
+      1. Without live Paddle keys -> cleanly returns mock_paddle checkout URL pointing to flexir-ai.pages.dev.
+      2. With PADDLE_API_KEY + price ID configured -> calls Paddle /transactions with custom_data and returns hosted URL.
+    """
+    from config import settings
+
+    with patch.object(settings, "FRONTEND_URL", "https://flexir-ai.pages.dev"), \
+         patch.object(settings, "PADDLE_API_KEY", ""), \
+         patch.object(settings, "PADDLE_PRICE_TOPUP_25", ""):
+        sandbox_resp = client.post(
+            "/api/v1/payments/topup",
+            headers=auth_headers,
+            json={"tier": "topup_25", "provider": "paddle"},
+        )
+    assert sandbox_resp.status_code == 200
+    assert "https://flexir-ai.pages.dev/dashboard?mock_paddle=" in sandbox_resp.json()["checkout_url"]
+
+    captured = {}
+
+    class FakePaddleResp:
+        status_code = 201
+
+        @staticmethod
+        def json():
+            return {
+                "data": {
+                    "id": "txn_01livepaddle123",
+                    "checkout": {"url": "https://sandbox-checkout.paddle.com/txn_01livepaddle123"},
+                }
+            }
+
+    def fake_paddle_post(url, json=None, headers=None, timeout=10):
+        captured["url"] = url
+        captured["json"] = json
+        captured["headers"] = headers
+        return FakePaddleResp()
+
+    with patch.object(settings, "FRONTEND_URL", "https://flexir-ai.pages.dev"), \
+         patch.object(settings, "PADDLE_API_KEY", "pdl_live_secret_key"), \
+         patch.object(settings, "PADDLE_ENVIRONMENT", "sandbox"), \
+         patch.object(settings, "PADDLE_PRICE_BUNDLE", "pri_bundle_20"), \
+         patch("services.payment_service.requests.post", side_effect=fake_paddle_post):
+        live_resp = client.post(
+            "/api/v1/payments/checkout",
+            headers=auth_headers,
+            json={
+                "plan_type": "starter",
+                "provider": "paddle",
+                "amount": 20,
+                "currency": "AED",
+                "credits": 10,
+                "purchase_tier": "tier_bundle_with_manager_20",
+                "application_id": "11111111-1111-1111-1111-111111111111",
+                "add_manager": True,
+            },
+        )
+    assert live_resp.status_code == 200
+    assert live_resp.json()["checkout_url"] == "https://sandbox-checkout.paddle.com/txn_01livepaddle123"
+    assert captured["url"] == "https://sandbox-api.paddle.com/transactions"
+    assert captured["json"]["items"] == [{"price_id": "pri_bundle_20", "quantity": 1}]
+    assert captured["json"]["custom_data"]["tier"] == "tier_bundle_with_manager_20"
+    assert captured["json"]["custom_data"]["application_id"] == "11111111-1111-1111-1111-111111111111"
+    assert captured["json"]["custom_data"]["include_manager"] is True
+
+
+def test_paddle_webhook_signature_idempotency_and_fulfillment(client, db_session, test_user, auth_headers):
+    """
+    Verifies POST /api/v1/payments/webhook/paddle:
+      - Rejects missing/invalid Paddle-Signature with HTTP 400.
+      - Verifies ts=...;h1=... HMAC-SHA256 signature on transaction.completed.
+      - Credits topup_25 idempotently AND unlocks target application + Line Manager + HeadBot 5-file bundle once.
+    """
+    import hashlib
+    import hmac
+    import json as py_json
+    from config import settings
+    from enums import ApplicationStatus
+    from models import JobApplication, JobPosting
+
+    # Case A: Wallet top-up (25 credits) + idempotency
+    initial_vac = test_user.vacancy_credits or 0
+    with patch.object(settings, "PADDLE_API_KEY", ""):
+        res_topup = client.post(
+            "/api/v1/payments/topup",
+            headers=auth_headers,
+            json={"tier": "topup_25", "provider": "paddle"},
+        )
+    assert res_topup.status_code == 200
+    topup_tx_id = res_topup.json()["transaction_id"]
+
+    paddle_wh_secret = "pdl_ntfset_test_secret_abc123"
+    ts = "1733720000"
+    topup_event = {
+        "event_type": "transaction.completed",
+        "data": {
+            "id": "txn_paddle_topup_001",
+            "status": "completed",
+            "custom_data": {
+                "transaction_id": topup_tx_id,
+                "user_id": str(test_user.id),
+                "tier": "topup_25",
+            },
+        },
+    }
+    raw_topup = py_json.dumps(topup_event).encode("utf-8")
+    valid_h1 = hmac.new(paddle_wh_secret.encode("utf-8"), f"{ts}:".encode("utf-8") + raw_topup, hashlib.sha256).hexdigest()
+
+    with patch.object(settings, "PADDLE_WEBHOOK_SECRET", paddle_wh_secret):
+        # Missing signature -> 400
+        assert client.post("/api/v1/payments/webhook/paddle", content=raw_topup).status_code == 400
+        # Invalid signature -> 400
+        assert (
+            client.post(
+                "/api/v1/payments/webhook/paddle",
+                content=raw_topup,
+                headers={"Paddle-Signature": f"ts={ts};h1=deadbeef"},
+            ).status_code
+            == 400
+        )
+        # Valid signature -> 200 + +25 credits
+        ok = client.post(
+            "/api/v1/payments/webhook/paddle",
+            content=raw_topup,
+            headers={"Paddle-Signature": f"ts={ts};h1={valid_h1}"},
+        )
+        assert ok.status_code == 200
+        db_session.refresh(test_user)
+        assert test_user.vacancy_credits == initial_vac + 25
+
+        # Replay -> 200, no duplicate credits
+        ok2 = client.post(
+            "/api/v1/payments/webhook/paddle",
+            content=raw_topup,
+            headers={"Paddle-Signature": f"ts={ts};h1={valid_h1}"},
+        )
+        assert ok2.status_code == 200
+        db_session.refresh(test_user)
+        assert test_user.vacancy_credits == initial_vac + 25
+
+    # Case B: Target application unlock + Line Manager add-on + HeadBot 5-file dispatch
+    test_user.free_unlocks_used = 1
+    test_user.vacancy_credits = 0
+    db_session.commit()
+
+    job = JobPosting(
+        user_id=test_user.id,
+        job_title="Head of Growth",
+        company_name="Talabat",
+        description_text="Scale marketplace growth across GCC.",
+        source_url="https://boards.greenhouse.io/talabat/jobs/999",
+    )
+    db_session.add(job)
+    db_session.commit()
+
+    app = JobApplication(
+        user_id=test_user.id,
+        job_posting_id=job.id,
+        status=ApplicationStatus.PACKAGE_READY,
+        is_unlocked=False,
+        has_manager_addon=False,
+    )
+    db_session.add(app)
+    db_session.commit()
+
+    res_unlock = client.post(
+        f"/api/v1/applications/{app.id}/unlock",
+        headers=auth_headers,
+        json={"add_manager": True, "provider": "paddle"},
+    )
+    assert res_unlock.status_code == 200
+    assert res_unlock.json()["payment_required"] is True
+
+    unlock_tx = (
+        db_session.query(PaymentTransaction)
+        .filter(PaymentTransaction.user_id == test_user.id, PaymentTransaction.provider == PaymentProvider.PADDLE, PaymentTransaction.status == PaymentStatus.PENDING)
+        .first()
+    )
+    assert unlock_tx is not None
+
+    unlock_event = {
+        "event_type": "transaction.completed",
+        "data": {
+            "id": unlock_tx.provider_transaction_id,
+            "status": "completed",
+            "custom_data": {
+                "transaction_id": str(unlock_tx.id),
+                "user_id": str(test_user.id),
+                "tier": "tier_bundle_with_manager_20",
+                "application_id": str(app.id),
+                "include_manager": True,
+            },
+        },
+    }
+    raw_unlock = py_json.dumps(unlock_event).encode("utf-8")
+    unlock_h1 = hmac.new(paddle_wh_secret.encode("utf-8"), f"{ts}:".encode("utf-8") + raw_unlock, hashlib.sha256).hexdigest()
+
+    with patch.object(settings, "PADDLE_WEBHOOK_SECRET", paddle_wh_secret), \
+         patch("bots.head_bot.HeadBot.process_application_ready", return_value=True) as mock_headbot:
+        r_ok = client.post(
+            "/api/v1/payments/webhook/paddle",
+            content=raw_unlock,
+            headers={"Paddle-Signature": f"ts={ts};h1={unlock_h1}"},
+        )
+        assert r_ok.status_code == 200
+        assert mock_headbot.call_count == 1
+
+        db_session.refresh(app)
+        assert app.is_unlocked is True
+        assert app.has_manager_addon is True
+
+        # Replay -> idempotent
+        r_dup = client.post(
+            "/api/v1/payments/webhook/paddle",
+            content=raw_unlock,
+            headers={"Paddle-Signature": f"ts={ts};h1={unlock_h1}"},
+        )
+        assert r_dup.status_code == 200
+        assert mock_headbot.call_count == 1
+
+
+

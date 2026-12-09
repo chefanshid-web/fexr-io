@@ -686,6 +686,9 @@ export default function InstantMatchPage() {
             <Link href="/terms" className="hover:text-slate-300 transition-colors">
               Terms of Service
             </Link>
+            <Link href="/refund" className="hover:text-slate-300 transition-colors">
+              Refund Policy
+            </Link>
           </div>
         </div>
       </footer>

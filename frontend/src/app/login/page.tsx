@@ -499,7 +499,7 @@ function LoginContent() {
           </span>
         </div>
 
-        <div className="flex items-center justify-center gap-4 text-[11px] text-slate-500 pt-1">
+        <div className="flex flex-wrap items-center justify-center gap-3 text-[11px] text-slate-500 pt-1">
           <Link href="/tools" className="hover:text-slate-300 transition-colors">
             UAE Tools
           </Link>
@@ -510,6 +510,10 @@ function LoginContent() {
           <span>•</span>
           <Link href="/terms" className="hover:text-slate-300 transition-colors">
             Terms of Service
+          </Link>
+          <span>•</span>
+          <Link href="/refund" className="hover:text-slate-300 transition-colors">
+            Refund Policy
           </Link>
         </div>
       </div>

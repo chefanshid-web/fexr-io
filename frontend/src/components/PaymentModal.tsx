@@ -264,6 +264,21 @@ export default function PaymentModal({
         {/* Payment Buttons */}
         <div className="space-y-2.5 pt-1">
           <button
+            onClick={() => handleCheckout("paddle")}
+            disabled={loadingProvider !== null}
+            className="w-full py-3 px-4 bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-400 text-white rounded-xl text-xs font-bold shadow-md hover:scale-[1.01] active:scale-[0.99] transition-all flex items-center justify-center gap-2 cursor-pointer"
+          >
+            {loadingProvider === "paddle" ? (
+              <>
+                <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                <span>Connecting to Paddle Checkout...</span>
+              </>
+            ) : (
+              <span>Pay {totalWithFee} AED with Card / Apple Pay / Google Pay (Paddle)</span>
+            )}
+          </button>
+
+          <button
             onClick={() => handleCheckout("stripe")}
             disabled={loadingProvider !== null}
             className="w-full py-3 px-4 bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white rounded-xl text-xs font-bold shadow-md hover:scale-[1.01] active:scale-[0.99] transition-all flex items-center justify-center gap-2 cursor-pointer"

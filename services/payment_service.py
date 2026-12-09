@@ -218,7 +218,9 @@ class PaymentGateway:
         self.db.commit()
         self.db.refresh(tx)
 
-        if provider == PaymentProvider.STRIPE:
+        if provider == PaymentProvider.PADDLE:
+            checkout_url = self._create_paddle_transaction(user, tx)
+        elif provider == PaymentProvider.STRIPE:
             checkout_url = self._create_stripe_session(
                 user, tx, base_amount=amount, fee_amount=fee_to_charge, currency=currency
             )
@@ -353,6 +355,73 @@ class PaymentGateway:
         self.db.commit()
         return f"{frontend_base}/dashboard?mock_tap={tx.id}"
 
+    @staticmethod
+    def _resolve_paddle_price_id(purchase_tier: Optional[str]) -> str:
+        """Maps internal tier identifier to configured Paddle Price ID."""
+        tier_map = {
+            "tier_single_unlock_10": settings.PADDLE_PRICE_SINGLE,
+            "tier_vacancy_1": settings.PADDLE_PRICE_SINGLE,
+            "tier_bundle_with_manager_20": settings.PADDLE_PRICE_BUNDLE,
+            "tier_manager_addon_10": settings.PADDLE_PRICE_ADDON_MANAGER,
+            "tier_contact_1": settings.PADDLE_PRICE_ADDON_MANAGER,
+            "topup_25": settings.PADDLE_PRICE_TOPUP_25,
+            "tier_wallet_topup_25": settings.PADDLE_PRICE_TOPUP_25,
+            "tier_vacancy_5": settings.PADDLE_PRICE_TOPUP_25,
+            "topup_50": settings.PADDLE_PRICE_TOPUP_50,
+            "tier_wallet_topup_50": settings.PADDLE_PRICE_TOPUP_50,
+            "tier_vacancy_10": settings.PADDLE_PRICE_TOPUP_50,
+            "tier_unlimited": settings.PADDLE_PRICE_PRO_MONTHLY,
+        }
+        return (tier_map.get(purchase_tier or "", "") or "").strip()
+
+    def _create_paddle_transaction(self, user: User, tx: PaymentTransaction) -> str:
+        """Creates a Paddle Billing Merchant-of-Record transaction and returns checkout URL."""
+        frontend_base = self._resolve_frontend_base()
+        pending_ctx = tx.raw_payload if isinstance(tx.raw_payload, dict) else {}
+        paddle_key = (settings.PADDLE_API_KEY or "").strip()
+        price_id = self._resolve_paddle_price_id(tx.purchase_tier)
+        is_prod = (settings.PADDLE_ENVIRONMENT or "").strip().lower() == "production"
+        api_url = "https://api.paddle.com/transactions" if is_prod else "https://sandbox-api.paddle.com/transactions"
+
+        if paddle_key and not paddle_key.startswith("pdl_mock") and price_id:
+            headers = {
+                "Authorization": f"Bearer {paddle_key}",
+                "Content-Type": "application/json",
+            }
+            payload = {
+                "items": [{"price_id": price_id, "quantity": 1}],
+                "collection_mode": "automatic",
+                "custom_data": {
+                    "transaction_id": str(tx.id),
+                    "user_id": str(user.id),
+                    "tier": tx.purchase_tier or "",
+                    "application_id": str(pending_ctx.get("pending_application_id") or ""),
+                    "include_manager": bool(pending_ctx.get("add_manager")),
+                },
+                "checkout": {
+                    "url": f"{frontend_base}/dashboard?payment=success&tx={tx.id}"
+                },
+            }
+            try:
+                resp = requests.post(api_url, json=payload, headers=headers, timeout=10)
+                if resp.status_code in (200, 201):
+                    data = resp.json()
+                    tx_data = data.get("data") if isinstance(data.get("data"), dict) else data
+                    if isinstance(tx_data, dict):
+                        tx.provider_transaction_id = tx_data.get("id")
+                        self.db.commit()
+                        checkout_url = (tx_data.get("checkout") or {}).get("url")
+                        return checkout_url or f"{frontend_base}/dashboard?payment=success&tx={tx.id}"
+                else:
+                    logger.warning(f"Paddle transaction creation returned HTTP {resp.status_code}: {resp.text[:250]}")
+            except Exception as exc:
+                logger.exception(f"Paddle API request failed: {exc}")
+
+        # Clean sandbox/mock fallback when live Paddle API key or price ID is unset
+        tx.provider_transaction_id = f"txn_paddle_mock_{uuid.uuid4().hex[:8]}"
+        self.db.commit()
+        return f"{frontend_base}/dashboard?mock_paddle={tx.id}"
+
     def handle_webhook(
         self,
         provider: PaymentProvider,
@@ -361,11 +430,77 @@ class PaymentGateway:
         headers: Optional[dict[str, Any]] = None,
     ) -> bool:
         """Dispatches provider-specific webhook verification and processes credit grants."""
-        if provider == PaymentProvider.STRIPE:
+        if provider == PaymentProvider.PADDLE:
+            return self._handle_paddle_webhook(raw_body, signature, headers or {})
+        elif provider == PaymentProvider.STRIPE:
             return self._handle_stripe_webhook(raw_body, signature)
         elif provider == PaymentProvider.TAP:
             return self._handle_tap_webhook(raw_body, headers or {})
         return False
+
+    @staticmethod
+    def _verify_paddle_signature(raw_body: bytes, signature: Optional[str]) -> bool:
+        """Verifies Paddle-Signature (ts=...;h1=...) HMAC-SHA256 against PADDLE_WEBHOOK_SECRET."""
+        secret = (settings.PADDLE_WEBHOOK_SECRET or "").strip()
+        if not secret or not signature:
+            return False
+
+        ts_val = ""
+        h1_vals: list[str] = []
+        for part in str(signature).split(";"):
+            part = part.strip()
+            if "=" not in part:
+                continue
+            k, v = part.split("=", 1)
+            k = k.strip().lower()
+            v = v.strip()
+            if k == "ts":
+                ts_val = v
+            elif k == "h1":
+                h1_vals.append(v)
+
+        if not ts_val or not h1_vals:
+            return False
+
+        signed_payload = f"{ts_val}:".encode("utf-8") + raw_body
+        expected_sig = hmac.new(secret.encode("utf-8"), signed_payload, hashlib.sha256).hexdigest()
+        return any(hmac.compare_digest(cand.lower(), expected_sig.lower()) for cand in h1_vals)
+
+    def _handle_paddle_webhook(
+        self, raw_body: bytes, signature: Optional[str], headers: dict[str, Any]
+    ) -> bool:
+        """Verifies Paddle-Signature and fulfills transaction.completed events idempotently."""
+        lower_headers = {str(k).lower(): str(v) for k, v in (headers or {}).items()}
+        sig_header = signature or lower_headers.get("paddle-signature")
+        if not self._verify_paddle_signature(raw_body, sig_header):
+            logger.warning("Paddle webhook signature verification failed.")
+            return False
+
+        try:
+            event = json.loads(raw_body.decode("utf-8"))
+        except Exception:
+            return False
+
+        if not isinstance(event, dict):
+            return False
+
+        event_type = event.get("event_type") or event.get("type")
+        if event_type == "transaction.completed":
+            tx_obj = event.get("data") or {}
+            if not isinstance(tx_obj, dict) or not tx_obj.get("id"):
+                return False
+            provider_tx_id = tx_obj.get("id")
+            custom_data = tx_obj.get("custom_data") if isinstance(tx_obj.get("custom_data"), dict) else {}
+            fallback_tx_id = custom_data.get("transaction_id")
+            user_id_str = custom_data.get("user_id")
+            return self._fulfill_payment(
+                provider_tx_id=provider_tx_id,
+                user_id_str=user_id_str,
+                payload=tx_obj,
+                fallback_tx_id=fallback_tx_id,
+            )
+
+        return True
 
     def _handle_stripe_webhook(self, raw_body: bytes, signature: Optional[str]) -> bool:
         """Verifies raw bytes and event signature, grants credits idempotently."""
@@ -495,7 +630,13 @@ class PaymentGateway:
             return False
 
         pending_ctx = dict(tx.raw_payload) if isinstance(tx.raw_payload, dict) else {}
-        payload_meta = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+        payload_meta = (
+            payload.get("custom_data")
+            if isinstance(payload.get("custom_data"), dict)
+            else payload.get("metadata")
+            if isinstance(payload.get("metadata"), dict)
+            else {}
+        )
         app_id_str = (
             pending_ctx.get("pending_application_id")
             or payload_meta.get("application_id")
@@ -504,6 +645,7 @@ class PaymentGateway:
         wants_manager = bool(
             pending_ctx.get("add_manager")
             or str(payload_meta.get("add_manager", "")).lower() == "true"
+            or str(payload_meta.get("include_manager", "")).lower() == "true"
             or tx.purchase_tier in ("tier_bundle_with_manager_20", "tier_manager_addon_10", "tier_contact_1")
         )
 
