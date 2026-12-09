@@ -1391,6 +1391,8 @@ def unlock_application_bundle(
                     credits=0,
                     currency="AED",
                     purchase_tier="tier_manager_addon_10",
+                    application_id=str(application.id),
+                    add_manager=True,
                 )
                 db.commit()
                 return ApplicationUnlockResponse(
@@ -1503,6 +1505,8 @@ def unlock_application_bundle(
         credits=10,
         currency="AED",
         purchase_tier=tier_key,
+        application_id=str(application.id),
+        add_manager=bool(payload.add_manager),
     )
 
     return ApplicationUnlockResponse(

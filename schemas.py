@@ -513,6 +513,8 @@ class CheckoutRequest(BaseModel):
     currency: str = Field("AED", min_length=3, max_length=3, description="Currency code (AED, USD, SAR, etc.)")
     credits: int = Field(0, ge=0, description="Credits to grant if package purchase")
     purchase_tier: Optional[str] = Field(None, description="Tier identifier (e.g. tier_vacancy_1, tier_vacancy_5, tier_vacancy_10, tier_unlimited, tier_contact_1)")
+    application_id: Optional[str] = Field(None, description="Optional target application ID to auto-unlock via webhook")
+    add_manager: bool = Field(default=False, description="Whether to unlock the UAE Line Manager add-on when application_id is set")
 
 
 class CheckoutResponse(BaseModel):

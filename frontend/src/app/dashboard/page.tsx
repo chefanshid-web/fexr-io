@@ -263,6 +263,47 @@ export default function DashboardPage() {
     loadData();
   }, [router]);
 
+  // Handle checkout return query parameters (?payment=success | cancelled | mock)
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const paymentState = params.get("payment");
+    const mockPayment = params.get("mock_payment");
+    const mockTap = params.get("mock_tap");
+
+    if (paymentState === "success") {
+      setAppliedJobToast(
+        "Payment confirmed. Your credits and unlocked application bundle are active (email delivery in progress)."
+      );
+      setWalletPulsing(true);
+      const pulseTimer = setTimeout(() => setWalletPulsing(false), 1800);
+      api.getMe().then((u) => setUser(u)).catch(() => {});
+      api.listApplications().then((apps) => setApplications(apps)).catch(() => {});
+      const refreshTimer = setTimeout(() => {
+        api.getMe().then((u) => setUser(u)).catch(() => {});
+        api.listApplications().then((apps) => setApplications(apps)).catch(() => {});
+      }, 2500);
+      window.history.replaceState({}, "", "/dashboard");
+      return () => {
+        clearTimeout(pulseTimer);
+        clearTimeout(refreshTimer);
+      };
+    }
+
+    if (paymentState === "cancelled") {
+      setError("Checkout was cancelled. No charges were made.");
+      window.history.replaceState({}, "", "/dashboard");
+      return;
+    }
+
+    if (mockPayment || mockTap) {
+      setAppliedJobToast(
+        "Sandbox checkout link triggered (live Stripe/Tap keys are not yet active on the backend)."
+      );
+      window.history.replaceState({}, "", "/dashboard");
+    }
+  }, []);
+
   // Polling for asset preparation & analysis
   useEffect(() => {
     const hasPendingApp = applications.some(

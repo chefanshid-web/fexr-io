@@ -454,7 +454,7 @@ def _build_package_html(
 
                                 <!-- Footer Notice -->
                                 <p style="color: #64748b; font-size: 12px; line-height: 1.6; margin-bottom: 0;">
-                                    Log in anytime to your <a href="https://frontend-opal-tau-20.vercel.app/dashboard" style="color: #2563eb; font-weight: 600;">FLEXIR.AI Dashboard</a> to copy plain text, run voice simulations, or unlock line manager contact info.
+                                    Log in anytime to your <a href="{settings.FRONTEND_URL.rstrip('/')}/dashboard" style="color: #2563eb; font-weight: 600;">FLEXIR.AI Dashboard</a> to copy plain text, run voice simulations, or unlock line manager contact info.
                                 </p>
                             </td>
                         </tr>

@@ -24,8 +24,8 @@ import stripe
 from sqlalchemy.orm import Session
 
 from config import settings
-from enums import PaymentProvider, PaymentStatus, PlanType
-from models import PaymentTransaction, User
+from enums import ApplicationStatus, PaymentProvider, PaymentStatus, PlanType
+from models import JobApplication, PaymentTransaction, User
 from services import credit_service
 
 logger = logging.getLogger(__name__)
@@ -142,6 +142,18 @@ class PaymentGateway:
     def __init__(self, db: Session):
         self.db = db
 
+    @staticmethod
+    def _resolve_frontend_base() -> str:
+        raw = (settings.FRONTEND_URL or "https://flexir-ai.pages.dev").strip().rstrip("/")
+        if not raw or "vercel.app" in raw.lower():
+            return "https://flexir-ai.pages.dev"
+        return raw
+
+    @staticmethod
+    def _resolve_api_base() -> str:
+        raw = (settings.API_URL or "https://fexr-io.onrender.com").strip().rstrip("/")
+        return raw or "https://fexr-io.onrender.com"
+
     def create_checkout_session(
         self,
         user: User,
@@ -151,6 +163,8 @@ class PaymentGateway:
         credits: int = 0,
         currency: str = "AED",
         purchase_tier: Optional[str] = None,
+        application_id: Optional[str] = None,
+        add_manager: bool = False,
     ) -> dict[str, Any]:
         """Creates a payment session and returns checkout redirect URL."""
         idempotency_key = f"{provider.value}_{user.id}_{uuid.uuid4().hex[:12]}"
@@ -169,11 +183,21 @@ class PaymentGateway:
 
         # Gateway Fee Pass-Through for paid checkouts in AED: add 1.50 AED processing fee line item
         fee_to_charge = Decimal("0.00")
-        is_admin = getattr(user, "is_admin", False) or getattr(user, "role", "") == "admin"
+        is_admin = (
+            getattr(user, "is_admin", False)
+            or getattr(user, "is_superuser", False)
+            or getattr(user, "role", "") == "admin"
+        )
         if not is_admin and amount > Decimal("0.00") and currency.upper() == "AED":
             fee_to_charge = GATEWAY_FEE_AED
 
         total_amount = amount + fee_to_charge
+        pending_ctx: Optional[dict[str, Any]] = None
+        if application_id:
+            pending_ctx = {
+                "pending_application_id": str(application_id),
+                "add_manager": bool(add_manager),
+            }
 
         # Record pending transaction with total authorized amount
         tx = PaymentTransaction(
@@ -188,6 +212,7 @@ class PaymentGateway:
             plan_type=plan_type,
             status=PaymentStatus.PENDING,
             idempotency_key=idempotency_key,
+            raw_payload=pending_ctx,
         )
         self.db.add(tx)
         self.db.commit()
@@ -216,7 +241,16 @@ class PaymentGateway:
         currency: str,
     ) -> str:
         """Generates Stripe Checkout Session with gateway fee pass-through line item."""
+        frontend_base = self._resolve_frontend_base()
+        pending_ctx = tx.raw_payload if isinstance(tx.raw_payload, dict) else {}
+        metadata = {
+            "transaction_id": str(tx.id),
+            "user_id": str(user.id),
+            "application_id": str(pending_ctx.get("pending_application_id") or ""),
+            "add_manager": str(bool(pending_ctx.get("add_manager"))).lower(),
+        }
         try:
+            stripe.api_key = settings.STRIPE_SECRET_KEY
             tier_name = PRICING_TIERS.get(tx.purchase_tier, {}).get("name") if tx.purchase_tier else None
             product_name = tier_name or f"FLEXIR.AI Plan - {tx.plan_type.value}"
 
@@ -251,24 +285,31 @@ class PaymentGateway:
                 client_reference_id=str(user.id),
                 line_items=line_items,
                 mode="payment",
-                success_url=f"{settings.FRONTEND_URL}/dashboard?payment=success&tx={tx.id}",
-                cancel_url=f"{settings.FRONTEND_URL}/dashboard?payment=cancelled",
-                metadata={"transaction_id": str(tx.id), "user_id": str(user.id)},
+                success_url=f"{frontend_base}/dashboard?payment=success&tx={tx.id}&session_id={{CHECKOUT_SESSION_ID}}",
+                cancel_url=f"{frontend_base}/dashboard?payment=cancelled",
+                metadata=metadata,
             )
             tx.provider_transaction_id = session.id
             self.db.commit()
-            return session.url or f"{settings.FRONTEND_URL}/dashboard"
+            return session.url or f"{frontend_base}/dashboard"
         except Exception as exc:
-            logger.exception(f"Stripe session creation failed: {exc}")
-            # Mock fallback for development if test key is unconfigured
+            if (settings.STRIPE_SECRET_KEY or "").startswith("sk_test_mock"):
+                logger.warning("Stripe mock key active; returning sandbox checkout URL.")
+            else:
+                logger.exception(f"Stripe session creation failed: {exc}")
+            # Mock fallback for development if live key is unconfigured
             tx.provider_transaction_id = f"cs_mock_{uuid.uuid4().hex[:8]}"
             self.db.commit()
-            return f"{settings.FRONTEND_URL}/dashboard?mock_payment={tx.id}"
+            return f"{frontend_base}/dashboard?mock_payment={tx.id}"
 
     def _create_tap_charge(
         self, user: User, tx: PaymentTransaction, amount: Decimal, currency: str
     ) -> str:
-        """Generates Tap charge URL for GCC Mada/KNET/Benefit."""
+        """Generates Tap charge URL for GCC Mada/KNET/Benefit with redirect + post webhook URL."""
+        frontend_base = self._resolve_frontend_base()
+        api_base = self._resolve_api_base()
+        pending_ctx = tx.raw_payload if isinstance(tx.raw_payload, dict) else {}
+
         url = "https://api.tap.company/v2/charges"
         headers = {
             "Authorization": f"Bearer {settings.TAP_API_KEY}",
@@ -280,9 +321,18 @@ class PaymentGateway:
             "customer": {"email": user.email},
             "source": {"id": "src_all"},
             "redirect": {
-                "url": f"{settings.FRONTEND_URL}/dashboard?payment=success&tx={tx.id}"
+                "url": f"{frontend_base}/dashboard?payment=success&tx={tx.id}"
+            },
+            "post": {
+                "url": f"{api_base}/api/v1/payments/webhook/tap"
             },
             "reference": {"transaction": str(tx.id), "order": str(tx.id)},
+            "metadata": {
+                "transaction_id": str(tx.id),
+                "user_id": str(user.id),
+                "application_id": str(pending_ctx.get("pending_application_id") or ""),
+                "add_manager": str(bool(pending_ctx.get("add_manager"))).lower(),
+            },
         }
 
         try:
@@ -291,14 +341,17 @@ class PaymentGateway:
                 data = resp.json()
                 tx.provider_transaction_id = data.get("id")
                 self.db.commit()
-                return data.get("transaction", {}).get("url") or f"{settings.FRONTEND_URL}/dashboard"
+                return data.get("transaction", {}).get("url") or f"{frontend_base}/dashboard"
         except Exception as exc:
-            logger.exception(f"Tap API request failed: {exc}")
+            if (settings.TAP_API_KEY or "").startswith("sk_test_mock"):
+                logger.warning("Tap mock key active; returning sandbox checkout URL.")
+            else:
+                logger.exception(f"Tap API request failed: {exc}")
 
         # Fallback redirect for testing
         tx.provider_transaction_id = f"chg_tap_mock_{uuid.uuid4().hex[:8]}"
         self.db.commit()
-        return f"{settings.FRONTEND_URL}/dashboard?mock_tap={tx.id}"
+        return f"{frontend_base}/dashboard?mock_tap={tx.id}"
 
     def handle_webhook(
         self,
@@ -321,6 +374,7 @@ class PaymentGateway:
             return False
 
         try:
+            stripe.api_key = settings.STRIPE_SECRET_KEY
             event = stripe.Webhook.construct_event(
                 payload=raw_body,
                 sig_header=signature,
@@ -332,14 +386,61 @@ class PaymentGateway:
 
         if event.get("type") == "checkout.session.completed":
             session_data = event["data"]["object"]
+            payment_status = session_data.get("payment_status")
+            if payment_status and payment_status not in ("paid", "no_payment_required"):
+                logger.info(f"Stripe checkout session {session_data.get('id')} status={payment_status}; awaiting settlement.")
+                return True
             provider_tx_id = session_data.get("id")
             client_ref_id = session_data.get("client_reference_id")
-            return self._fulfill_payment(provider_tx_id, client_ref_id, session_data)
+            fallback_tx_id = (session_data.get("metadata") or {}).get("transaction_id")
+            return self._fulfill_payment(
+                provider_tx_id,
+                client_ref_id,
+                session_data,
+                fallback_tx_id=fallback_tx_id,
+            )
 
         return True
 
+    def _verify_tap_signature(self, data: dict[str, Any], raw_body: bytes, headers: dict[str, Any]) -> bool:
+        """Verifies Tap webhook hashstring header via HMAC-SHA256 when non-mock TAP_WEBHOOK_SECRET is configured."""
+        secret = (settings.TAP_WEBHOOK_SECRET or "").strip()
+        if not secret or secret.startswith("mock_"):
+            return True
+
+        lower_headers = {str(k).lower(): str(v) for k, v in (headers or {}).items()}
+        sig = (lower_headers.get("hashstring") or lower_headers.get("x-tap-signature") or "").strip()
+        if not sig:
+            logger.warning("Missing Tap webhook hashstring signature header.")
+            return False
+
+        # Tap canonical hashstring fields + raw-body fallback digest
+        ref = data.get("reference") or {}
+        tx_meta = data.get("transaction") or {}
+        amount_val = data.get("amount", "")
+        if isinstance(amount_val, float):
+            amount_str = f"{amount_val:.2f}"
+        else:
+            amount_str = str(amount_val or "")
+
+        canonical = (
+            f"x_id{data.get('id', '')}"
+            f"x_amount{amount_str}"
+            f"x_currency{data.get('currency', '')}"
+            f"x_gateway_reference{ref.get('gateway', '')}"
+            f"x_payment_reference{ref.get('payment', '')}"
+            f"x_status{data.get('status', '')}"
+            f"x_created{tx_meta.get('created', '')}"
+        ).encode("utf-8")
+
+        expected_canonical = hmac.new(secret.encode("utf-8"), canonical, hashlib.sha256).hexdigest()
+        expected_raw = hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+        return hmac.compare_digest(sig.lower(), expected_canonical.lower()) or hmac.compare_digest(
+            sig.lower(), expected_raw.lower()
+        )
+
     def _handle_tap_webhook(self, raw_body: bytes, headers: dict[str, Any]) -> bool:
-        """Handles Tap Payments charge webhook."""
+        """Handles Tap Payments charge webhook with signature validation and idempotency."""
         try:
             data = json.loads(raw_body.decode("utf-8"))
         except Exception:
@@ -349,11 +450,15 @@ class PaymentGateway:
             logger.warning("Tap webhook missing required 'id' field in payload")
             return False
 
+        if not self._verify_tap_signature(data, raw_body, headers):
+            logger.warning("Tap webhook signature verification failed.")
+            return False
+
         provider_tx_id = data.get("id")
         status_val = data.get("status")
 
         if status_val == "CAPTURED":
-            ref_tx = data.get("reference", {}).get("transaction")
+            ref_tx = (data.get("reference") or {}).get("transaction") or (data.get("metadata") or {}).get("transaction_id")
             return self._fulfill_payment(provider_tx_id, None, data, fallback_tx_id=ref_tx)
 
         return True
@@ -365,23 +470,22 @@ class PaymentGateway:
         payload: dict[str, Any],
         fallback_tx_id: Optional[str] = None,
     ) -> bool:
-        """Fulfills credits or subscription updates idempotently."""
+        """Fulfills target application unlocks (+ 5-file HeadBot dispatch) or wallet credits idempotently."""
         query = self.db.query(PaymentTransaction)
+        tx = None
         if provider_tx_id:
             tx = query.filter(PaymentTransaction.provider_transaction_id == provider_tx_id).first()
-        elif fallback_tx_id:
+        if not tx and fallback_tx_id:
             try:
-                tx = query.filter(PaymentTransaction.id == uuid.UUID(fallback_tx_id)).first()
+                tx = query.filter(PaymentTransaction.id == uuid.UUID(str(fallback_tx_id))).first()
             except ValueError:
                 tx = None
-        else:
-            tx = None
 
         if not tx:
             logger.error(f"Transaction not found for provider ID {provider_tx_id}")
             return False
 
-        # Idempotency guard: prevent duplicate credit grants
+        # Idempotency guard: prevent duplicate credit grants or duplicate unlock dispatches
         if tx.status == PaymentStatus.COMPLETED:
             logger.info(f"Transaction {tx.id} already completed. Skipping credit grant.")
             return True
@@ -390,8 +494,45 @@ class PaymentGateway:
         if not user:
             return False
 
-        # Update subscription or grant credits
-        if tx.plan_type == PlanType.PRO_MONTHLY or tx.purchase_tier == "tier_unlimited":
+        pending_ctx = dict(tx.raw_payload) if isinstance(tx.raw_payload, dict) else {}
+        payload_meta = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+        app_id_str = (
+            pending_ctx.get("pending_application_id")
+            or payload_meta.get("application_id")
+            or ""
+        )
+        wants_manager = bool(
+            pending_ctx.get("add_manager")
+            or str(payload_meta.get("add_manager", "")).lower() == "true"
+            or tx.purchase_tier in ("tier_bundle_with_manager_20", "tier_manager_addon_10", "tier_contact_1")
+        )
+
+        target_app: Optional[JobApplication] = None
+        if app_id_str:
+            try:
+                target_app = (
+                    self.db.query(JobApplication)
+                    .filter(
+                        JobApplication.id == uuid.UUID(str(app_id_str)),
+                        JobApplication.user_id == user.id,
+                    )
+                    .first()
+                )
+            except ValueError:
+                target_app = None
+
+        if target_app is not None:
+            now_utc = datetime.now(timezone.utc)
+            if not target_app.is_unlocked:
+                target_app.is_unlocked = True
+                target_app.unlocked_at = now_utc
+                if not getattr(target_app, "application_status", None):
+                    target_app.application_status = "unlocked"
+                if target_app.status == ApplicationStatus.MATCHED:
+                    target_app.status = ApplicationStatus.PACKAGE_READY
+            if wants_manager:
+                target_app.has_manager_addon = True
+        elif tx.plan_type == PlanType.PRO_MONTHLY or tx.purchase_tier == "tier_unlimited":
             user.subscription_tier = PlanType.PRO_MONTHLY
             now = datetime.now(timezone.utc)
             current_expiry = user.subscription_expires_at or now
@@ -425,10 +566,22 @@ class PaymentGateway:
                 reference_id=str(tx.id),
             )
 
+        if provider_tx_id and not tx.provider_transaction_id:
+            tx.provider_transaction_id = provider_tx_id
         tx.status = PaymentStatus.COMPLETED
         tx.completed_at = datetime.now(timezone.utc)
         tx.raw_payload = payload
         self.db.commit()
+
+        # Dispatch 5-file email bundle via HeadBot immediately after unlocking target application
+        if target_app is not None:
+            try:
+                from bots.head_bot import HeadBot
+
+                head_bot = HeadBot(self.db)
+                head_bot.process_application_ready(target_app)
+            except Exception as exc:
+                logger.warning(f"Failed to dispatch 5-file email bundle after payment for {target_app.id}: {exc}")
 
         # Option A Paid-Only Referral Reward: trigger +10 credits to referrer on first confirmed AED >= 10 payment
         if (tx.currency or "").upper() == "AED" and (tx.amount or Decimal("0.00")) >= Decimal("10.00"):

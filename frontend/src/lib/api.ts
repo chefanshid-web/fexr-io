@@ -330,6 +330,8 @@ export interface CheckoutPayload {
   currency: string;
   credits: number;
   purchase_tier?: string;
+  application_id?: string | null;
+  add_manager?: boolean;
 }
 
 export interface CheckoutResponse {

@@ -86,6 +86,8 @@ interface PaymentModalProps {
   onClose: () => void;
   defaultTier?: string;
   title?: string;
+  applicationId?: string | null;
+  addManager?: boolean;
   onSuccess?: () => void;
 }
 
@@ -94,6 +96,8 @@ export default function PaymentModal({
   onClose,
   defaultTier = "tier_single_unlock_10",
   title = "Unlock Application or Add Wallet Credits",
+  applicationId = null,
+  addManager = false,
   onSuccess,
 }: PaymentModalProps) {
   const [selectedTier, setSelectedTier] = useState<string>(defaultTier);
@@ -123,6 +127,12 @@ export default function PaymentModal({
         currency: "AED",
         credits: currentTier.vacancy_credits,
         purchase_tier: currentTier.id,
+        application_id: applicationId || null,
+        add_manager: Boolean(
+          addManager ||
+            currentTier.id === "tier_bundle_with_manager_20" ||
+            currentTier.id === "tier_contact_1"
+        ),
       };
 
       const res = await api.createCheckout(payload);
@@ -264,7 +274,7 @@ export default function PaymentModal({
                 <span>Connecting to Stripe...</span>
               </>
             ) : (
-              <span>Pay {totalWithFee} AED with Card (Visa / Mastercard)</span>
+              <span>Pay {totalWithFee} AED with Card / Apple Pay (Stripe)</span>
             )}
           </button>
 
@@ -279,13 +289,13 @@ export default function PaymentModal({
                 <span>Connecting to Tap Payments...</span>
               </>
             ) : (
-              <span>Pay {totalWithFee} AED via Tap (Apple Pay, Mada, KNET)</span>
+              <span>Pay {totalWithFee} AED with GCC Card / Mada / KNET (Tap)</span>
             )}
           </button>
         </div>
 
         <p className="text-[10px] text-center text-gray-400">
-          🔒 256-Bit SSL Encrypted GCC Gateway · Cancel or refund within 7 days
+          256-Bit SSL Encrypted GCC Gateway · Cancel or refund within 7 days
         </p>
       </div>
     </div>
