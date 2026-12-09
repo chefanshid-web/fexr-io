@@ -682,6 +682,32 @@ def generate_discovery_application(
         source_url=resolved_apply_url,
     )
 
+    confirmed_clean = [
+        str(s).strip() for s in (payload.confirmed_skills or []) if isinstance(s, str) and str(s).strip()
+    ]
+    if confirmed_clean:
+        existing_skills = list(getattr(profile, "skills", None) or [])
+        existing_lower = {s.lower() for s in existing_skills}
+        for sk in confirmed_clean:
+            if sk.lower() not in existing_lower:
+                existing_skills.append(sk)
+                existing_lower.add(sk.lower())
+        profile.skills = existing_skills
+
+        cur_matched = list(application.matched_skills or [])
+        matched_lower = {s.lower() for s in cur_matched}
+        for sk in confirmed_clean:
+            if sk.lower() not in matched_lower:
+                cur_matched.append(sk)
+                matched_lower.add(sk.lower())
+        application.matched_skills = cur_matched
+
+        confirmed_lower = {s.lower() for s in confirmed_clean}
+        application.missing_skills = [
+            m for m in list(application.missing_skills or []) if str(m).strip().lower() not in confirmed_lower
+        ]
+        application.fit_score = max(int(application.fit_score or 0), 92)
+
     # Apply unlock billing rules
     is_free_unlock = False
     if is_admin:
@@ -757,11 +783,27 @@ def generate_discovery_application(
     db.refresh(application)
     db.refresh(current_user)
 
+    cv_header_meta = {
+        k: str(v).strip()
+        for k, v in {
+            "visa": payload.cv_visa_label,
+            "availability": payload.cv_availability,
+            "languages": payload.cv_languages,
+        }.items()
+        if v and str(v).strip()
+    }
+
     # Synthesize all 4 assets synchronously and dispatch 5-attachment email bundle
     prep_bot: Optional[PrepBot] = None
     try:
         prep_bot = PrepBot(db)
-        prep_bot.generate_package(current_user, profile, application, language=payload.language)
+        prep_bot.generate_package(
+            current_user,
+            profile,
+            application,
+            language=payload.language,
+            cv_header_meta=cv_header_meta or None,
+        )
         head_bot = HeadBot(db)
         head_bot.process_application_ready(
             application,

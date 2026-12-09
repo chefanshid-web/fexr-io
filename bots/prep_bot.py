@@ -25,6 +25,7 @@ from google import genai
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from bots.hunter_bot import _detect_job_domain
 from bots.matcher_bot import (
     build_arabic_cover_letter_markdown,
     build_arabic_cv_markdown,
@@ -41,6 +42,142 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_MODEL = "gemini-3.5-flash"
 MODELS_CASCADE = ["gemini-3.5-flash", "gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-3.8-flash"]
+
+
+def calculate_uae_gratuity(
+    basic_salary_aed: float,
+    years_of_service: float,
+    contract_type: str = "limited",
+) -> dict[str, Any]:
+    """
+    Calculates End-of-Service Benefit under UAE Federal Decree-Law No. 33 of 2021:
+      - < 1 year continuous service: 0 AED
+      - First 5 years: 21 calendar days of basic wage per year
+      - Beyond 5 years: 30 calendar days of basic wage per additional year
+      - Total capped at 24 months (2 years) of basic salary
+    """
+    basic = max(0.0, float(basic_salary_aed or 0.0))
+    years = max(0.0, float(years_of_service or 0.0))
+    daily_wage = basic / 30.0 if basic > 0 else 0.0
+
+    if years < 1.0 or basic <= 0.0:
+        return {
+            "basic_salary_aed": round(basic, 2),
+            "years_of_service": round(years, 2),
+            "contract_type": (contract_type or "limited").strip().lower(),
+            "daily_basic_wage_aed": round(daily_wage, 2),
+            "first_five_years_aed": 0.0,
+            "post_five_years_aed": 0.0,
+            "total_gratuity_aed": 0.0,
+            "capped_at_two_years": False,
+            "legal_note": (
+                "Under UAE Federal Decree-Law No. 33 of 2021, workers qualify for end-of-service "
+                "gratuity after completing at least 1 full year of continuous service."
+            ),
+        }
+
+    first_five_years = min(years, 5.0)
+    post_five_years = max(0.0, years - 5.0)
+    first_five_amt = first_five_years * 21.0 * daily_wage
+    post_five_amt = post_five_years * 30.0 * daily_wage
+    raw_total = first_five_amt + post_five_amt
+    two_year_cap = basic * 24.0
+    capped = raw_total > two_year_cap
+    final_total = min(raw_total, two_year_cap)
+
+    ct_clean = (contract_type or "limited").strip().lower()
+    note = (
+        "Calculated on basic salary (excludes housing/transport allowances) at 21 days/yr for "
+        "years 1-5 and 30 days/yr thereafter under UAE Federal Decree-Law No. 33 of 2021."
+    )
+    if ct_clean == "unlimited_resignation":
+        note += " Note: Post-Feb 2023 UAE contracts follow unified full-gratuity terms without legacy resignation reductions."
+
+    return {
+        "basic_salary_aed": round(basic, 2),
+        "years_of_service": round(years, 2),
+        "contract_type": ct_clean,
+        "daily_basic_wage_aed": round(daily_wage, 2),
+        "first_five_years_aed": round(first_five_amt, 2),
+        "post_five_years_aed": round(post_five_amt, 2),
+        "total_gratuity_aed": round(final_total, 2),
+        "capped_at_two_years": capped,
+        "legal_note": note,
+    }
+
+
+def estimate_gcc_salary_and_script(
+    role: str,
+    target_country: str = "AE",
+    experience_level: str = "mid",
+    visa_status: Optional[str] = None,
+) -> dict[str, Any]:
+    """
+    Returns an AED monthly salary range, GCC allowance breakdown (Basic/Housing/Transport),
+    and a counter-offer negotiation script tailored to the role and market.
+    """
+    clean_role = (role or "Operations Specialist").strip()
+    domain = _detect_job_domain(clean_role)
+    domain_ranges = {
+        "tech": (16000, 28000),
+        "finance": (14000, 24000),
+        "healthcare": (12000, 22000),
+        "engineering": (14000, 24000),
+        "sales_marketing": (11000, 20000),
+        "operations": (10000, 18000),
+        "hospitality": (6500, 12500),
+        "general": (11000, 19000),
+    }
+    base_low, base_high = domain_ranges.get(domain, (11000, 19000))
+
+    rl = clean_role.lower()
+    lvl = (experience_level or "mid").strip().lower()
+    if any(k in rl for k in ("director", "vp", "head of", "chief", "executive")) or lvl == "executive":
+        mult = 1.65
+    elif any(k in rl for k in ("senior", "lead", "principal", "manager")) or lvl == "senior":
+        mult = 1.25
+    elif any(k in rl for k in ("junior", "intern", "commis", "assistant", "trainee")) or lvl == "junior":
+        mult = 0.72
+    else:
+        mult = 1.0
+
+    country_mult = {
+        "AE": 1.0,
+        "SA": 1.06,
+        "QA": 1.05,
+        "KW": 0.95,
+        "BH": 0.85,
+        "OM": 0.82,
+    }.get((target_country or "AE").strip().upper(), 1.0)
+
+    low_aed = int(round((base_low * mult * country_mult) / 500.0) * 500)
+    high_aed = int(round((base_high * mult * country_mult) / 500.0) * 500)
+    mid_aed = int(round(((low_aed + high_aed) / 2.0) / 500.0) * 500)
+    basic_aed = int(round(mid_aed * 0.65))
+    housing_aed = int(round(mid_aed * 0.25))
+    transport_aed = mid_aed - basic_aed - housing_aed
+
+    visa_note = "ready for quick onboarding" if "visit" in str(visa_status or "").lower() else "holding transferable GCC experience"
+    script = (
+        f"Thank you for extending the {clean_role} offer. Based on current {target_country.upper()} market benchmarks "
+        f"(AED {low_aed:,} - {high_aed:,}/mo) and my immediate readiness ({visa_note}), could we align the total monthly package "
+        f"closer to AED {high_aed:,} - structured around 65% Basic Salary (AED {int(round(high_aed * 0.65)):,}) to reflect end-of-service "
+        f"gratuity norms alongside Housing and Transport allowances?"
+    )
+
+    return {
+        "target_role": clean_role,
+        "target_country": (target_country or "AE").strip().upper(),
+        "monthly_total_low_aed": low_aed,
+        "monthly_total_high_aed": high_aed,
+        "monthly_midpoint_aed": mid_aed,
+        "basic_salary_aed": basic_aed,
+        "housing_allowance_aed": housing_aed,
+        "transport_allowance_aed": transport_aed,
+        "benchmark_range_aed": f"AED {low_aed:,} - {high_aed:,} / month",
+        "recommended_split": f"65% Basic (AED {basic_aed:,}) / 25% Housing (AED {housing_aed:,}) / 10% Transport (AED {transport_aed:,})",
+        "counter_offer_script": script,
+    }
 
 
 class PrepBot:
@@ -114,6 +251,7 @@ class PrepBot:
         profile: Profile,
         application: JobApplication,
         language: str = "en",
+        cv_header_meta: Optional[dict[str, str]] = None,
     ) -> None:
         """Runs concurrent asset synthesis across threads incorporating smart AI enhancements, 14-day brief cache, and document language."""
         doc_lang = normalize_document_language(language)
@@ -150,6 +288,7 @@ class PrepBot:
                 matched_skills=application.matched_skills,
                 jd_keywords=keywords,
                 language=doc_lang,
+                cv_header_meta=cv_header_meta,
             ),
             "cover_letter": lambda: self._generate_cover_letter(
                 profile,
@@ -257,6 +396,7 @@ class PrepBot:
         matched_skills: Optional[list[str]] = None,
         jd_keywords: Optional[list[str]] = None,
         language: str = "en",
+        cv_header_meta: Optional[dict[str, str]] = None,
     ) -> str:
         """Generates strictly white-label ATS-optimized CV in English, Arabic, or stacked Bilingual format."""
         doc_lang = normalize_document_language(language)
@@ -276,6 +416,16 @@ class PrepBot:
             ] if p and str(p).strip()
         ]
         contact_line = " | ".join(contact_parts)
+        meta_parts: list[str] = []
+        if isinstance(cv_header_meta, dict):
+            if cv_header_meta.get("visa"):
+                meta_parts.append(f"Visa Status: {cv_header_meta['visa']}")
+            if cv_header_meta.get("availability"):
+                meta_parts.append(f"Availability: {cv_header_meta['availability']}")
+            if cv_header_meta.get("languages"):
+                meta_parts.append(f"Languages: {cv_header_meta['languages']}")
+        meta_line = " | ".join(meta_parts)
+        header_block = f"# {candidate_name}\n{contact_line}" + (f"\n{meta_line}" if meta_line else "")
 
         # Combine explicit skills + JD keywords + transferable_skills for Core Competencies
         combined_competencies = list(dict.fromkeys(explicit_skills + keywords + transferable))
@@ -283,7 +433,7 @@ class PrepBot:
         prompt = (
             f"You are an expert ATS (Applicant Tracking System) resume writer.\n"
             f"Create a 100% white-label, strictly text-only, single-column ATS-optimized CV in clean Markdown format.\n"
-            f"START DIRECTLY WITH:\n# {candidate_name}\n{contact_line}\n\n"
+            f"START DIRECTLY WITH:\n{header_block}\n\n"
             f"CRITICAL RULES:\n"
             f"- FACT-LOCK RULE: STRICTLY preserve the candidate's real companies, job titles, employment dates, degrees, and universities verbatim. NEVER invent fake employers, inflated tenure dates, or unattained credentials.\n"
             f"- NEVER include any platform name, watermark, 'ATS Fit Rating', 'Confidential', 'admin' role tag, or 'Role / Project:' / 'Degree / Education -' prefixes.\n"
@@ -341,8 +491,7 @@ class PrepBot:
             else:
                 edu_lines.append(f"- {ed}")
         en_cv = (
-            f"# {candidate_name}\n"
-            f"{contact_line}\n\n"
+            f"{header_block}\n\n"
             f"## Professional Summary\n"
             f"Dedicated {target_role} with transferable strengths in fast-paced operations, customer satisfaction, and quality execution.\n\n"
             f"## Core Competencies\n{comp_str}\n\n"
@@ -485,6 +634,16 @@ class PrepBot:
             f"What is your current {target_country}/GCC visa status ({visa_label}), notice period ({notice_label}), "
             f"and earliest joining availability?"
         )
+        salary_pkg = estimate_gcc_salary_and_script(
+            target_role,
+            target_country=target_country,
+            visa_status=visa_label,
+        )
+        salary_section = {
+            "benchmark_range_aed": salary_pkg["benchmark_range_aed"],
+            "recommended_split": salary_pkg["recommended_split"],
+            "counter_offer_script": salary_pkg["counter_offer_script"],
+        }
         prompt = (
             f"You are a top executive interview coach for GCC recruitment.\n"
             f"Generate STAR interview preparation questions, structured answers, and UAE/GCC Visa & Notice-Period interview questions for candidate "
@@ -510,6 +669,7 @@ class PrepBot:
                 return {
                     "prep_notes": clean_text,
                     "mock_assessment_questions": [visa_q],
+                    "salary_negotiation": salary_section,
                 }
 
         if parsed_pack is not None:
@@ -517,6 +677,8 @@ class PrepBot:
             if not any("visa" in str(q).lower() or "notice" in str(q).lower() for q in mq):
                 mq.append(visa_q)
             parsed_pack["mock_assessment_questions"] = mq
+            if not parsed_pack.get("salary_negotiation"):
+                parsed_pack["salary_negotiation"] = salary_section
             return parsed_pack
 
         return {
@@ -538,6 +700,7 @@ class PrepBot:
                 f"Highlight domain-relevant skills, measurable impact metrics, and adaptability for {target_role}.",
                 f"State your {target_country} visa status ({visa_label}) and {notice_label} joining timeline clearly to remove HR friction.",
             ],
+            "salary_negotiation": salary_section,
         }
 
     def _generate_brief(self, company: str, jd: str) -> str:

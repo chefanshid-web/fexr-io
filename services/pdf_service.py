@@ -643,6 +643,38 @@ def generate_prep_pack_pdf(
             for tip in tips:
                 flowables.append(Paragraph(f"&bull;&nbsp;&nbsp;{_sanitize_markdown_text(str(tip))}", styles["BulletATS"]))
 
+        # 4. UAE Salary Benchmark & Counter-Offer Negotiation Script
+        sal = parsed.get("salary_negotiation")
+        if isinstance(sal, dict) and sal:
+            flowables.append(Spacer(1, 8))
+            flowables.append(
+                Paragraph(
+                    "<b>PART 4: UAE SALARY BENCHMARK & COUNTER-OFFER NEGOTIATION SCRIPT</b>",
+                    styles["SectionHeader"],
+                )
+            )
+            if sal.get("benchmark_range_aed"):
+                flowables.append(
+                    Paragraph(
+                        f"<b>Benchmark Package Range:</b> {_sanitize_markdown_text(str(sal['benchmark_range_aed']))}",
+                        styles["BodyATS"],
+                    )
+                )
+            if sal.get("recommended_split"):
+                flowables.append(
+                    Paragraph(
+                        f"<b>UAE Allowance Structure:</b> {_sanitize_markdown_text(str(sal['recommended_split']))}",
+                        styles["BodyATS"],
+                    )
+                )
+            if sal.get("counter_offer_script"):
+                flowables.append(
+                    Paragraph(
+                        f"<b>Counter-Offer Negotiation Script:</b> {_sanitize_markdown_text(str(sal['counter_offer_script']))}",
+                        styles["BodyATS"],
+                    )
+                )
+
     else:
         # Fallback to markdown parser
         flowables.extend(markdown_to_flowables(prep_content, doc_type="prep_pack"))

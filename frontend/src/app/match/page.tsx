@@ -217,6 +217,12 @@ export default function InstantMatchPage() {
               1st Job Application FREE
             </span>
             <Link
+              href="/tools"
+              className="hidden sm:inline-flex px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-bold text-emerald-300 transition-colors"
+            >
+              UAE Tools
+            </Link>
+            <Link
               href={
                 api.isAuthenticated()
                   ? "/dashboard"
@@ -668,6 +674,9 @@ export default function InstantMatchPage() {
         <div className="max-w-5xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-2">
           <span>FLEXIR.AI • UAE &amp; GCC AI Career Co-Pilot</span>
           <div className="flex items-center gap-4">
+            <Link href="/tools" className="hover:text-slate-300 transition-colors">
+              UAE Gratuity &amp; Salary Tools
+            </Link>
             <Link href="/login" className="hover:text-slate-300 transition-colors">
               Sign In
             </Link>

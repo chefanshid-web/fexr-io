@@ -679,6 +679,10 @@ class DiscoveryGenerateRequest(BaseModel):
     language: str = Field(default="en", description="Document language: en, ar, or bilingual")
     delivery_email: Optional[str] = None
     candidate_override: Optional[CandidateOverridePayload] = None
+    cv_visa_label: Optional[str] = Field(None, max_length=120)
+    cv_availability: Optional[str] = Field(None, max_length=120)
+    cv_languages: Optional[str] = Field(None, max_length=160)
+    confirmed_skills: List[str] = Field(default_factory=list)
 
     @field_validator("language")
     @classmethod
@@ -808,3 +812,25 @@ class SimulatorSessionResponse(BaseModel):
     evaluations: List[SimulatorEvaluationItem] = Field(default_factory=list)
     overall_score: Optional[int] = None
     summary: Optional[SimulatorSummary] = None
+
+
+class GratuitySalaryEstimateRequest(BaseModel):
+    basic_salary_aed: float = Field(..., ge=0, le=1000000)
+    years_of_service: float = Field(..., ge=0, le=60)
+    contract_type: str = Field(default="limited", description="limited | unlimited_resignation | termination")
+    target_role: str = Field(default="Operations Specialist", max_length=160)
+    target_country: str = Field(default="AE", max_length=10)
+    experience_level: str = Field(default="mid", description="junior | mid | senior | executive")
+
+
+class GratuitySalaryEstimateResponse(BaseModel):
+    basic_salary_aed: float
+    years_of_service: float
+    contract_type: str
+    daily_basic_wage_aed: float
+    first_five_years_aed: float
+    post_five_years_aed: float
+    total_gratuity_aed: float
+    capped_at_two_years: bool
+    legal_note: str
+    salary_benchmark: dict[str, Any]

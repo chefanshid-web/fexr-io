@@ -119,6 +119,55 @@ export default function DashboardPage() {
   const [packSearchQuery, setPackSearchQuery] = useState("");
   const [packDateFilter, setPackDateFilter] = useState<"all" | "7d" | "30d">("all");
   const [profileSummary, setProfileSummary] = useState<import("@/lib/api").ProfileResponse | null>(null);
+  const [showWeeklyPlan, setShowWeeklyPlan] = useState(true);
+  const [confirmedGapSkills, setConfirmedGapSkills] = useState<string[]>([]);
+  const [cvVisaLabel, setCvVisaLabel] = useState("");
+  const [cvAvailability, setCvAvailability] = useState("");
+  const [cvLanguages, setCvLanguages] = useState("");
+
+  const extractMissingJdKeywords = (
+    jd: string,
+    title: string,
+    userSkills: string[]
+  ): string[] => {
+    const corpus = `${title || ""} ${jd || ""}`.toLowerCase();
+    const existing = new Set((userSkills || []).map((s) => s.trim().toLowerCase()));
+    const catalog = [
+      "Stakeholder Management",
+      "Agile / Scrum",
+      "SQL",
+      "Python",
+      "TypeScript",
+      "Project Management",
+      "Budgeting & P&L",
+      "KPI Reporting",
+      "GCC Compliance",
+      "Power BI",
+      "Cloud Architecture",
+      "Cross-Functional Leadership",
+      "Contract Negotiation",
+      "Data Analysis",
+      "ERP / SAP",
+      "CRM",
+    ];
+    const missing: string[] = [];
+    for (const kw of catalog) {
+      const token = kw.split("/")[0].trim().toLowerCase();
+      if (corpus.includes(token) && !Array.from(existing).some((s) => s.includes(token))) {
+        missing.push(kw);
+      }
+      if (missing.length >= 3) break;
+    }
+    if (missing.length === 0) {
+      for (const kw of ["KPI Reporting", "Stakeholder Management", "Cross-Functional Leadership"]) {
+        if (!Array.from(existing).some((s) => s.includes(kw.toLowerCase()))) {
+          missing.push(kw);
+        }
+        if (missing.length >= 3) break;
+      }
+    }
+    return missing.slice(0, 3);
+  };
 
   const [jdText, setJdText] = useState("");
   const [jobTitle, setJobTitle] = useState("");
@@ -377,7 +426,12 @@ export default function DashboardPage() {
         language: docLanguage,
         delivery_email: proxyCandidate?.delivery_email || null,
         candidate_override: isAdmin && proxyCandidate ? proxyCandidate.candidate_override : null,
+        cv_visa_label: cvVisaLabel.trim() || null,
+        cv_availability: cvAvailability.trim() || null,
+        cv_languages: cvLanguages.trim() || null,
+        confirmed_skills: confirmedGapSkills,
       });
+      setConfirmedGapSkills([]);
 
       if (res.payment_required) {
         setPaymentModalTier("tier_single_unlock_10");
@@ -827,6 +881,13 @@ export default function DashboardPage() {
 
             {/* Quick Navigation Links */}
             <Link
+              href="/tools"
+              className="text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 px-2.5 py-1.5 rounded-lg transition-colors hidden sm:inline-flex items-center gap-1"
+            >
+              UAE Tools
+            </Link>
+
+            <Link
               href="/simulator"
               className="text-xs font-semibold text-gray-600 hover:text-blue-600 hover:bg-gray-100 px-2.5 py-1.5 rounded-lg transition-colors hidden sm:inline-flex items-center gap-1"
             >
@@ -870,6 +931,135 @@ export default function DashboardPage() {
           }
           variant="light"
         />
+
+        {/* Weekly Co-Pilot Action Checklist */}
+        {(() => {
+          const dueFollowups = applications.filter((a) => isAppFollowupDue(a));
+          const unlockedKeys = new Set(
+            applications.map(
+              (a) =>
+                `${(a.job_posting?.company_name || "").toLowerCase()}::${(a.job_posting?.job_title || "").toLowerCase()}`
+            )
+          );
+          const priorityRoles = hunterJobs
+            .map((job, idx) => ({ job, idx }))
+            .filter(({ job, idx }) => {
+              const jKey = `${job.company_name}-${job.job_title}-${idx}`;
+              const appKey = `${(job.company_name || "").toLowerCase()}::${(job.job_title || "").toLowerCase()}`;
+              return !unlockedHunterApps[jKey] && !unlockedKeys.has(appKey);
+            })
+            .slice(0, 3);
+
+          if (dueFollowups.length === 0 && priorityRoles.length === 0) return null;
+
+          return (
+            <section className="bg-white rounded-3xl border border-blue-200 shadow-xs p-5 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <span className="text-[10px] font-black uppercase tracking-wider text-blue-700 bg-blue-50 border border-blue-200 px-2.5 py-0.5 rounded-full">
+                    Weekly Co-Pilot
+                  </span>
+                  <h2 className="text-sm font-extrabold text-gray-900 mt-1">
+                    This Week&apos;s AI Job-Hunt Plan
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowWeeklyPlan((prev) => !prev)}
+                  className="text-xs font-semibold text-gray-600 hover:text-gray-900 border border-gray-200 px-3 py-1 rounded-xl cursor-pointer"
+                >
+                  {showWeeklyPlan ? "Collapse" : "Expand Plan"}
+                </button>
+              </div>
+
+              {showWeeklyPlan && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                  <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-2">
+                    <div className="text-xs font-bold text-slate-900">
+                      Top High-Match UAE Roles to Unlock ({priorityRoles.length})
+                    </div>
+                    {priorityRoles.length === 0 ? (
+                      <p className="text-xs text-slate-500">All visible roles are already unlocked or queued.</p>
+                    ) : (
+                      <div className="space-y-2">
+                        {priorityRoles.map(({ job, idx }) => (
+                          <div
+                            key={`${job.company_name}-${job.job_title}-${idx}`}
+                            className="flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl px-3 py-2"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold text-gray-900 truncate">{job.job_title}</div>
+                              <div className="text-[11px] text-gray-500 truncate">
+                                {job.company_name} {job.external_job_id ? `• ${job.external_job_id}` : ""}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setConfirmedGapSkills([]);
+                                setPackPreviewTarget({ job, cardIndex: idx });
+                              }}
+                              className="shrink-0 px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-[11px] font-bold cursor-pointer"
+                            >
+                              Preview Pack
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="bg-amber-50/60 border border-amber-200 rounded-2xl p-3.5 space-y-2">
+                    <div className="text-xs font-bold text-amber-950">
+                      Day-3 Follow-Up Reminders Due ({dueFollowups.length})
+                    </div>
+                    {dueFollowups.length === 0 ? (
+                      <p className="text-xs text-amber-800/80">
+                        No overdue Day-3 follow-ups yet. Mark unlocked packs as &ldquo;Applied&rdquo; to trigger Day-3 alerts.
+                      </p>
+                    ) : (
+                      <div className="space-y-2">
+                        {dueFollowups.slice(0, 3).map((app) => (
+                          <div
+                            key={app.id}
+                            className="flex items-center justify-between gap-2 bg-white border border-amber-200 rounded-xl px-3 py-2"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold text-gray-900 truncate">
+                                {app.job_posting?.job_title}
+                              </div>
+                              <div className="text-[11px] text-gray-500 truncate">
+                                {app.job_posting?.company_name}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <a
+                                href={buildDay3FollowUpGmailUrl(app)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="px-2.5 py-1 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-[11px] font-bold"
+                              >
+                                Send Gmail
+                              </a>
+                              <button
+                                type="button"
+                                disabled={updatingStatusId === app.id}
+                                onClick={() => handleUpdatePipelineStatus(app.id, "followup_sent")}
+                                className="px-2 py-1 bg-white border border-gray-300 hover:border-blue-400 text-gray-700 rounded-lg text-[11px] font-semibold cursor-pointer"
+                              >
+                                Done
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </section>
+          );
+        })()}
 
         {/* Admin Proxy Mode Active Banner */}
         {isAdmin && proxyCandidate && (
@@ -1354,7 +1544,7 @@ export default function DashboardPage() {
                               {job.source_badge && (
                                 <span
                                   className={`text-[10px] font-extrabold px-2.5 py-0.5 rounded-full border ${
-                                    job.source_badge.includes("Warm Lead")
+                                    job.source_badge.includes("Warm")
                                       ? "bg-purple-50 text-purple-800 border-purple-200"
                                       : "bg-indigo-50 text-indigo-800 border-indigo-200"
                                   }`}
@@ -1567,6 +1757,11 @@ export default function DashboardPage() {
                                     ] as const
                                   ).map((st) => {
                                     const active = (existingUnlockedApp.application_status || "unlocked") === st.id;
+                                    const cardFollowupDue = isAppFollowupDue(existingUnlockedApp);
+                                    const pillText =
+                                      st.id === "followup_sent" && cardFollowupDue && !active
+                                        ? "Follow-Up Due"
+                                        : st.label;
                                     return (
                                       <button
                                         key={st.id}
@@ -1576,10 +1771,12 @@ export default function DashboardPage() {
                                         className={`px-2.5 py-1 rounded-full text-[10px] font-bold border cursor-pointer transition-all ${
                                           active
                                             ? "bg-blue-600 text-white border-blue-600"
+                                            : st.id === "followup_sent" && cardFollowupDue
+                                            ? "bg-amber-50 text-amber-800 border-amber-300 hover:border-amber-500"
                                             : "bg-white text-gray-600 border-gray-200 hover:border-blue-400"
                                         }`}
                                       >
-                                        {st.label}
+                                        {pillText}
                                       </button>
                                     );
                                   })}
@@ -1616,7 +1813,13 @@ export default function DashboardPage() {
                             <button
                               type="button"
                               disabled={isGenerating}
-                              onClick={() => setPackPreviewTarget({ job, cardIndex: idx })}
+                              onClick={() => {
+                                setConfirmedGapSkills([]);
+                                if (!cvVisaLabel && profileSummary?.visa_status) {
+                                  setCvVisaLabel(profileSummary.visa_status.replaceAll("_", " "));
+                                }
+                                setPackPreviewTarget({ job, cardIndex: idx });
+                              }}
                               className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:bg-blue-300 text-white rounded-xl text-xs font-bold shadow-xs hover:scale-105 active:scale-95 transition-all flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
                             >
                               {isGenerating ? (
@@ -1815,10 +2018,14 @@ export default function DashboardPage() {
                                     className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border cursor-pointer transition-all ${
                                       trackerStatus === st.id
                                         ? "bg-blue-600 text-white border-blue-600"
+                                        : st.id === "followup_sent" && followupDue
+                                        ? "bg-amber-50 text-amber-800 border-amber-300 hover:border-amber-500"
                                         : "bg-white text-gray-600 border-gray-200 hover:border-blue-400"
                                     }`}
                                   >
-                                    {st.label}
+                                    {st.id === "followup_sent" && followupDue && trackerStatus !== "followup_sent"
+                                      ? "Follow-Up Due"
+                                      : st.label}
                                   </button>
                                 ))}
                                 {followupDue && (
@@ -2859,6 +3066,101 @@ ${user?.email?.split("@")[0] || "Candidate"}`;
                 {packPreviewTarget.job.visa_feasibility_note}
               </div>
             )}
+
+            {/* 1-Click Skill Gap Bridge */}
+            {(() => {
+              const missingGaps = extractMissingJdKeywords(
+                packPreviewTarget.job.job_description || "",
+                packPreviewTarget.job.job_title,
+                profileSummary?.skills || []
+              );
+              const projectedFit = Math.min(98, 86 + confirmedGapSkills.length * 4);
+              return (
+                <div className="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-3.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-emerald-950">
+                      1-Click Skill Gap Bridge (Truth-Locked)
+                    </span>
+                    <span className="text-[11px] font-extrabold text-emerald-800 bg-white px-2 py-0.5 rounded-full border border-emerald-200">
+                      Projected Match: {projectedFit}%
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-emerald-900/80">
+                    Top keywords requested in this JD. Tap only skills you genuinely possess to Confirm &amp; Include Truthfully:
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {missingGaps.map((skill) => {
+                      const selected = confirmedGapSkills.includes(skill);
+                      return (
+                        <button
+                          key={skill}
+                          type="button"
+                          onClick={() =>
+                            setConfirmedGapSkills((prev) =>
+                              prev.includes(skill) ? prev.filter((s) => s !== skill) : [...prev, skill]
+                            )
+                          }
+                          className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition-all cursor-pointer ${
+                            selected
+                              ? "bg-emerald-600 text-white border-emerald-600"
+                              : "bg-white text-emerald-900 border-emerald-300 hover:border-emerald-500"
+                          }`}
+                        >
+                          {selected ? `Included: ${skill}` : `+ Confirm & Include Truthfully: ${skill}`}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
+
+            {/* Optional Text-Only UAE CV Header Metadata Toggles */}
+            <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-2">
+              <div className="text-xs font-bold text-slate-900">
+                UAE CV Header Metadata (Optional, Text-Only ATS Header)
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-600 mb-1">Visa Status</label>
+                  <select
+                    value={cvVisaLabel}
+                    onChange={(e) => setCvVisaLabel(e.target.value)}
+                    className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-xl text-gray-900"
+                  >
+                    <option value="">Omit</option>
+                    <option value="UAE Residence Visa">UAE Residence Visa</option>
+                    <option value="UAE Visit Visa">UAE Visit Visa</option>
+                    <option value="Golden Visa Holder">Golden Visa Holder</option>
+                    <option value="GCC Transferable Visa">GCC Transferable Visa</option>
+                    <option value="Requires Employment Visa">Requires Employment Visa</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-600 mb-1">Availability</label>
+                  <select
+                    value={cvAvailability}
+                    onChange={(e) => setCvAvailability(e.target.value)}
+                    className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-xl text-gray-900"
+                  >
+                    <option value="">Omit</option>
+                    <option value="Immediate Joiner">Immediate Joiner</option>
+                    <option value="1 Month Notice">1 Month Notice</option>
+                    <option value="2 Months Notice">2 Months Notice</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-600 mb-1">Languages Spoken</label>
+                  <input
+                    type="text"
+                    value={cvLanguages}
+                    onChange={(e) => setCvLanguages(e.target.value)}
+                    placeholder="e.g. English, Arabic"
+                    className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-xl text-gray-900"
+                  />
+                </div>
+              </div>
+            </div>
 
             <div className="flex items-center justify-between gap-3 pt-2 border-t border-gray-100">
               <div className="text-xs text-gray-600">

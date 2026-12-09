@@ -197,7 +197,7 @@ def test_search_jobs_api_endpoint(client, auth_headers):
 
 
 def test_search_direct_careers_hidden_gem_and_source_type():
-    """source_type='direct_careers' discovers ATS portal listings tagged 'Direct Company Portal • Hidden Gem'."""
+    """source_type='direct_careers' discovers ATS portal listings tagged 'Direct Company Portal • No Aggregator Noise'."""
     clear_jsearch_cache()
     ddg_ats_html = """
     <div class="result">
@@ -227,7 +227,7 @@ def test_search_direct_careers_hidden_gem_and_source_type():
     assert jobs[0]["company_name"] == "Careem"
     assert jobs[0]["external_job_id"] == "GH-409199911"
     assert jobs[0]["source_board"] == "Greenhouse"
-    assert jobs[0]["source_badge"] == "Direct Company Portal \u2022 Hidden Gem"
+    assert jobs[0]["source_badge"] == "Direct Company Portal \u2022 No Aggregator Noise"
     assert jobs[0]["work_mode"] == "remote"
     assert jobs[0]["apply_url"] == "https://boards.greenhouse.io/careem/jobs/409199911"
 
@@ -238,7 +238,7 @@ def test_search_direct_careers_hidden_gem_and_source_type():
 
 
 def test_search_hiring_posts_warm_leads():
-    """source_type='hiring_posts' extracts manager/recruiter LinkedIn posts tagged 'Direct Manager Post • Warm Lead'."""
+    """source_type='hiring_posts' extracts manager/recruiter LinkedIn posts tagged 'Warm Manager Post'."""
     clear_jsearch_cache()
     ddg_posts_html = """
     <div class="result">
@@ -264,7 +264,7 @@ def test_search_hiring_posts_warm_leads():
     assert posts[0]["company_name"] == "Tariq Al-Mansoor"
     assert posts[0]["external_job_id"] == "LP-7288112233445566"
     assert posts[0]["source_board"] == "LinkedIn Post"
-    assert posts[0]["source_badge"] == "Direct Manager Post \u2022 Warm Lead"
+    assert posts[0]["source_badge"] == "Warm Manager Post"
     assert posts[0]["work_mode"] == "remote"
     assert posts[0]["apply_url"].startswith("https://www.linkedin.com/posts/")
 

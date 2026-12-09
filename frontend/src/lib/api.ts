@@ -453,6 +453,44 @@ export interface DiscoveryGeneratePayload {
   language?: "en" | "ar" | "bilingual";
   delivery_email?: string | null;
   candidate_override?: CandidateOverridePayload | null;
+  cv_visa_label?: string | null;
+  cv_availability?: string | null;
+  cv_languages?: string | null;
+  confirmed_skills?: string[];
+}
+
+export interface GratuitySalaryEstimateRequest {
+  basic_salary_aed: number;
+  years_of_service: number;
+  contract_type?: string;
+  target_role?: string;
+  target_country?: string;
+  experience_level?: string;
+}
+
+export interface GratuitySalaryEstimateResponse {
+  basic_salary_aed: number;
+  years_of_service: number;
+  contract_type: string;
+  daily_basic_wage_aed: number;
+  first_five_years_aed: number;
+  post_five_years_aed: number;
+  total_gratuity_aed: number;
+  capped_at_two_years: boolean;
+  legal_note: string;
+  salary_benchmark: {
+    target_role: string;
+    target_country: string;
+    monthly_total_low_aed: number;
+    monthly_total_high_aed: number;
+    monthly_midpoint_aed: number;
+    basic_salary_aed: number;
+    housing_allowance_aed: number;
+    transport_allowance_aed: number;
+    benchmark_range_aed: string;
+    recommended_split: string;
+    counter_offer_script: string;
+  };
 }
 
 export interface DiscoveryGenerateResponse {
@@ -1389,6 +1427,15 @@ async startVoiceSimulator(payload: {
 
   async adminProxyGenerateBundle(payload: AdminProxyGenerateRequest): Promise<DiscoveryGenerateResponse> {
     return this.request<DiscoveryGenerateResponse>("/admin/proxy/generate-bundle", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async estimateGratuityAndSalary(
+    payload: GratuitySalaryEstimateRequest
+  ): Promise<GratuitySalaryEstimateResponse> {
+    return this.request<GratuitySalaryEstimateResponse>("/public/gratuity-estimate", {
       method: "POST",
       body: JSON.stringify(payload),
     });

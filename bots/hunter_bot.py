@@ -498,9 +498,9 @@ def _infer_source_badge(url: Optional[str], explicit_badge: Optional[str] = None
         return explicit_badge
     low = (url or "").lower()
     if any(dom in low for dom in _ATS_PORTAL_DOMAINS):
-        return "Direct Company Portal • Hidden Gem"
+        return "Direct Company Portal • No Aggregator Noise"
     if "linkedin.com/posts/" in low or "linkedin.com/pulse/" in low:
-        return "Direct Manager Post • Warm Lead"
+        return "Warm Manager Post"
     return None
 
 
@@ -591,7 +591,7 @@ def search_direct_careers_jobs(
             "real_url": real_url,
             "external_job_id": ext_id,
             "source_board": board,
-            "source_badge": "Direct Company Portal • Hidden Gem",
+            "source_badge": "Direct Company Portal • No Aggregator Noise",
             "job_description": f"{snippet} Direct ATS portal opening at {company} ({board}).",
             "publisher": board,
             "posted_date": "Direct ATS Portal",
@@ -659,7 +659,7 @@ def search_hiring_posts(
             "real_url": real_url,
             "external_job_id": ext_id,
             "source_board": "LinkedIn Post",
-            "source_badge": "Direct Manager Post • Warm Lead",
+            "source_badge": "Warm Manager Post",
             "job_description": f"{snippet or clean_title} (Warm recruiter/manager post on LinkedIn).",
             "publisher": "LinkedIn Post",
             "posted_date": "Warm Hiring Post",
@@ -812,7 +812,7 @@ def search_jobs(
                 # Store raw item for cache and register URL for post-unlock resolution
                 badge = _infer_source_badge(real_url)
                 if src_mode == "direct_careers" and not badge:
-                    badge = "Direct Company Portal • Hidden Gem"
+                    badge = "Direct Company Portal • No Aggregator Noise"
                 _register_job_url(company, title, real_url)
                 fetched_iso = datetime.now(timezone.utc).isoformat()
                 raw_cache_items.append({

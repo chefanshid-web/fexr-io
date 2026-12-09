@@ -17,9 +17,16 @@ from sqlalchemy.orm import Session
 
 from bots.hunter_bot import search_jobs
 from bots.network_bot import NetworkBot
+from bots.prep_bot import calculate_uae_gratuity, estimate_gcc_salary_and_script
 from bots.questionnaire_bot import QuestionnaireBot
 from database import get_db
-from schemas import InstantMatchItem, InstantMatchRequest, InstantMatchResponse
+from schemas import (
+    GratuitySalaryEstimateRequest,
+    GratuitySalaryEstimateResponse,
+    InstantMatchItem,
+    InstantMatchRequest,
+    InstantMatchResponse,
+)
 from services.enrichment_pipeline import (
     fetch_linkedin_profile_by_id,
     get_connector_status,
@@ -266,4 +273,29 @@ async def public_instant_match_from_resume(
         linkedin_url=linkedin,
         total_matches=len(matches),
         matches=matches,
+    )
+
+
+@router.post("/gratuity-estimate", response_model=GratuitySalaryEstimateResponse)
+def estimate_uae_gratuity_and_salary(
+    payload: GratuitySalaryEstimateRequest,
+) -> GratuitySalaryEstimateResponse:
+    """
+    Free Public Lead-Magnet Calculator:
+    Estimates UAE End-of-Service Gratuity under Federal Decree-Law No. 33 of 2021
+    plus GCC role monthly salary range & Basic/Housing/Transport breakdown in AED.
+    """
+    gratuity = calculate_uae_gratuity(
+        basic_salary_aed=payload.basic_salary_aed,
+        years_of_service=payload.years_of_service,
+        contract_type=payload.contract_type,
+    )
+    benchmark = estimate_gcc_salary_and_script(
+        role=payload.target_role,
+        target_country=payload.target_country,
+        experience_level=payload.experience_level,
+    )
+    return GratuitySalaryEstimateResponse(
+        **gratuity,
+        salary_benchmark=benchmark,
     )

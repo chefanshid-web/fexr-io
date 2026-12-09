@@ -500,6 +500,10 @@ function LoginContent() {
         </div>
 
         <div className="flex items-center justify-center gap-4 text-[11px] text-slate-500 pt-1">
+          <Link href="/tools" className="hover:text-slate-300 transition-colors">
+            UAE Tools
+          </Link>
+          <span>•</span>
           <Link href="/privacy" className="hover:text-slate-300 transition-colors">
             Privacy Policy
           </Link>
