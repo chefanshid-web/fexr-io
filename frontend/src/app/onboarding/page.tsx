@@ -321,8 +321,8 @@ export default function OnboardingPage() {
   };
 
   return (
-    <div className="min-h-screen bg-gray-50 flex flex-col justify-center items-center py-10 px-4">
-      <div className="w-full max-w-2xl space-y-6">
+    <div className="min-h-screen bg-gray-50 flex flex-col justify-center items-center py-6 sm:py-10 pb-24 sm:pb-12 px-3 sm:px-4 overflow-x-hidden max-w-full">
+      <div className="w-full max-w-2xl space-y-6 min-w-0">
         <JourneyStepper currentStep={1} variant="light" />
 
         {/* Header Branding & Step Indicator */}

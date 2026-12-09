@@ -199,15 +199,15 @@ export default function InstantMatchPage() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 selection:bg-emerald-500 selection:text-white">
+    <div className="min-h-screen bg-slate-950 text-slate-100 selection:bg-emerald-500 selection:text-white pb-24 sm:pb-12 overflow-x-hidden max-w-full">
       {/* Top Navbar */}
       <header className="border-b border-slate-800/80 bg-slate-950/90 backdrop-blur-md sticky top-0 z-30">
-        <div className="max-w-5xl mx-auto px-4 py-3.5 flex items-center justify-between">
-          <Link href="/match" className="inline-flex items-center gap-2.5">
+        <div className="max-w-5xl mx-auto px-3 sm:px-4 py-3 flex flex-wrap items-center justify-between gap-2 min-w-0">
+          <Link href="/match" className="inline-flex items-center gap-2.5 shrink-0">
             <Logo size="md" variant="light" />
           </Link>
 
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
             {referralCode && (
               <span className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-semibold text-blue-300 bg-blue-950/60 border border-blue-800/80 px-2.5 py-1 rounded-full">
                 Referral Applied ({referralCode})
@@ -238,7 +238,7 @@ export default function InstantMatchPage() {
         </div>
       </header>
 
-      <main className="max-w-5xl mx-auto px-4 py-8 sm:py-12 space-y-10">
+      <main className="max-w-5xl mx-auto px-3 sm:px-4 py-6 sm:py-12 space-y-8 sm:space-y-10 min-w-0">
         <div className="max-w-3xl mx-auto">
           <JourneyStepper currentStep={1} variant="dark" />
         </div>

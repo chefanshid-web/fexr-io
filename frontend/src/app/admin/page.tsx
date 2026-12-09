@@ -364,22 +364,22 @@ export default function AdminDashboardPage() {
   };
 
   return (
-    <div className="min-h-screen bg-gray-50 text-gray-900 pb-16">
+    <div className="min-h-screen bg-gray-50 text-gray-900 pb-24 sm:pb-16 overflow-x-hidden max-w-full">
       {/* Header */}
       <header className="bg-gray-900 text-white border-b border-gray-800 sticky top-0 z-20">
-        <div className="max-w-6xl mx-auto px-4 py-3.5 flex items-center justify-between">
-          <div className="flex items-center gap-3">
+        <div className="max-w-6xl mx-auto px-3 sm:px-4 py-3 flex flex-wrap items-center justify-between gap-2.5 min-w-0">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
             <Logo size="md" variant="light" />
-            <span className="text-xs bg-red-500/20 text-red-400 border border-red-500/30 px-2.5 py-0.5 rounded-full font-bold uppercase tracking-wider flex items-center gap-1.5">
+            <span className="text-[10px] sm:text-xs bg-red-500/20 text-red-400 border border-red-500/30 px-2.5 py-0.5 rounded-full font-bold uppercase tracking-wider flex items-center gap-1.5">
               <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
               Shadow Admin Panel
             </span>
           </div>
 
-          <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-4">
             {/* God Mode Toggle Switch */}
-            <div className="flex items-center gap-2 bg-gray-800 px-3 py-1.5 rounded-xl border border-gray-700">
-              <span className="text-xs font-bold text-gray-300">🔴 God Mode:</span>
+            <div className="flex items-center gap-2 bg-gray-800 px-2.5 sm:px-3 py-1.5 rounded-xl border border-gray-700">
+              <span className="text-[11px] sm:text-xs font-bold text-gray-300">God Mode:</span>
               <button
                 type="button"
                 onClick={() => setGodModeEnabled(!godModeEnabled)}
@@ -393,22 +393,22 @@ export default function AdminDashboardPage() {
 
             <Link
               href="/dashboard"
-              className="text-xs font-semibold text-gray-400 hover:text-white transition-colors"
+              className="text-xs font-semibold text-gray-300 hover:text-white transition-colors whitespace-nowrap"
             >
-              Exit to Dashboard →
+              Exit to Dashboard &rarr;
             </Link>
           </div>
         </div>
       </header>
 
-      <main className="max-w-6xl mx-auto px-4 py-8 space-y-8 animate-in fade-in duration-300">
+      <main className="max-w-6xl mx-auto px-3 sm:px-4 py-6 sm:py-8 space-y-6 sm:space-y-8 min-w-0 animate-in fade-in duration-300">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h1 className="text-2xl font-black text-gray-900 tracking-tight">System & Account Control</h1>
             <p className="text-xs text-gray-500">Upload &amp; apply on behalf of third-party candidates (0 AED) or manage accounts.</p>
           </div>
 
-          <div className="flex items-center gap-2 bg-white border border-gray-200 p-1 rounded-2xl shadow-2xs">
+          <div className="flex flex-wrap items-center gap-2 bg-white border border-gray-200 p-1 rounded-2xl shadow-2xs max-w-full">
             <button
               type="button"
               onClick={() => setAdminTab("proxy")}

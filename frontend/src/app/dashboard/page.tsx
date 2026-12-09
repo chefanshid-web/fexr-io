@@ -881,90 +881,144 @@ export default function DashboardPage() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 text-gray-900 pb-16">
+    <div className="min-h-screen bg-gray-50 text-gray-900 pb-24 sm:pb-12 overflow-x-hidden max-w-full">
       {/* Top Header */}
       <header className="bg-white border-b border-gray-200 sticky top-0 z-20 shadow-2xs">
-        <div className="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <Logo size="md" />
-            <span className="text-xs bg-blue-50 text-blue-700 px-2 py-0.5 rounded-full font-mono font-semibold border border-blue-100">
-              GCC Co-Pilot
-            </span>
+        <div className="max-w-6xl mx-auto px-3 sm:px-4 py-2.5 sm:py-3 flex flex-col gap-2 md:flex-row md:items-center md:justify-between min-w-0">
+          {/* Row 1: Brand + Primary Actions */}
+          <div className="flex items-center justify-between gap-2 min-w-0 w-full md:w-auto">
+            <div className="flex items-center gap-2 min-w-0 shrink-0">
+              <Logo size="md" />
+              <span className="hidden sm:inline-block text-xs bg-blue-50 text-blue-700 px-2 py-0.5 rounded-full font-mono font-semibold border border-blue-100">
+                GCC Co-Pilot
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap justify-end md:hidden">
+              <button
+                type="button"
+                onClick={() => setShowPaymentModal(true)}
+                className="px-2.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-[11px] font-bold shadow-2xs transition-all cursor-pointer whitespace-nowrap"
+              >
+                + Credits
+              </button>
+
+              {isAdmin && (
+                <Link
+                  href="/admin"
+                  className="text-[11px] font-bold text-red-700 bg-red-50 hover:bg-red-100 px-2 py-1.5 rounded-lg border border-red-200 transition-colors whitespace-nowrap"
+                >
+                  Admin
+                </Link>
+              )}
+
+              <button
+                type="button"
+                onClick={() => api.logout()}
+                className="px-2 py-1.5 text-[11px] text-gray-600 hover:text-gray-900 font-semibold border border-gray-200 rounded-lg bg-gray-50 transition-colors whitespace-nowrap cursor-pointer"
+              >
+                Sign Out
+              </button>
+            </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
-            {/* Dual Wallet Badges */}
-            <div
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-bold transition-all duration-300 ${
-                walletPulsing
-                  ? "bg-blue-100 border-blue-400 text-blue-900 scale-105 shadow-md"
-                  : "bg-blue-50/80 border-blue-100 text-blue-700"
-              }`}
-              title="Credits used to run Bot 3 & Bot 4 for job applications"
-            >
-              <span>🎯</span>
-              <span>{hasSub ? "Vacancies: Unlimited" : `Vacancies: ${vacancyCreditsLeft}`}</span>
-            </div>
-
-            <div
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-purple-100 bg-purple-50/80 text-purple-700 text-xs font-bold"
-              title="Credits used to unlock Line Manager WhatsApp, Email & LinkedIn"
-            >
-              <span>📇</span>
-              <span>Contacts: {contactCreditsLeft}</span>
-            </div>
-
-            {/* Top Up Button */}
-            <button
-              onClick={() => setShowPaymentModal(true)}
-              className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-2xs hover:scale-105 active:scale-95 transition-all cursor-pointer whitespace-nowrap ml-1"
-            >
-              + Buy Credits
-            </button>
-
-            {/* Quick Navigation Links */}
-            <Link
-              href="/tools"
-              className="text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 px-2.5 py-1.5 rounded-lg transition-colors hidden sm:inline-flex items-center gap-1"
-            >
-              UAE Tools
-            </Link>
-
-            <Link
-              href="/simulator"
-              className="text-xs font-semibold text-gray-600 hover:text-blue-600 hover:bg-gray-100 px-2.5 py-1.5 rounded-lg transition-colors hidden sm:inline-flex items-center gap-1"
-            >
-              <span>🎙️</span> Simulator
-            </Link>
-
-            <Link
-              href="/settings"
-              className="text-xs font-semibold text-gray-600 hover:text-blue-600 hover:bg-gray-100 px-2.5 py-1.5 rounded-lg transition-colors hidden sm:inline-flex items-center gap-1"
-            >
-              <span>⚙️</span> Settings
-            </Link>
-
-            {isAdmin && (
-              <Link
-                href="/admin"
-                className="text-xs font-bold text-red-700 bg-red-50 hover:bg-red-100 px-2.5 py-1.5 rounded-lg border border-red-200 transition-colors flex items-center gap-1"
+          {/* Row 2 on mobile / Right cluster on desktop */}
+          <div className="flex flex-wrap items-center justify-between md:justify-end gap-1.5 sm:gap-2 min-w-0 pt-1.5 border-t border-gray-100 md:pt-0 md:border-t-0">
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
+              <div
+                className={`flex items-center gap-1 px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-full border text-[11px] sm:text-xs font-bold transition-all duration-300 ${
+                  walletPulsing
+                    ? "bg-blue-100 border-blue-400 text-blue-900 scale-105 shadow-md"
+                    : "bg-blue-50/80 border-blue-100 text-blue-700"
+                }`}
+                title="Credits used to run Bot 3 & Bot 4 for job applications"
               >
-                <span>👑</span> Admin
-              </Link>
-            )}
+                <span>{hasSub ? "Vacancies: Unlimited" : `Vacancies: ${vacancyCreditsLeft}`}</span>
+              </div>
 
-            <button
-              onClick={() => api.logout()}
-              className="text-xs text-gray-500 hover:text-gray-900 font-medium transition-colors"
-            >
-              Sign Out
-            </button>
+              <div
+                className="flex items-center gap-1 px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-full border border-purple-100 bg-purple-50/80 text-purple-700 text-[11px] sm:text-xs font-bold"
+                title="Credits used to unlock Line Manager WhatsApp, Email & LinkedIn"
+              >
+                <span>Contacts: {contactCreditsLeft}</span>
+              </div>
+            </div>
+
+            <div className="flex md:hidden items-center gap-1.5 text-[11px] font-semibold">
+              <Link
+                href="/tools"
+                className="px-2 py-1 rounded-lg bg-blue-50 text-blue-700 border border-blue-200"
+              >
+                Tools
+              </Link>
+              <Link
+                href="/simulator"
+                className="px-2 py-1 rounded-lg bg-gray-100 text-gray-700"
+              >
+                Voice
+              </Link>
+              <Link
+                href="/settings"
+                className="px-2 py-1 rounded-lg bg-gray-100 text-gray-700"
+              >
+                Settings
+              </Link>
+            </div>
+
+            {/* Desktop-only action buttons */}
+            <div className="hidden md:flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowPaymentModal(true)}
+                className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-2xs hover:scale-105 active:scale-95 transition-all cursor-pointer whitespace-nowrap"
+              >
+                + Buy Credits
+              </button>
+
+              <Link
+                href="/tools"
+                className="text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 px-2.5 py-1.5 rounded-lg transition-colors inline-flex items-center gap-1"
+              >
+                UAE Tools
+              </Link>
+
+              <Link
+                href="/simulator"
+                className="text-xs font-semibold text-gray-600 hover:text-blue-600 hover:bg-gray-100 px-2.5 py-1.5 rounded-lg transition-colors inline-flex items-center gap-1"
+              >
+                Simulator
+              </Link>
+
+              <Link
+                href="/settings"
+                className="text-xs font-semibold text-gray-600 hover:text-blue-600 hover:bg-gray-100 px-2.5 py-1.5 rounded-lg transition-colors inline-flex items-center gap-1"
+              >
+                Settings
+              </Link>
+
+              {isAdmin && (
+                <Link
+                  href="/admin"
+                  className="text-xs font-bold text-red-700 bg-red-50 hover:bg-red-100 px-2.5 py-1.5 rounded-lg border border-red-200 transition-colors flex items-center gap-1"
+                >
+                  Admin
+                </Link>
+              )}
+
+              <button
+                type="button"
+                onClick={() => api.logout()}
+                className="text-xs text-gray-500 hover:text-gray-900 font-medium transition-colors cursor-pointer"
+              >
+                Sign Out
+              </button>
+            </div>
           </div>
         </div>
       </header>
 
       {/* Main Container */}
-      <main className="max-w-6xl mx-auto px-4 py-8 space-y-8 animate-in fade-in duration-300">
+      <main className="max-w-6xl mx-auto px-3 sm:px-4 py-5 sm:py-8 space-y-6 sm:space-y-8 min-w-0 animate-in fade-in duration-300">
         <JourneyStepper
           currentStep={
             applications.some((a) => a.is_unlocked) ||
@@ -1017,7 +1071,7 @@ export default function DashboardPage() {
 
               {showWeeklyPlan && (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
-                  <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-2">
+                  <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-2 min-w-0">
                     <div className="text-xs font-bold text-slate-900">
                       Top High-Match UAE Roles to Unlock ({priorityRoles.length})
                     </div>
@@ -1052,7 +1106,7 @@ export default function DashboardPage() {
                     )}
                   </div>
 
-                  <div className="bg-amber-50/60 border border-amber-200 rounded-2xl p-3.5 space-y-2">
+                  <div className="bg-amber-50/60 border border-amber-200 rounded-2xl p-3.5 space-y-2 min-w-0">
                     <div className="text-xs font-bold text-amber-950">
                       Day-3 Follow-Up Reminders Due ({dueFollowups.length})
                     </div>
@@ -1144,8 +1198,8 @@ export default function DashboardPage() {
 
         {/* Viral "Give 1, Get 1 Free" Referral Wallet Card */}
         {user?.referral_code && (
-          <section className="bg-gradient-to-r from-slate-900 via-blue-950 to-slate-900 text-white rounded-3xl border border-blue-800/60 p-5 shadow-md flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div className="space-y-1">
+          <section className="bg-gradient-to-r from-slate-900 via-blue-950 to-slate-900 text-white rounded-3xl border border-blue-800/60 p-4 sm:p-5 shadow-md flex flex-col md:flex-row md:items-center justify-between gap-4 min-w-0">
+            <div className="space-y-1 min-w-0 flex-1">
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="text-[10px] font-black uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 px-2.5 py-0.5 rounded-full">
                   Give 1, Get 1 Free
@@ -1159,12 +1213,12 @@ export default function DashboardPage() {
                 Share your invite link. When a friend completes their first paid unlock (10 AED+) or wallet top-up, you automatically earn{" "}
                 <strong className="text-emerald-300">+10 vacancy credits (1 free unlock)</strong>.
               </p>
-              <div className="text-[11px] font-mono text-blue-200 bg-slate-950/70 border border-slate-800 rounded-xl px-3 py-1.5 inline-block max-w-full truncate">
+              <div className="text-[11px] font-mono text-blue-200 bg-slate-950/70 border border-slate-800 rounded-xl px-3 py-1.5 block w-full max-w-full break-all">
                 {`https://frontend-opal-tau-20.vercel.app/match?ref=${user.referral_code}`}
               </div>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => {
@@ -1192,38 +1246,38 @@ export default function DashboardPage() {
         )}
 
         {/* Top Tabs: Analyze Job / Community / Analytics with Fade Transition */}
-        <div className="flex border-b border-gray-200 space-x-6">
+        <div className="flex flex-wrap gap-x-4 gap-y-1 sm:gap-x-6 border-b border-gray-200 min-w-0">
           <button
             onClick={() => setMainTab("analyze")}
-            className={`pb-3 text-xs font-bold transition-all border-b-2 flex items-center gap-2 cursor-pointer ${
+            className={`pb-2.5 text-xs font-bold transition-all border-b-2 flex items-center gap-1.5 cursor-pointer ${
               mainTab === "analyze"
                 ? "border-blue-600 text-blue-600"
                 : "border-transparent text-gray-500 hover:text-gray-800"
             }`}
           >
-            <span>🎯</span> GCC Job Vacancies (Bot 3)
+            <span>GCC Job Vacancies (Bot 3)</span>
           </button>
 
           <button
             onClick={() => setMainTab("community")}
-            className={`pb-3 text-xs font-bold transition-all border-b-2 flex items-center gap-2 cursor-pointer ${
+            className={`pb-2.5 text-xs font-bold transition-all border-b-2 flex items-center gap-1.5 cursor-pointer ${
               mainTab === "community"
                 ? "border-blue-600 text-blue-600"
                 : "border-transparent text-gray-500 hover:text-gray-800"
             }`}
           >
-            <span>🌐</span> Community Board
+            <span>Community Board</span>
           </button>
 
           <button
             onClick={() => setMainTab("analytics")}
-            className={`pb-3 text-xs font-bold transition-all border-b-2 flex items-center gap-2 cursor-pointer ${
+            className={`pb-2.5 text-xs font-bold transition-all border-b-2 flex items-center gap-1.5 cursor-pointer ${
               mainTab === "analytics"
                 ? "border-blue-600 text-blue-600"
                 : "border-transparent text-gray-500 hover:text-gray-800"
             }`}
           >
-            <span>📊</span> Analytics & Match Rates
+            <span>Analytics &amp; Match Rates</span>
           </button>
         </div>
 
@@ -1231,7 +1285,7 @@ export default function DashboardPage() {
         {mainTab === "analyze" && (
           <div className="space-y-6 animate-in fade-in duration-300">
             {/* Hunter Bot (Bot 6) Job Search Header */}
-            <div className="bg-white p-6 rounded-3xl border border-gray-200 shadow-sm space-y-5">
+            <div className="bg-white p-4 sm:p-6 rounded-3xl border border-gray-200 shadow-sm space-y-5 min-w-0">
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div className="space-y-1">
                   <div className="flex items-center gap-2 flex-wrap">
@@ -1334,7 +1388,7 @@ export default function DashboardPage() {
                     <span className="text-[11px] font-bold text-gray-600 uppercase tracking-wider">
                       Document Language:
                     </span>
-                    <div className="inline-flex rounded-xl border border-gray-200 bg-gray-50 p-1 text-xs font-bold">
+                    <div className="inline-flex flex-wrap gap-1 rounded-xl border border-gray-200 bg-gray-50 p-1 text-xs font-bold max-w-full">
                       {(
                         [
                           { id: "en", label: "English" },
@@ -1381,7 +1435,7 @@ export default function DashboardPage() {
                   <span className="text-[11px] font-bold text-gray-600 uppercase tracking-wider">
                     Feed Source:
                   </span>
-                  <div className="inline-flex flex-wrap rounded-xl border border-gray-200 bg-gray-50 p-1 text-xs font-bold gap-1">
+                  <div className="inline-flex flex-wrap rounded-xl border border-gray-200 bg-gray-50 p-1 text-xs font-bold gap-1 max-w-full">
                     {(
                       [
                         { id: "all", label: "All Verified Jobs" },
@@ -2232,7 +2286,7 @@ export default function DashboardPage() {
               </div>
 
               {/* Sliding Underline Tabs */}
-              <div className="flex border-b border-gray-200 px-6 bg-white gap-3 overflow-x-auto">
+              <div className="flex flex-wrap border-b border-gray-200 px-4 sm:px-6 bg-white gap-2 sm:gap-3">
                 {selectedApp.assets?.map((asset) => (
                   <button
                     key={asset.asset_type}

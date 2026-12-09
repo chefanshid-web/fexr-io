@@ -28,7 +28,7 @@ export default function JourneyStepper({
           : "bg-white border-gray-200 text-gray-800 shadow-2xs"
       }`}
     >
-      <ol className="grid grid-cols-3 gap-2 sm:gap-4 items-center">
+      <ol className="flex flex-wrap items-center justify-between gap-2 sm:grid sm:grid-cols-3 sm:gap-4">
         {STEPS.map((step) => {
           const isCompleted = step.id < currentStep;
           const isActive = step.id === currentStep;
@@ -36,7 +36,7 @@ export default function JourneyStepper({
           return (
             <li
               key={step.id}
-              className="flex items-center justify-center sm:justify-start gap-2 min-w-0"
+              className="flex items-center justify-start gap-1.5 sm:gap-2 min-w-0"
             >
               <span
                 className={`w-5 h-5 sm:w-6 sm:h-6 shrink-0 rounded-full flex items-center justify-center text-[11px] font-black transition-colors ${
@@ -69,7 +69,7 @@ export default function JourneyStepper({
                 )}
               </span>
               <span
-                className={`text-[11px] sm:text-xs truncate ${
+                className={`text-[11px] sm:text-xs sm:truncate ${
                   isActive
                     ? isDark
                       ? "font-extrabold text-white"
