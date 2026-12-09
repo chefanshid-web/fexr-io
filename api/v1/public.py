@@ -19,13 +19,17 @@ from bots.hunter_bot import search_jobs
 from bots.network_bot import NetworkBot
 from bots.prep_bot import calculate_uae_gratuity, estimate_gcc_salary_and_script
 from bots.questionnaire_bot import QuestionnaireBot
+from sqlalchemy.orm import selectinload
+
 from database import get_db
+from models import UserReview
 from schemas import (
     GratuitySalaryEstimateRequest,
     GratuitySalaryEstimateResponse,
     InstantMatchItem,
     InstantMatchRequest,
     InstantMatchResponse,
+    PublicReviewsResponse,
 )
 from services.enrichment_pipeline import (
     fetch_linkedin_profile_by_id,
@@ -80,6 +84,34 @@ def _validate_and_normalize_linkedin(raw_url: Optional[str]) -> Optional[str]:
 def public_connector_status() -> dict[str, bool]:
     """Reports safe boolean connection status of configured LinkedIn/Email/Job APIs."""
     return get_connector_status()
+
+
+@router.get("/reviews", response_model=PublicReviewsResponse)
+def get_public_reviews(db: Session = Depends(get_db)) -> PublicReviewsResponse:
+    """
+    Returns featured/approved candidate reviews and aggregate rating stats
+    for public /match and /login social proof.
+    """
+    all_reviews = (
+        db.query(UserReview)
+        .options(selectinload(UserReview.comments))
+        .order_by(UserReview.created_at.desc())
+        .all()
+    )
+    total = len(all_reviews)
+    avg = round(sum(r.rating for r in all_reviews) / total, 1) if total > 0 else 0.0
+    featured = [r for r in all_reviews if r.is_featured]
+    if featured:
+        display_reviews = featured[:12]
+    else:
+        display_reviews = [r for r in all_reviews if r.rating >= 4][:12]
+
+    return PublicReviewsResponse(
+        average_rating=avg,
+        total_reviews=total,
+        featured_count=len(featured),
+        reviews=display_reviews,
+    )
 
 
 def _build_instant_matches(

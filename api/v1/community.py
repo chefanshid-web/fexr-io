@@ -6,21 +6,26 @@ Allows candidates to share job opportunities and instantly analyze community-sha
 with Bot 3 (MatcherBot) without re-pasting the JD.
 """
 
+import re
 from typing import List, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from api.deps import get_current_user, get_current_user_profile
 from bots.matcher_bot import MatcherBot
 from database import get_db
 from enums import ApplicationStatus
-from models import CommunityPost, JobApplication, JobPosting, Profile, User
+from models import CommunityPost, JobApplication, JobPosting, Profile, ReviewComment, User, UserReview
 from schemas import (
     CommunityPostCreate,
     CommunityPostResponse,
     JobApplicationResponse,
+    ReviewCommentCreate,
+    ReviewCommentResponse,
+    UserReviewCreate,
+    UserReviewResponse,
 )
 from services import credit_service
 
@@ -136,3 +141,112 @@ def analyze_community_post(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to analyze community job posting. Deducted credit has been refunded.",
         )
+def _sanitize_review_text(raw: str, min_len: int, field_label: str) -> str:
+    """Strips HTML/script markup and normalizes whitespace safely."""
+    no_scripts = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", raw or "", flags=re.IGNORECASE | re.DOTALL)
+    no_tags = re.sub(r"<[^>]+>", " ", no_scripts)
+    cleaned = re.sub(r"\s+", " ", no_tags).strip()
+    if len(cleaned) < min_len:
+        raise HTTPException(
+            status_code=422,
+            detail=f"{field_label} must be at least {min_len} plain-text characters.",
+        )
+    return cleaned
+
+
+def _resolve_reviewer_identity(current_user: User, db: Session, requested_name: Optional[str]) -> tuple[str, Optional[str]]:
+    profile = db.query(Profile).filter(Profile.user_id == current_user.id).first()
+    profile_name = ""
+    role_badge = None
+    if profile:
+        profile_name = f"{profile.first_name or ''} {profile.last_name or ''}".strip()
+        role_badge = (profile.target_job_title or "").strip() or None
+
+    if getattr(current_user, "is_super_admin", False):
+        role_badge = "Super-Admin"
+    elif getattr(current_user, "is_admin", False) or getattr(current_user, "role", "") == "admin":
+        role_badge = "Admin"
+
+    if requested_name and requested_name.strip():
+        display = _sanitize_review_text(requested_name, 2, "Display name")[:120]
+    elif profile_name:
+        display = profile_name[:120]
+    else:
+        display = (current_user.email.split("@")[0].replace(".", " ").title() or "Candidate")[:120]
+
+    return display, role_badge
+
+
+@router.get("/reviews", response_model=List[UserReviewResponse])
+def list_community_reviews(
+    skip: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1, le=100),
+    db: Session = Depends(get_db),
+) -> List[UserReview]:
+    """Lists verified user reviews and their nested comment threads, newest first."""
+    return (
+        db.query(UserReview)
+        .options(selectinload(UserReview.comments))
+        .order_by(UserReview.is_featured.desc(), UserReview.created_at.desc())
+        .offset(skip)
+        .limit(limit)
+        .all()
+    )
+
+
+@router.post("/reviews", response_model=UserReviewResponse, status_code=status.HTTP_201_CREATED)
+def create_community_review(
+    payload: UserReviewCreate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> UserReview:
+    """Allows an authenticated candidate to publish a 1-5 star review."""
+    display_name, _ = _resolve_reviewer_identity(current_user, db, payload.display_name)
+    target_role = _sanitize_review_text(payload.target_role, 2, "Target role")[:150]
+    city = _sanitize_review_text(payload.city, 2, "City")[:100]
+    comment_text = _sanitize_review_text(payload.comment_text, 10, "Review comment")[:2000]
+
+    review = UserReview(
+        user_id=current_user.id,
+        display_name=display_name,
+        target_role=target_role,
+        city=city,
+        rating=payload.rating,
+        comment_text=comment_text,
+        is_featured=False,
+    )
+    db.add(review)
+    db.commit()
+    db.refresh(review)
+    return review
+
+
+@router.post("/reviews/{review_id}/comments", response_model=ReviewCommentResponse, status_code=status.HTTP_201_CREATED)
+def add_review_comment(
+    review_id: UUID,
+    payload: ReviewCommentCreate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> ReviewComment:
+    """Allows an authenticated user to reply to an existing review."""
+    review = db.query(UserReview).filter(UserReview.id == review_id).first()
+    if not review:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Review not found.",
+        )
+
+    display_name, role_badge = _resolve_reviewer_identity(current_user, db, payload.display_name)
+    comment_text = _sanitize_review_text(payload.comment_text, 2, "Reply")[:1000]
+
+    comment = ReviewComment(
+        review_id=review.id,
+        user_id=current_user.id,
+        display_name=display_name,
+        role_badge=role_badge,
+        comment_text=comment_text,
+    )
+    db.add(comment)
+    db.commit()
+    db.refresh(comment)
+    return comment

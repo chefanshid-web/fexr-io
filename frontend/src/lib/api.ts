@@ -358,6 +358,49 @@ export interface AdminUserUpdatePayload {
   is_admin?: boolean;
 }
 
+export interface ReviewCommentItem {
+  id: string;
+  review_id: string;
+  user_id: string;
+  display_name: string;
+  role_badge?: string | null;
+  comment_text: string;
+  created_at: string;
+}
+
+export interface UserReviewItem {
+  id: string;
+  user_id: string;
+  display_name: string;
+  target_role: string;
+  city: string;
+  rating: number;
+  comment_text: string;
+  is_featured: boolean;
+  created_at: string;
+  comments: ReviewCommentItem[];
+}
+
+export interface PublicReviewsResponse {
+  average_rating: number;
+  total_reviews: number;
+  featured_count: number;
+  reviews: UserReviewItem[];
+}
+
+export interface CreateReviewPayload {
+  display_name?: string;
+  target_role: string;
+  city: string;
+  rating: number;
+  comment_text: string;
+}
+
+export interface CreateReviewCommentPayload {
+  display_name?: string;
+  comment_text: string;
+}
+
 export interface AuthResponse {
   access_token?: string | null;
   refresh_token?: string | null;
@@ -1441,6 +1484,55 @@ async startVoiceSimulator(payload: {
       method: "POST",
       body: JSON.stringify(payload),
     });
+  }
+
+  async getPublicReviews(limit: number = 12): Promise<PublicReviewsResponse> {
+    return this.request<PublicReviewsResponse>(`/public/reviews?limit=${limit}`);
+  }
+
+  async listCommunityReviews(skip: number = 0, limit: number = 25): Promise<UserReviewItem[]> {
+    return this.request<UserReviewItem[]>(`/community/reviews?skip=${skip}&limit=${limit}`);
+  }
+
+  async createCommunityReview(payload: CreateReviewPayload): Promise<UserReviewItem> {
+    return this.request<UserReviewItem>("/community/reviews", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async createReviewComment(
+    reviewId: string,
+    payload: CreateReviewCommentPayload
+  ): Promise<ReviewCommentItem> {
+    return this.request<ReviewCommentItem>(`/community/reviews/${reviewId}/comments`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async adminListReviews(skip: number = 0, limit: number = 50): Promise<UserReviewItem[]> {
+    return this.request<UserReviewItem[]>(`/admin/reviews?skip=${skip}&limit=${limit}`);
+  }
+
+  async adminFeatureReview(reviewId: string, isFeatured?: boolean): Promise<UserReviewItem> {
+    return this.request<UserReviewItem>(`/admin/reviews/${reviewId}/feature`, {
+      method: "PATCH",
+      body: JSON.stringify(
+        typeof isFeatured === "boolean" ? { is_featured: isFeatured } : {}
+      ),
+    });
+  }
+
+  async adminDeleteReview(
+    reviewId: string
+  ): Promise<{ deleted: boolean; review_id: string }> {
+    return this.request<{ deleted: boolean; review_id: string }>(
+      `/admin/reviews/${reviewId}`,
+      {
+        method: "DELETE",
+      }
+    );
   }
 }
 

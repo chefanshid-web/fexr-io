@@ -836,3 +836,56 @@ class GratuitySalaryEstimateResponse(BaseModel):
     capped_at_two_years: bool
     legal_note: str
     salary_benchmark: dict[str, Any]
+# ==============================================================================
+# USER REVIEWS & COMMENTS SCHEMAS
+# ==============================================================================
+
+class ReviewCommentCreate(BaseModel):
+    display_name: Optional[str] = Field(None, max_length=120)
+    comment_text: str = Field(..., min_length=2, max_length=1000)
+
+
+class ReviewCommentResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    review_id: uuid.UUID
+    user_id: uuid.UUID
+    display_name: str
+    role_badge: Optional[str] = None
+    comment_text: str
+    created_at: datetime
+
+
+class UserReviewCreate(BaseModel):
+    display_name: Optional[str] = Field(None, max_length=120)
+    target_role: str = Field(..., min_length=2, max_length=150)
+    city: str = Field(default="Dubai, UAE", min_length=2, max_length=100)
+    rating: int = Field(..., ge=1, le=5)
+    comment_text: str = Field(..., min_length=10, max_length=2000)
+
+
+class UserReviewResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    user_id: uuid.UUID
+    display_name: str
+    target_role: str
+    city: str
+    rating: int
+    comment_text: str
+    is_featured: bool = False
+    created_at: datetime
+    comments: List[ReviewCommentResponse] = Field(default_factory=list)
+
+
+class PublicReviewsResponse(BaseModel):
+    average_rating: float = 0.0
+    total_reviews: int = 0
+    featured_count: int = 0
+    reviews: List[UserReviewResponse] = Field(default_factory=list)
+
+
+class AdminFeatureReviewRequest(BaseModel):
+    is_featured: Optional[bool] = None

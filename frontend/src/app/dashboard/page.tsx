@@ -19,6 +19,7 @@ import {
   ManagerPreviewResponse,
   ManagerUnlockResponse,
   UserResponse,
+  UserReviewItem,
 } from "@/lib/api";
 
 type MainTab = "analyze" | "community" | "analytics";
@@ -124,6 +125,78 @@ export default function DashboardPage() {
   const [cvVisaLabel, setCvVisaLabel] = useState("");
   const [cvAvailability, setCvAvailability] = useState("");
   const [cvLanguages, setCvLanguages] = useState("");
+  const [reviews, setReviews] = useState<UserReviewItem[]>([]);
+  const [loadingReviews, setLoadingReviews] = useState(false);
+  const [reviewDisplayName, setReviewDisplayName] = useState("");
+  const [reviewTargetRole, setReviewTargetRole] = useState("");
+  const [reviewCity, setReviewCity] = useState("Dubai");
+  const [reviewRating, setReviewRating] = useState(5);
+  const [reviewComment, setReviewComment] = useState("");
+  const [submittingReview, setSubmittingReview] = useState(false);
+  const [reviewFeedback, setReviewFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [expandedReviews, setExpandedReviews] = useState<Record<string, boolean>>({});
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const [submittingReplyId, setSubmittingReplyId] = useState<string | null>(null);
+
+  const handleCreateReview = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reviewComment.trim() || reviewComment.trim().length < 5) {
+      setReviewFeedback({ type: "error", text: "Please enter at least 5 characters for your review." });
+      return;
+    }
+    setSubmittingReview(true);
+    setReviewFeedback(null);
+    try {
+      const created = await api.createCommunityReview({
+        display_name: reviewDisplayName.trim() || undefined,
+        target_role: reviewTargetRole.trim() || profileSummary?.target_job_title || "GCC Professional",
+        city: reviewCity.trim() || "Dubai",
+        rating: reviewRating,
+        comment_text: reviewComment.trim(),
+      });
+      setReviews((prev) => [created, ...prev]);
+      setExpandedReviews((prev) => ({ ...prev, [created.id]: true }));
+      setReviewComment("");
+      setReviewRating(5);
+      setReviewFeedback({ type: "success", text: "Your verified review is now live on the Community Board." });
+    } catch (err) {
+      setReviewFeedback({
+        type: "error",
+        text: err instanceof Error ? err.message : "Could not submit review.",
+      });
+    } finally {
+      setSubmittingReview(false);
+    }
+  };
+
+  const handleCreateReviewReply = async (e: React.FormEvent, reviewId: string) => {
+    e.preventDefault();
+    const draft = (replyDrafts[reviewId] || "").trim();
+    if (draft.length < 2) return;
+    setSubmittingReplyId(reviewId);
+    try {
+      const createdComment = await api.createReviewComment(reviewId, {
+        display_name: reviewDisplayName.trim() || undefined,
+        comment_text: draft,
+      });
+      setReviews((prev) =>
+        prev.map((rev) =>
+          rev.id === reviewId
+            ? { ...rev, comments: [...(rev.comments || []), createdComment] }
+            : rev
+        )
+      );
+      setReplyDrafts((prev) => ({ ...prev, [reviewId]: "" }));
+      setExpandedReviews((prev) => ({ ...prev, [reviewId]: true }));
+    } catch (err) {
+      setReviewFeedback({
+        type: "error",
+        text: err instanceof Error ? err.message : "Could not post reply.",
+      });
+    } finally {
+      setSubmittingReplyId(null);
+    }
+  };
 
   const extractMissingJdKeywords = (
     jd: string,
@@ -195,7 +268,8 @@ export default function DashboardPage() {
 
     async function loadData() {
       try {
-        const [me, apps, matchedRes, profileRes] = await Promise.all([
+        setLoadingReviews(true);
+        const [me, apps, matchedRes, profileRes, reviewList] = await Promise.all([
           api.getMe(),
           api.listApplications(),
           api.getMatchedJobs().catch((err) => {
@@ -203,14 +277,22 @@ export default function DashboardPage() {
             return null;
           }),
           api.getProfile().catch(() => null),
+          api.listCommunityReviews(0, 25).catch(() => [] as UserReviewItem[]),
         ]);
         setUser(me);
         setApplications(apps);
+        setReviews(reviewList);
+        setLoadingReviews(false);
         if (matchedRes?.vacancies) {
           setMatchedVacancies(matchedRes.vacancies);
           if (matchedRes.candidate_name) setCandidateName(matchedRes.candidate_name);
         }
-        if (profileRes) setProfileSummary(profileRes);
+        if (profileRes) {
+          setProfileSummary(profileRes);
+          const profileFullName = [profileRes.first_name, profileRes.last_name].filter(Boolean).join(" ").trim();
+          if (profileFullName) setReviewDisplayName((prev) => prev || profileFullName);
+          if (profileRes.target_job_title) setReviewTargetRole((prev) => prev || profileRes.target_job_title || "");
+        }
         const preferredRole = profileRes?.target_job_title?.trim() || profileRes?.target_industry?.trim() || "";
         const savedLinkedIn = profileRes?.linkedin_url?.trim() || "";
         const savedCountry = (profileRes?.target_country || "ae").trim().toLowerCase();
@@ -2212,22 +2294,296 @@ export default function DashboardPage() {
 
         {/* Tab 2: Community View */}
         {mainTab === "community" && (
-          <div className="bg-white p-8 rounded-3xl border border-gray-200 shadow-sm text-center space-y-4 animate-in fade-in duration-300">
-            <div className="w-16 h-16 bg-blue-50 text-blue-600 rounded-3xl flex items-center justify-center text-3xl mx-auto shadow-inner">
-              🌐
+          <div className="space-y-6 animate-in fade-in duration-300">
+            {/* Existing Community Job Feed Banner */}
+            <div className="bg-white p-6 rounded-3xl border border-gray-200 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <span className="inline-flex px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-blue-50 text-blue-700 border border-blue-200">
+                  Community Job Feed &amp; Verified Reviews
+                </span>
+                <h3 className="text-base font-bold text-gray-900">GCC Community Board</h3>
+                <p className="text-xs text-gray-500 max-w-xl">
+                  Browse peer-shared openings across UAE, KSA, and Qatar, or share your verified career experience below.
+                </p>
+              </div>
+              <Link
+                href="/community"
+                className="inline-flex items-center justify-center px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-sm transition-all shrink-0"
+              >
+                Open Full Community Job Board
+              </Link>
             </div>
-            <div className="max-w-md mx-auto space-y-1">
-              <h3 className="text-base font-bold text-gray-900">GCC Community Job Feed</h3>
-              <p className="text-xs text-gray-500">
-                Browse verified openings shared by peer candidates in UAE, KSA, and Qatar. Analyze any posting with 1-click.
-              </p>
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              {/* Write a Review Form */}
+              <form
+                onSubmit={handleCreateReview}
+                className="lg:col-span-5 bg-white p-6 rounded-3xl border border-gray-200 shadow-sm space-y-4"
+              >
+                <div>
+                  <h4 className="text-sm font-black text-gray-900">Write a Review (1-5 Stars)</h4>
+                  <p className="text-xs text-gray-500 mt-0.5">
+                    Help fellow GCC job seekers with transparent role-fit and interview feedback.
+                  </p>
+                </div>
+
+                {reviewFeedback && (
+                  <div
+                    className={`px-3.5 py-2.5 rounded-xl text-xs font-medium border ${
+                      reviewFeedback.type === "success"
+                        ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                        : "bg-red-50 border-red-200 text-red-700"
+                    }`}
+                  >
+                    {reviewFeedback.text}
+                  </div>
+                )}
+
+                <div className="space-y-1.5">
+                  <label className="block text-[11px] font-bold text-gray-700">Star Rating</label>
+                  <div className="flex items-center gap-1.5">
+                    {[1, 2, 3, 4, 5].map((star) => (
+                      <button
+                        key={star}
+                        type="button"
+                        onClick={() => setReviewRating(star)}
+                        aria-label={`Rate ${star} stars`}
+                        className="p-1 rounded-lg hover:bg-amber-50 transition-colors cursor-pointer"
+                      >
+                        <svg
+                          className={`w-6 h-6 ${
+                            star <= reviewRating
+                              ? "fill-amber-400 text-amber-400"
+                              : "fill-gray-200 text-gray-300"
+                          }`}
+                          viewBox="0 0 20 20"
+                          fill="currentColor"
+                        >
+                          <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
+                        </svg>
+                      </button>
+                    ))}
+                    <span className="text-xs font-bold text-gray-700 ml-1">{reviewRating} / 5</span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-700 mb-1">Display Name</label>
+                    <input
+                      type="text"
+                      value={reviewDisplayName}
+                      onChange={(e) => setReviewDisplayName(e.target.value)}
+                      placeholder="e.g. Amina K."
+                      maxLength={80}
+                      className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs bg-white text-gray-900 focus:border-blue-500 outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-700 mb-1">City</label>
+                    <input
+                      type="text"
+                      value={reviewCity}
+                      onChange={(e) => setReviewCity(e.target.value)}
+                      placeholder="Dubai, Riyadh, Doha"
+                      required
+                      maxLength={80}
+                      className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs bg-white text-gray-900 focus:border-blue-500 outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-gray-700 mb-1">Target Role</label>
+                  <input
+                    type="text"
+                    value={reviewTargetRole}
+                    onChange={(e) => setReviewTargetRole(e.target.value)}
+                    placeholder="e.g. Product Manager, Sales Executive"
+                    required
+                    maxLength={120}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs bg-white text-gray-900 focus:border-blue-500 outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-gray-700 mb-1">Your Review</label>
+                  <textarea
+                    rows={4}
+                    value={reviewComment}
+                    onChange={(e) => setReviewComment(e.target.value)}
+                    placeholder="Share how ATS tailoring, HR contacts, or mock interviews helped your GCC search..."
+                    required
+                    minLength={5}
+                    maxLength={1200}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs bg-white text-gray-900 focus:border-blue-500 outline-none resize-y"
+                  />
+                </div>
+
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900">
+                  Community Guideline: Please share constructive career insights only and do not defame or target specific companies or recruiters.
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={submittingReview}
+                  className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-sm transition-all cursor-pointer disabled:opacity-50"
+                >
+                  {submittingReview ? "Publishing Review..." : "Publish Verified Review"}
+                </button>
+              </form>
+
+              {/* Verified Community Reviews & Comments Feed */}
+              <div className="lg:col-span-7 space-y-4">
+                <div className="flex items-center justify-between px-1">
+                  <h4 className="text-sm font-black text-gray-900">
+                    Verified Candidate Reviews ({reviews.length})
+                  </h4>
+                  <Link href="/match" className="text-xs font-bold text-blue-600 hover:underline">
+                    View Public Showcase
+                  </Link>
+                </div>
+
+                {loadingReviews ? (
+                  <div className="bg-white p-8 rounded-3xl border border-gray-200 text-center text-xs text-gray-500">
+                    Loading verified community reviews...
+                  </div>
+                ) : reviews.length === 0 ? (
+                  <div className="bg-white p-8 rounded-3xl border border-dashed border-gray-300 text-center space-y-2">
+                    <p className="text-sm font-bold text-gray-900">No reviews yet</p>
+                    <p className="text-xs text-gray-500">
+                      Be the first candidate to share your GCC application experience on the left.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    {reviews.map((rev) => {
+                      const isExpanded = Boolean(expandedReviews[rev.id]);
+                      const comments = rev.comments || [];
+                      return (
+                        <article
+                          key={rev.id}
+                          className="bg-white p-5 rounded-3xl border border-gray-200 shadow-sm space-y-3"
+                        >
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div className="space-y-1 min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-sm font-extrabold text-gray-900">{rev.display_name}</span>
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                                  {rev.target_role}
+                                </span>
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-gray-100 text-gray-700">
+                                  {rev.city}
+                                </span>
+                                {rev.is_featured && (
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                    Featured
+                                  </span>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-1" aria-label={`${rev.rating} out of 5 stars`}>
+                                {[1, 2, 3, 4, 5].map((star) => (
+                                  <svg
+                                    key={star}
+                                    className={`w-3.5 h-3.5 ${
+                                      star <= rev.rating
+                                        ? "fill-amber-400 text-amber-400"
+                                        : "fill-gray-200 text-gray-300"
+                                    }`}
+                                    viewBox="0 0 20 20"
+                                    fill="currentColor"
+                                  >
+                                    <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
+                                  </svg>
+                                ))}
+                                <span className="text-[11px] text-gray-400 ml-1">
+                                  {new Date(rev.created_at).toLocaleDateString()}
+                                </span>
+                              </div>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedReviews((prev) => ({ ...prev, [rev.id]: !isExpanded }))
+                              }
+                              className="px-3 py-1.5 rounded-xl bg-gray-100 hover:bg-gray-200 text-[11px] font-bold text-gray-700 cursor-pointer transition-colors"
+                            >
+                              {isExpanded
+                                ? `Hide Replies (${comments.length})`
+                                : `Comments / Replies (${comments.length})`}
+                            </button>
+                          </div>
+
+                          <p className="text-xs text-gray-700 leading-relaxed whitespace-pre-line">
+                            {rev.comment_text}
+                          </p>
+
+                          {isExpanded && (
+                            <div className="pt-3 border-t border-gray-100 space-y-3">
+                              {comments.length > 0 ? (
+                                <div className="space-y-2">
+                                  {comments.map((c) => (
+                                    <div
+                                      key={c.id}
+                                      className="p-3 rounded-2xl bg-gray-50 border border-gray-200/80 space-y-1"
+                                    >
+                                      <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <div className="flex items-center gap-1.5">
+                                          <span className="text-[11px] font-extrabold text-gray-900">
+                                            {c.display_name}
+                                          </span>
+                                          {c.role_badge && (
+                                            <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                              {c.role_badge}
+                                            </span>
+                                          )}
+                                        </div>
+                                        <span className="text-[10px] text-gray-400">
+                                          {new Date(c.created_at).toLocaleDateString()}
+                                        </span>
+                                      </div>
+                                      <p className="text-xs text-gray-700">{c.comment_text}</p>
+                                    </div>
+                                  ))}
+                                </div>
+                              ) : (
+                                <p className="text-[11px] text-gray-400">
+                                  No replies yet. Start a helpful discussion below.
+                                </p>
+                              )}
+
+                              <form
+                                onSubmit={(e) => handleCreateReviewReply(e, rev.id)}
+                                className="flex flex-col sm:flex-row gap-2"
+                              >
+                                <input
+                                  type="text"
+                                  value={replyDrafts[rev.id] || ""}
+                                  onChange={(e) =>
+                                    setReplyDrafts((prev) => ({ ...prev, [rev.id]: e.target.value }))
+                                  }
+                                  placeholder="Write a helpful reply (no defamation)..."
+                                  maxLength={800}
+                                  className="flex-1 px-3 py-2 border border-gray-300 rounded-xl text-xs bg-white text-gray-900 focus:border-blue-500 outline-none"
+                                />
+                                <button
+                                  type="submit"
+                                  disabled={submittingReplyId === rev.id}
+                                  className="px-4 py-2 bg-gray-900 hover:bg-gray-800 text-white font-bold rounded-xl text-xs cursor-pointer disabled:opacity-50 shrink-0"
+                                >
+                                  {submittingReplyId === rev.id ? "Posting..." : "Post Reply"}
+                                </button>
+                              </form>
+                            </div>
+                          )}
+                        </article>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             </div>
-            <Link
-              href="/community"
-              className="inline-flex px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-md hover:scale-105 active:scale-95 transition-all"
-            >
-              Open Full Community Board →
-            </Link>
           </div>
         )}
 

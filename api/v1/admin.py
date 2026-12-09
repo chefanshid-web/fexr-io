@@ -10,8 +10,9 @@ from typing import Any, List, Optional
 import uuid
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import Body
 from sqlalchemy import func
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from api.deps import get_current_admin_user, get_super_admin_user, guarantee_superuser_if_admin_email
 from bots.hunter_bot import search_jobs, search_jobs_for_user
@@ -19,8 +20,9 @@ from bots.network_bot import find_line_manager
 from bots.questionnaire_bot import QuestionnaireBot
 from database import get_db
 from enums import PlanType
-from models import SupportTicket, User
+from models import SupportTicket, User, UserReview
 from schemas import (
+    AdminFeatureReviewRequest,
     AdminProxyGenerateRequest,
     AdminProxyParseResponse,
     AdminProxySearchRequest,
@@ -33,6 +35,7 @@ from schemas import (
     DiscoveryGenerateResponse,
     HunterJobItem,
     SupportTicketResponse,
+    UserReviewResponse,
 )
 from services import credit_service
 from services.hierarchy_service import get_department_hierarchy_map, get_target_manager_titles
@@ -418,4 +421,62 @@ def admin_proxy_generate_application(
         current_user=admin_user,
         db=db,
     )
+# ==============================================================================
+# ADMIN REVIEWS & COMMENTS MODERATION
+# ==============================================================================
 
+@router.get("/reviews", response_model=List[UserReviewResponse])
+def admin_list_reviews(
+    admin_user: User = Depends(get_current_admin_user),
+    db: Session = Depends(get_db),
+) -> List[UserReview]:
+    """ADMIN GATE: Lists all candidate reviews with nested replies for moderation."""
+    return (
+        db.query(UserReview)
+        .options(selectinload(UserReview.comments))
+        .order_by(UserReview.is_featured.desc(), UserReview.created_at.desc())
+        .all()
+    )
+
+
+@router.patch("/reviews/{review_id}/feature", response_model=UserReviewResponse)
+def admin_feature_review(
+    review_id: uuid.UUID,
+    payload: Optional[AdminFeatureReviewRequest] = Body(default=None),
+    admin_user: User = Depends(get_current_admin_user),
+    db: Session = Depends(get_db),
+) -> UserReview:
+    """ADMIN GATE: Marks or unmarks a review as featured on public /match & /login."""
+    review = (
+        db.query(UserReview)
+        .options(selectinload(UserReview.comments))
+        .filter(UserReview.id == review_id)
+        .first()
+    )
+    if not review:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Review not found.")
+
+    if payload is not None and payload.is_featured is not None:
+        review.is_featured = bool(payload.is_featured)
+    else:
+        review.is_featured = not bool(review.is_featured)
+
+    db.commit()
+    db.refresh(review)
+    return review
+
+
+@router.delete("/reviews/{review_id}")
+def admin_delete_review(
+    review_id: uuid.UUID,
+    admin_user: User = Depends(get_current_admin_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """ADMIN GATE: Deletes a review and all nested comments."""
+    review = db.query(UserReview).filter(UserReview.id == review_id).first()
+    if not review:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Review not found.")
+
+    db.delete(review)
+    db.commit()
+    return {"deleted": True, "review_id": str(review_id)}

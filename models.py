@@ -488,3 +488,42 @@ class CompanyBriefCache(Base):
     __table_args__ = (
         Index("ix_company_brief_lookup", "normalized_company", "country_code"),
     )
+class UserReview(Base):
+    __tablename__ = "user_reviews"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    display_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    target_role: Mapped[str] = mapped_column(String(150), nullable=False)
+    city: Mapped[str] = mapped_column(String(100), default="Dubai, UAE", nullable=False)
+    rating: Mapped[int] = mapped_column(Integer, nullable=False)
+    comment_text: Mapped[str] = mapped_column(Text, nullable=False)
+    is_featured: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    comments: Mapped[List["ReviewComment"]] = relationship(
+        "ReviewComment",
+        back_populates="review",
+        cascade="all, delete-orphan",
+        order_by="ReviewComment.created_at.asc()",
+    )
+
+
+class ReviewComment(Base):
+    __tablename__ = "review_comments"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    review_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("user_reviews.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    display_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    role_badge: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    comment_text: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    review: Mapped["UserReview"] = relationship("UserReview", back_populates="comments")

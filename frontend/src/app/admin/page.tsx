@@ -13,6 +13,7 @@ import {
   HunterJob,
   SupportTicket,
   UserResponse,
+  UserReviewItem,
 } from "@/lib/api";
 
 interface AdminUserRow extends AdminUserItem {
@@ -28,7 +29,9 @@ export default function AdminDashboardPage() {
   const [loadingTickets, setLoadingTickets] = useState(false);
   const [loadingUsers, setLoadingUsers] = useState(false);
   const [resolvedTickets, setResolvedTickets] = useState<Record<string, boolean>>({});
-  const [adminTab, setAdminTab] = useState<"proxy" | "system">("proxy");
+  const [adminTab, setAdminTab] = useState<"proxy" | "system" | "reviews">("proxy");
+  const [adminReviews, setAdminReviews] = useState<UserReviewItem[]>([]);
+  const [moderatingReviewId, setModeratingReviewId] = useState<string | null>(null);
 
   // Candidate Proxy Mode state
   const cvFileInputRef = useRef<HTMLInputElement>(null);
@@ -67,6 +70,38 @@ export default function AdminDashboardPage() {
   const [adminToast, setAdminToast] = useState<string | null>(null);
   const [adminError, setAdminError] = useState<string | null>(null);
 
+  const handleToggleFeatureReview = async (reviewId: string, currentFeatured: boolean) => {
+    setModeratingReviewId(reviewId);
+    setAdminError(null);
+    try {
+      const updated = await api.adminFeatureReview(reviewId, !currentFeatured);
+      setAdminReviews((prev) => prev.map((r) => (r.id === reviewId ? updated : r)));
+      setAdminToast(
+        updated.is_featured
+          ? `Featured review by ${updated.display_name} on public /match showcase.`
+          : `Unfeatured review by ${updated.display_name}.`
+      );
+    } catch (err) {
+      setAdminError(err instanceof Error ? err.message : "Could not update featured status.");
+    } finally {
+      setModeratingReviewId(null);
+    }
+  };
+
+  const handleDeleteAdminReview = async (reviewId: string, authorName: string) => {
+    setModeratingReviewId(reviewId);
+    setAdminError(null);
+    try {
+      await api.adminDeleteReview(reviewId);
+      setAdminReviews((prev) => prev.filter((r) => r.id !== reviewId));
+      setAdminToast(`Deleted review by ${authorName}.`);
+    } catch (err) {
+      setAdminError(err instanceof Error ? err.message : "Could not delete review.");
+    } finally {
+      setModeratingReviewId(null);
+    }
+  };
+
   const isSuperAdmin = Boolean(
     currentUser?.is_super_admin || currentUser?.email?.toLowerCase() === "chefanshid@gmail.com"
   );
@@ -90,7 +125,7 @@ export default function AdminDashboardPage() {
         setLoadingUsers(true);
         setLoadingTickets(true);
 
-        const [userList, ticketList] = await Promise.all([
+        const [userList, ticketList, reviewList] = await Promise.all([
           api.adminGetUsers().catch((e) => {
             console.error("Failed to load admin users:", e);
             return [] as AdminUserItem[];
@@ -99,10 +134,15 @@ export default function AdminDashboardPage() {
             console.error("Failed to load admin tickets:", e);
             return [] as SupportTicket[];
           }),
+          api.adminListReviews().catch((e) => {
+            console.error("Failed to load admin reviews:", e);
+            return [] as UserReviewItem[];
+          }),
         ]);
 
         setUsers(userList);
         setTickets(ticketList);
+        setAdminReviews(reviewList);
       } catch (err) {
         console.warn("Could not load admin data:", err);
       } finally {
@@ -426,6 +466,15 @@ export default function AdminDashboardPage() {
               }`}
             >
               Users, God Mode &amp; Support
+            </button>
+            <button
+              type="button"
+              onClick={() => setAdminTab("reviews")}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                adminTab === "reviews" ? "bg-amber-600 text-white shadow-sm" : "text-gray-600 hover:text-gray-900"
+              }`}
+            >
+              Reviews Moderation ({adminReviews.length})
             </button>
           </div>
         </div>
@@ -1151,6 +1200,102 @@ export default function AdminDashboardPage() {
           </div>
         </section>
           </div>
+        )}
+
+        {/* Tab 3: Reviews & Comments Moderation */}
+        {adminTab === "reviews" && (
+          <section className="space-y-6">
+            {adminToast && (
+              <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-2.5 rounded-xl text-xs font-semibold flex items-center justify-between">
+                <span>{adminToast}</span>
+                <button type="button" onClick={() => setAdminToast(null)} className="font-bold cursor-pointer">Close</button>
+              </div>
+            )}
+            {adminError && (
+              <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-2.5 rounded-xl text-xs font-semibold flex items-center justify-between">
+                <span>{adminError}</span>
+                <button type="button" onClick={() => setAdminError(null)} className="font-bold cursor-pointer">Close</button>
+              </div>
+            )}
+
+            <div className="bg-white rounded-3xl border border-gray-200 shadow-sm p-6 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-gray-100 pb-4">
+                <div>
+                  <h2 className="text-base font-black text-gray-900">
+                    Candidate Reviews &amp; Comments Moderation
+                  </h2>
+                  <p className="text-xs text-gray-500">
+                    Feature top verified outcomes on the public /match showcase or remove inappropriate reviews.
+                  </p>
+                </div>
+                <span className="px-3 py-1 rounded-full bg-amber-50 border border-amber-200 text-xs font-bold text-amber-800 self-start sm:self-auto">
+                  {adminReviews.filter((r) => r.is_featured).length} Featured / {adminReviews.length} Total
+                </span>
+              </div>
+
+              {adminReviews.length === 0 ? (
+                <div className="p-8 rounded-2xl bg-gray-50 border border-dashed border-gray-200 text-center text-xs text-gray-500">
+                  No candidate reviews have been posted yet.
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {adminReviews.map((rev) => (
+                    <div
+                      key={rev.id}
+                      className="p-4 rounded-2xl border border-gray-200 bg-gray-50/60 flex flex-col md:flex-row md:items-start justify-between gap-4"
+                    >
+                      <div className="space-y-1.5 min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-extrabold text-gray-900">{rev.display_name}</span>
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                            {rev.target_role}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-white border border-gray-200 text-gray-700">
+                            {rev.city}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
+                            {rev.rating} / 5 Stars
+                          </span>
+                          {rev.is_featured && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                              Featured Publicly
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-gray-700 leading-relaxed">{rev.comment_text}</p>
+                        <div className="text-[11px] text-gray-400">
+                          Posted {new Date(rev.created_at).toLocaleString()} • {(rev.comments || []).length} replies
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={moderatingReviewId === rev.id}
+                          onClick={() => handleToggleFeatureReview(rev.id, rev.is_featured)}
+                          className={`px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer transition-colors disabled:opacity-50 ${
+                            rev.is_featured
+                              ? "bg-emerald-600 hover:bg-emerald-700 text-white"
+                              : "bg-amber-500 hover:bg-amber-600 text-white"
+                          }`}
+                        >
+                          {rev.is_featured ? "Unfeature" : "Feature on /match"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={moderatingReviewId === rev.id}
+                          onClick={() => handleDeleteAdminReview(rev.id, rev.display_name)}
+                          className="px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold cursor-pointer transition-colors disabled:opacity-50"
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </section>
         )}
       </main>
     </div>
