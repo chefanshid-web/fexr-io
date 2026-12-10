@@ -172,6 +172,14 @@ class Profile(Base):
     photo_data: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     completion_percentage: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
+    # Lifelong Career Vault fields (Phase 2)
+    headline: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    work_history: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, nullable=False)
+    education_history: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, nullable=False)
+    availability: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    public_slug: Mapped[Optional[str]] = mapped_column(String(100), unique=True, nullable=True, index=True)
+    is_public_card: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )

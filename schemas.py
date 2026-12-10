@@ -12,6 +12,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any, List, Optional
 
+from fastapi import UploadFile
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 from enums import ApplicationStatus, GCCCountry, PaymentProvider, PlanType
@@ -250,6 +251,97 @@ class ProfileResponse(BaseModel):
     experience: List[dict[str, Any]]
     education: List[dict[str, Any]]
     updated_at: datetime
+    # Lifelong Career Vault fields
+    headline: Optional[str] = None
+    work_history: List[dict[str, Any]] = []
+    education_history: List[dict[str, Any]] = []
+    availability: Optional[str] = None
+    public_slug: Optional[str] = None
+    is_public_card: bool = False
+
+
+# ==============================================================================
+# LIFELONG CAREER PROFILE SCHEMAS (Phase 2)
+# ==============================================================================
+
+class WorkHistoryItem(BaseModel):
+    """Structured work history entry for the Lifelong Career Profile."""
+    id: Optional[str] = None  # UUID string for existing entries
+    job_title: str = Field(..., min_length=1, max_length=150)
+    company: str = Field(..., min_length=1, max_length=255)
+    city: Optional[str] = Field(None, max_length=100)
+    start_date: str = Field(..., description="YYYY-MM or YYYY-MM-DD")
+    end_date: Optional[str] = Field(None, description="YYYY-MM or YYYY-MM-DD, omit if current")
+    is_current: bool = False
+    highlights: List[str] = Field(default_factory=list)
+
+
+class EducationHistoryItem(BaseModel):
+    """Structured education/certification entry for the Lifelong Career Profile."""
+    id: Optional[str] = None
+    degree: str = Field(..., min_length=1, max_length=255)
+    institution: str = Field(..., min_length=1, max_length=255)
+    year: Optional[str] = Field(None, max_length=20)
+    field_of_study: Optional[str] = Field(None, max_length=150)
+
+
+class ProfileUpdate(BaseModel):
+    """Fields that can be updated via PATCH /api/v1/profile/me"""
+    photo_data: Optional[str] = Field(None, description="Base64 or URL data for candidate headshot")
+    headline: Optional[str] = Field(None, max_length=255)
+    current_location: Optional[str] = Field(None, max_length=150)
+    visa_status: Optional[str] = Field(None, max_length=100)
+    availability: Optional[str] = Field(None, max_length=100)
+    linkedin_url: Optional[str] = Field(None, max_length=255)
+    target_job_title: Optional[str] = Field(None, max_length=150)
+    skills: Optional[List[str]] = None
+    education: Optional[List[dict[str, Any]]] = None  # Legacy flat education
+    education_history: Optional[List[dict[str, Any]]] = None
+    work_history: Optional[List[dict[str, Any]]] = None
+    # Legacy fields for backward compatibility
+    phone: Optional[str] = Field(None, max_length=50)
+    nationality: Optional[str] = Field(None, max_length=100)
+    target_country: Optional[str] = Field(None, max_length=10)
+    target_countries: Optional[List[str]] = None
+    notice_period_days: Optional[int] = Field(None, ge=0, le=365)
+    target_company_type: Optional[str] = Field(None, max_length=100)
+    target_industry: Optional[str] = Field(None, max_length=100)
+    transferable_skills: Optional[List[str]] = None
+    is_fresher: Optional[bool] = None
+    portfolio_url: Optional[str] = Field(None, max_length=255)
+
+
+class MergeCVRequest(BaseModel):
+    """Request to merge newly parsed CV data into existing profile."""
+    file: UploadFile = Field(..., description="CV file (PDF/DOCX)")
+
+
+class MergeCVResponse(BaseModel):
+    """Response after merging CV updates."""
+    merged_roles: int = 0
+    merged_skills: int = 0
+    merged_education: int = 0
+    updated_work_history: List[dict[str, Any]] = []
+    updated_skills: List[str] = []
+    updated_education_history: List[dict[str, Any]] = []
+
+
+class PublicProfileCardResponse(BaseModel):
+    """White-label Executive Candidate Card for public sharing."""
+    model_config = ConfigDict(from_attributes=True)
+    
+    public_slug: str
+    first_name: Optional[str] = None
+    last_name: Optional[str] = None
+    headline: Optional[str] = None
+    current_location: Optional[str] = None
+    target_job_title: Optional[str] = None
+    skills: List[str] = []
+    work_history: List[dict[str, Any]] = []
+    education_history: List[dict[str, Any]] = []
+    availability: Optional[str] = None
+    visa_status: Optional[str] = None
+    linkedin_url: Optional[str] = None
 
 
 # ==============================================================================
