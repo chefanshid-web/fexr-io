@@ -108,6 +108,66 @@ export interface ProfileResponse {
   experience: Record<string, any>[];
   education: Record<string, any>[];
   updated_at: string;
+  // Lifelong Career Vault (Phase 2)
+  headline?: string | null;
+  work_history?: Record<string, any>[];
+  education_history?: Record<string, any>[];
+  availability?: string | null;
+  public_slug?: string | null;
+  is_public_card?: boolean;
+}
+
+export interface WorkHistoryItem {
+  id?: string | null;
+  job_title: string;
+  company: string;
+  city?: string | null;
+  start_date: string;
+  end_date?: string | null;
+  is_current?: boolean;
+  highlights?: string[];
+}
+
+export interface EducationHistoryItem {
+  id?: string | null;
+  degree: string;
+  institution: string;
+  year?: string | null;
+  field_of_study?: string | null;
+}
+
+/** Fields accepted by PATCH /api/v1/profile/me */
+export interface ProfileUpdate {
+  photo_data?: string;
+  headline?: string;
+  current_location?: string;
+  visa_status?: string;
+  availability?: string;
+  linkedin_url?: string;
+  target_job_title?: string;
+  skills?: string[];
+  education?: Record<string, any>[];
+  education_history?: EducationHistoryItem[] | Record<string, any>[];
+  work_history?: WorkHistoryItem[] | Record<string, any>[];
+  phone?: string;
+  nationality?: string;
+  target_country?: string;
+  target_countries?: string[];
+  notice_period_days?: number;
+  target_company_type?: string;
+  target_industry?: string;
+  transferable_skills?: string[];
+  is_fresher?: boolean;
+  portfolio_url?: string;
+}
+
+export interface MergeCVResponse {
+  merged_roles: number;
+  merged_skills: number;
+  merged_education: number;
+  updated_work_history: Record<string, any>[];
+  updated_skills: string[];
+  updated_education_history: Record<string, any>[];
 }
 
 export interface JobAnalyzePayload {
@@ -1533,6 +1593,55 @@ async startVoiceSimulator(payload: {
         method: "DELETE",
       }
     );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Lifelong Career Profile (/api/v1/profile)
+  // ---------------------------------------------------------------------------
+
+  /** GET /profile/me — full lifelong career vault for the signed-in user. */
+  async getCareerProfile(): Promise<ProfileResponse> {
+    return this.request<ProfileResponse>("/profile/me");
+  }
+
+  /** PATCH /profile/me — partial update of profile, work history and education. */
+  async updateProfile(payload: ProfileUpdate): Promise<ProfileResponse> {
+    return this.request<ProfileResponse>("/profile/me", {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  /** POST /profile/merge-cv — merge a newly uploaded CV into the existing profile. */
+  async mergeProfileCV(file: File): Promise<MergeCVResponse> {
+    const formData = new FormData();
+    formData.append("file", file);
+
+    const token = this.getToken();
+    const headers: Record<string, string> = {};
+    if (token) {
+      headers["Authorization"] = `Bearer ${token}`;
+    }
+
+    const response = await this.fetchWithColdStartMonitor(`${API_BASE_URL}/profile/merge-cv`, {
+      method: "POST",
+      headers,
+      body: formData,
+    });
+
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({}));
+      throw new Error(errorData.detail || "Failed to merge CV into profile.");
+    }
+
+    return response.json();
+  }
+
+  /** POST /profile/public — flip public visibility of the white-label candidate card. */
+  async togglePublicProfile(): Promise<ProfileResponse> {
+    return this.request<ProfileResponse>("/profile/public", {
+      method: "POST",
+    });
   }
 }
 
