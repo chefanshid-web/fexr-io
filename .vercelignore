@@ -1,6 +1,10 @@
-*
-!frontend
-!frontend/**
-frontend/node_modules
+node_modules
+**/node_modules
+.git
+**/__pycache__
+*.pyc
+*.db
+.pytest_cache
 frontend/.next
 frontend/.vercel
+.agents

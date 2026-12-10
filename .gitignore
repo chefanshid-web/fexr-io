@@ -2,6 +2,7 @@
 .env
 .env*.local
 .env.production
+.vercel.env.local
 production_keys.env
 *.env
 !.env.example
