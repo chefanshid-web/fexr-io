@@ -2,548 +2,741 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
-import Logo from "@/components/Logo";
+import { usePathname, useParams, useRouter } from "next/navigation";
 import {
   api,
   SimulatorEvaluationItem,
   SimulatorQuestionItem,
   SimulatorSessionResponse,
 } from "@/lib/api";
+import { ArrowRightIcon, CheckIcon, ClockIcon, AlertIcon } from "@/components/simulator/Icons";
+import RoomHeader from "@/components/simulator/RoomHeader";
+import ProgressRail from "@/components/simulator/ProgressRail";
+import QuestionStage from "@/components/simulator/QuestionStage";
+import MicControl from "@/components/simulator/MicControl";
+import TranscriptBox from "@/components/simulator/TranscriptBox";
+import CoachPanel from "@/components/simulator/CoachPanel";
+import StartGate from "@/components/simulator/StartGate";
+import LeaveSheet from "@/components/simulator/LeaveSheet";
+import AnswersDrawer from "@/components/simulator/AnswersDrawer";
+import { useSpeechSynthesis, type RoomLanguage } from "@/lib/simulator/useSpeechSynthesis";
+import { useSpeechRecognition } from "@/lib/simulator/useSpeechRecognition";
+import { useAudioLevel } from "@/lib/simulator/useAudioLevel";
+import { type RoomMode } from "@/lib/simulator/room";
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export default function VoiceInterviewRoomPage() {
   const params = useParams();
   const router = useRouter();
+  const pathname = usePathname();
   const routeId = (params?.id as string) || "";
 
   const [session, setSession] = useState<SimulatorSessionResponse | null>(null);
+  const [evaluations, setEvaluations] = useState<SimulatorEvaluationItem[]>([]);
   const [activeQuestion, setActiveQuestion] = useState<SimulatorQuestionItem | null>(null);
   const [questionNumber, setQuestionNumber] = useState(1);
   const [totalQuestions, setTotalQuestions] = useState(5);
-  const [loadingSession, setLoadingSession] = useState(true);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [errorMsg, setErrorMsg] = useState("");
 
-  // Voice playback & SpeechRecognition states
-  const [voiceMuted, setVoiceMuted] = useState(false);
-  const [isSpeaking, setIsSpeaking] = useState(false);
-  const [selectedLang, setSelectedLang] = useState<"en-US" | "ar-SA">("en-US");
-  const [isListening, setIsListening] = useState(false);
-  const [micSupported, setMicSupported] = useState(true);
-  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [started, setStarted] = useState(false);
+  const [mode, setMode] = useState<RoomMode>("coach");
+  const [muted, setMuted] = useState(false);
+  const [language, setLanguage] = useState<RoomLanguage>("en-US");
 
-  // Answer & Coaching states
   const [transcript, setTranscript] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [lastEvaluation, setLastEvaluation] = useState<SimulatorEvaluationItem | null>(null);
-  const [pendingNextQuestion, setPendingNextQuestion] = useState<SimulatorQuestionItem | null>(null);
-  const [pendingNextNumber, setPendingNextNumber] = useState<number>(2);
-  const [sessionCompleted, setSessionCompleted] = useState(false);
-  const [errorMsg, setErrorMsg] = useState("");
+  const [pendingNext, setPendingNext] = useState<{
+    question: SimulatorQuestionItem | null;
+    number: number;
+    completed: boolean;
+  } | null>(null);
 
-  const recognitionRef = useRef<any>(null);
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const [timerOn, setTimerOn] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [leaveOpen, setLeaveOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [toast, setToast] = useState("");
+  const [micError, setMicError] = useState("");
+  const [micTesting, setMicTesting] = useState(false);
+  const coachRef = useRef<HTMLDivElement | null>(null);
+  const micWantedRef = useRef(false);
+  const micTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const stopSpeech = useCallback(() => {
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      try {
-        window.speechSynthesis.cancel();
-      } catch {
-        // Ignore browser speech cancel failures
-      }
-    }
-    setIsSpeaking(false);
-  }, []);
+  const speech = useSpeechSynthesis({ language, muted });
+  const recognition = useSpeechRecognition({
+    language,
+    onTranscriptChange: setTranscript,
+  });
+  const audio = useAudioLevel();
+  const stopAudioLevel = audio.stop;
 
-  const speakText = useCallback(
-    (text: string, forceSpeak: boolean = false) => {
-      if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
-      if (!forceSpeak && voiceMuted) return;
-      const clean = (text || "").trim();
-      if (!clean) return;
-
-      try {
-        window.speechSynthesis.cancel();
-        const utterance = new SpeechSynthesisUtterance(clean);
-        utterance.lang = selectedLang;
-        utterance.rate = 0.98;
-        utterance.pitch = 1.0;
-        utterance.onstart = () => setIsSpeaking(true);
-        utterance.onend = () => setIsSpeaking(false);
-        utterance.onerror = () => setIsSpeaking(false);
-        window.speechSynthesis.speak(utterance);
-      } catch {
-        setIsSpeaking(false);
-      }
-    },
-    [selectedLang, voiceMuted]
-  );
-
-  // Initialize SpeechRecognition support detection & cleanup
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-      setMicSupported(Boolean(SR));
-    }
-    return () => {
-      stopSpeech();
-      if (recognitionRef.current) {
-        try {
-          recognitionRef.current.abort();
-        } catch {}
-      }
-      if (timerRef.current) clearInterval(timerRef.current);
-    };
-  }, [stopSpeech]);
-
-  // Recording elapsed timer
-  useEffect(() => {
-    if (isListening) {
-      setRecordingSeconds(0);
-      timerRef.current = setInterval(() => {
-        setRecordingSeconds((s) => s + 1);
-      }, 1000);
-    } else if (timerRef.current) {
-      clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
-    return () => {
-      if (timerRef.current) clearInterval(timerRef.current);
-    };
-  }, [isListening]);
-
-  // Load persisted session (or auto-start session if routeId was an application_id)
+  /* ------------------------------ load session ----------------------------- */
   useEffect(() => {
     if (!api.isAuthenticated()) {
-      router.replace("/login");
+      router.replace(`/login?next=${encodeURIComponent(pathname || "/simulator")}`);
       return;
     }
 
     let cancelled = false;
 
     async function loadRoom() {
-      setLoadingSession(true);
-      setErrorMsg("");
+      setLoading(true);
+      setLoadError("");
+
       try {
         let loaded: SimulatorSessionResponse;
+
         try {
           loaded = await api.getSimulatorSession(routeId);
-        } catch {
-          const started = await api.startVoiceSimulator({
-            application_id: /^[0-9a-f-]{36}$/i.test(routeId) ? routeId : undefined,
-            target_role: /^[0-9a-f-]{36}$/i.test(routeId) ? undefined : "GCC Executive Specialist",
-          });
-          loaded = await api.getSimulatorSession(started.session_id);
-          if (!cancelled) {
-            router.replace(`/simulator/chat/${started.session_id}`);
+        } catch (sessionError) {
+          const message =
+            sessionError instanceof Error ? sessionError.message.toLowerCase() : "";
+          // Only a missing session falls back to "this id is an application id".
+          if (!UUID_PATTERN.test(routeId) || !message.includes("not found")) {
+            throw sessionError;
           }
+          const startedSession = await api.startVoiceSimulator({ application_id: routeId });
+          loaded = await api.getSimulatorSession(startedSession.session_id);
+          if (!cancelled) router.replace(`/simulator/chat/${startedSession.session_id}`);
         }
 
         if (cancelled) return;
-        setSession(loaded);
-        setTotalQuestions(loaded.total_questions || 5);
-        setQuestionNumber(loaded.current_question_number || 1);
 
         if (loaded.status === "completed") {
           router.replace(`/simulator/results/${loaded.session_id}`);
           return;
         }
 
-        const firstQ = loaded.current_question || loaded.questions?.[0] || null;
-        setActiveQuestion(firstQ);
-        if (firstQ?.question) {
-          speakText(firstQ.question);
-        }
-      } catch (err) {
+        const restoredEvaluations = loaded.evaluations || [];
+        setSession(loaded);
+        setEvaluations(restoredEvaluations);
+        setTotalQuestions(loaded.total_questions || 5);
+        setQuestionNumber(loaded.current_question_number || 1);
+        setActiveQuestion(loaded.current_question || loaded.questions?.[0] || null);
+
+        const hasProgress =
+          restoredEvaluations.length > 0 || (loaded.current_question_number || 1) > 1;
+        setStarted(hasProgress);
+      } catch (error) {
         if (!cancelled) {
-          setErrorMsg(err instanceof Error ? err.message : "Failed to initialize voice interview room.");
+          const message =
+            error instanceof Error
+              ? error.message
+              : "We could not open this interview room.";
+          if (message.toLowerCase().includes("not found")) {
+            try {
+              localStorage.removeItem("flexir_last_interview");
+            } catch {
+              // ignore storage failures
+            }
+          }
+          setLoadError(message);
         }
       } finally {
-        if (!cancelled) {
-          setLoadingSession(false);
-        }
+        if (!cancelled) setLoading(false);
       }
     }
 
     loadRoom();
+
     return () => {
       cancelled = true;
     };
-  }, [routeId, router, speakText]);
+    // Speech/language changes must never re-trigger a session load.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [routeId, router, pathname]);
 
-  const stopListening = () => {
-    if (recognitionRef.current) {
-      try {
-        recognitionRef.current.stop();
-      } catch {}
+  /* ------------------------------- resume point ---------------------------- */
+  useEffect(() => {
+    if (!session) return;
+    try {
+      localStorage.setItem(
+        "flexir_last_interview",
+        JSON.stringify({
+          id: session.session_id,
+          role: session.target_role,
+          company: session.company_name,
+          answered: evaluations.length,
+          total: totalQuestions,
+          updatedAt: Date.now(),
+        })
+      );
+    } catch {
+      // storage can be unavailable in private mode
     }
-    setIsListening(false);
-  };
+  }, [session, evaluations.length, totalQuestions]);
 
-  const startListening = () => {
-    setErrorMsg("");
-    stopSpeech();
+  /* --------------------------------- prefs -------------------------------- */
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem("flexir_room_mode");
+      if (saved === "coach" || saved === "realistic") setMode(saved);
+    } catch {
+      // ignore storage failures
+    }
+  }, []);
 
+  const changeMode = useCallback((next: RoomMode) => {
+    setMode(next);
+    try {
+      localStorage.setItem("flexir_room_mode", next);
+    } catch {
+      // ignore storage failures
+    }
+  }, []);
+
+  /* -------------------------------- cleanup ------------------------------- */
+  useEffect(() => {
+    return () => {
+      micWantedRef.current = false;
+      if (micTimerRef.current) clearTimeout(micTimerRef.current);
+      speech.stop();
+      recognition.stop();
+      audio.stop();
+    };
+    // hooks expose stable callbacks; this runs once on unmount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /* --------------------------------- timer -------------------------------- */
+  useEffect(() => {
+    if (!timerOn) return;
+    const id = setInterval(() => setRecordingSeconds((seconds) => seconds + 1), 1000);
+    return () => clearInterval(id);
+  }, [timerOn]);
+
+  /* ---------------------- release mic when recognition dies ---------------- */
+  useEffect(() => {
+    if (!recognition.fatal) return;
+    micWantedRef.current = false;
+    if (micTimerRef.current) {
+      clearTimeout(micTimerRef.current);
+      micTimerRef.current = null;
+    }
+    setTimerOn(false);
+    stopAudioLevel();
+  }, [recognition.fatal, stopAudioLevel]);
+
+  /* --------------------------------- toast -------------------------------- */
+  useEffect(() => {
+    if (!toast) return;
+    const id = setTimeout(() => setToast(""), 2400);
+    return () => clearTimeout(id);
+  }, [toast]);
+
+  /* ------------------------- bring feedback into view ---------------------- */
+  useEffect(() => {
+    if (!lastEvaluation) return;
     if (typeof window === "undefined") return;
-    const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SR) {
-      setMicSupported(false);
-      setErrorMsg("Microphone speech recognition is unavailable in this browser. Type your response below.");
+    if (window.matchMedia("(max-width: 1023px)").matches) {
+      coachRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [lastEvaluation]);
+
+  /* -------------------------------- actions ------------------------------- */
+  const stopMic = useCallback(() => {
+    micWantedRef.current = false;
+    if (micTimerRef.current) {
+      clearTimeout(micTimerRef.current);
+      micTimerRef.current = null;
+    }
+    setTimerOn(false);
+    recognition.stop();
+    audio.stop();
+  }, [audio, recognition]);
+
+  const startMic = useCallback(() => {
+    if (recognition.listening) return;
+    micWantedRef.current = true;
+    setMicError("");
+    speech.stop();
+    setRecordingSeconds(0);
+    setTimerOn(true);
+    // Recognition gets first claim on the microphone; the analyser is a second
+    // stream and starts once the permission grant has settled.
+    const startedRecognition = recognition.start();
+    if (startedRecognition !== true) {
+      micWantedRef.current = false;
+      setTimerOn(false);
       return;
     }
+    if (micTimerRef.current) clearTimeout(micTimerRef.current);
+    micTimerRef.current = setTimeout(() => {
+      micTimerRef.current = null;
+      if (!micWantedRef.current) return;
+      void audio.start();
+    }, 400);
+  }, [audio, recognition, speech]);
 
-    try {
-      if (recognitionRef.current) {
-        try {
-          recognitionRef.current.abort();
-        } catch {}
-      }
+  const toggleMic = useCallback(() => {
+    if (recognition.listening) stopMic();
+    else startMic();
+  }, [recognition.listening, startMic, stopMic]);
 
-      const recognition = new SR();
-      recognition.lang = selectedLang;
-      recognition.continuous = true;
-      recognition.interimResults = true;
+  const advanceTo = useCallback(
+    (question: SimulatorQuestionItem, number: number) => {
+      speech.stop();
+      stopMic();
+      setLastEvaluation(null);
+      setPendingNext(null);
+      setActiveQuestion(question);
+      setQuestionNumber(number);
+      setTranscript("");
+      recognition.reset();
+      setRecordingSeconds(0);
+      speech.speak(question.question);
+    },
+    [recognition, speech, stopMic]
+  );
 
-      recognition.onstart = () => setIsListening(true);
-      recognition.onresult = (event: any) => {
-        let combined = "";
-        for (let i = 0; i < event.results.length; i++) {
-          combined += event.results[i][0].transcript + " ";
-        }
-        setTranscript(combined.trim());
-      };
-      recognition.onerror = (event: any) => {
-        if (event.error === "not-allowed" || event.error === "service-not-allowed") {
-          setErrorMsg("Microphone permission was denied. Allow mic access or type your answer below.");
-        } else if (event.error !== "no-speech") {
-          setErrorMsg(`Microphone notice (${event.error}). You can edit or type your answer below.`);
-        }
-        setIsListening(false);
-      };
-      recognition.onend = () => setIsListening(false);
+  const submitAnswer = useCallback(async () => {
+    const answer = (recognition.transcript || transcript).trim();
+    if (!answer || !session || submitting) return;
 
-      recognitionRef.current = recognition;
-      recognition.start();
-    } catch {
-      setIsListening(false);
-      setErrorMsg("Could not start microphone. Please type your answer below.");
-    }
-  };
-
-  const handleSubmitAnswer = async () => {
-    if (!session || !transcript.trim() || submitting) return;
-    stopListening();
-    stopSpeech();
-
+    stopMic();
+    speech.stop();
     setSubmitting(true);
     setErrorMsg("");
 
     try {
-      const res = await api.submitVoiceAnswer(session.session_id, {
-        answer_text: transcript.trim(),
+      const response = await api.submitVoiceAnswer(session.session_id, {
+        answer_text: answer,
         audio_duration_seconds: recordingSeconds > 0 ? recordingSeconds : undefined,
       });
 
-      setLastEvaluation(res.evaluation);
+      setEvaluations((current) => [...current, response.evaluation]);
       setTranscript("");
+      recognition.reset();
       setRecordingSeconds(0);
-      setSessionCompleted(res.is_completed);
-      setPendingNextQuestion(res.next_question || null);
-      setPendingNextNumber(res.current_question_number);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Failed to evaluate spoken answer.");
+
+      if (response.is_completed) {
+        setLastEvaluation(response.evaluation);
+        setPendingNext({
+          question: null,
+          number: response.current_question_number,
+          completed: true,
+        });
+        if (mode === "realistic") {
+          router.push(`/simulator/results/${session.session_id}`);
+        }
+        return;
+      }
+
+      const nextQuestion = response.next_question || null;
+      setPendingNext({
+        question: nextQuestion,
+        number: response.current_question_number,
+        completed: false,
+      });
+
+      if (mode === "realistic" && nextQuestion) {
+        setToast("Answer saved. Next question.");
+        advanceTo(nextQuestion, response.current_question_number);
+      } else {
+        setLastEvaluation(response.evaluation);
+      }
+    } catch (error) {
+      setErrorMsg(
+        error instanceof Error ? error.message : "We could not score that answer. Try again."
+      );
     } finally {
       setSubmitting(false);
     }
-  };
+  }, [
+    advanceTo,
+    mode,
+    recognition,
+    recordingSeconds,
+    router,
+    session,
+    speech,
+    stopMic,
+    submitting,
+    transcript,
+  ]);
 
-  const handleAdvanceQuestion = () => {
-    if (!session) return;
-    if (sessionCompleted || !pendingNextQuestion) {
-      stopSpeech();
+  const advance = useCallback(() => {
+    if (!session || !pendingNext) return;
+    if (pendingNext.completed || !pendingNext.question) {
       router.push(`/simulator/results/${session.session_id}`);
       return;
     }
+    advanceTo(pendingNext.question, pendingNext.number);
+  }, [advanceTo, pendingNext, router, session]);
 
-    setLastEvaluation(null);
-    setActiveQuestion(pendingNextQuestion);
-    setQuestionNumber(pendingNextNumber);
-    setPendingNextQuestion(null);
-    speakText(pendingNextQuestion.question);
-  };
+  const beginInterview = useCallback(() => {
+    audio.stop();
+    setStarted(true);
+    if (activeQuestion) speech.speak(activeQuestion.question);
+  }, [activeQuestion, audio, speech]);
 
-  if (loadingSession) {
+  const testMicrophone = useCallback(async () => {
+    setMicTesting(true);
+    setMicError("");
+    const ok = await audio.start();
+    setMicTesting(false);
+    if (!ok) {
+      setMicError(
+        "We could not reach the microphone. Allow access in your browser, or type your answers instead."
+      );
+      return;
+    }
+    // Do not leave the microphone open while the candidate reads the intro.
+    setTimeout(() => audio.stop(), 6000);
+  }, [audio]);
+
+  const changeLanguage = useCallback(
+    (next: RoomLanguage) => {
+      if (recognition.listening) stopMic();
+      setLanguage(next);
+    },
+    [recognition.listening, stopMic]
+  );
+
+  /* ------------------------------- shortcuts ------------------------------ */
+  const shortcuts = useRef({ toggleMic, submitAnswer, advance });
+  shortcuts.current = { toggleMic, submitAnswer, advance };
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const typing =
+        target?.tagName === "TEXTAREA" ||
+        target?.tagName === "INPUT" ||
+        target?.tagName === "SELECT" ||
+        Boolean(target?.isContentEditable);
+
+      if (typing) {
+        if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+          event.preventDefault();
+          void shortcuts.current.submitAnswer();
+        }
+        return;
+      }
+
+      // Never hijack Space/Enter on a focused control.
+      if (target?.closest('button, a, [role="button"], [role="menuitem"], summary, video, audio')) {
+        return;
+      }
+
+      if (!started) return;
+
+      if (event.code === "Space") {
+        event.preventDefault();
+        shortcuts.current.toggleMic();
+      }
+      if (event.key.toLowerCase() === "n" && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        shortcuts.current.advance();
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [started]);
+
+  /* --------------------------------- render ------------------------------- */
+  if (loading) {
     return (
-      <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-6">
-        <div className="text-center space-y-3">
-          <div className="w-8 h-8 border-2 border-blue-500 border-t-transparent rounded-full animate-spin mx-auto" />
-          <p className="text-xs text-slate-400">Connecting to Voice Interview Room...</p>
+      <div className="room-shell min-h-screen">
+        <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
+          <div className="h-10 w-56 animate-pulse rounded-control bg-white/5" />
+          <div className="mt-6 h-2 w-full animate-pulse rounded-full bg-white/5" />
+          <div className="mt-8 grid gap-6 lg:grid-cols-[1.6fr_1fr]">
+            <div className="room-panel h-[420px] animate-pulse" />
+            <div className="room-panel h-[280px] animate-pulse" />
+          </div>
         </div>
       </div>
     );
   }
 
-  return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col pb-12">
-      {/* Top Bar */}
-      <header className="bg-slate-900/90 border-b border-slate-800 px-4 sm:px-6 py-3.5 sticky top-0 z-20 backdrop-blur-md">
-        <div className="max-w-4xl mx-auto flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <Link href="/simulator" className="text-xs font-bold text-slate-400 hover:text-white">
-              &larr; Exit
-            </Link>
-            <Logo size="sm" variant="light" />
-            <div>
-              <h1 className="text-sm font-bold text-white">
-                {session?.target_role || "Mock Interview"}
-              </h1>
-              <p className="text-[11px] text-slate-400">
-                {session?.company_name || "GCC Employer"} • Question {questionNumber} of {totalQuestions}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2.5">
-            <select
-              value={selectedLang}
-              onChange={(e) => {
-                setSelectedLang(e.target.value as "en-US" | "ar-SA");
-                if (isListening) stopListening();
-              }}
-              className="bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-slate-200 outline-none"
-            >
-              <option value="en-US">English (Free)</option>
-              <option value="ar-SA">Arabic (ar-SA)</option>
-            </select>
-
+  if (loadError || !session || !activeQuestion) {
+    return (
+      <div className="room-shell flex min-h-screen items-center justify-center px-4">
+        <div className="room-panel w-full max-w-md p-6 text-center">
+          <span className="mx-auto grid h-11 w-11 place-items-center rounded-full border border-caution/30 bg-caution/10 text-caution">
+            <AlertIcon size={20} />
+          </span>
+          <h1 className="mt-4 text-[18px] font-semibold text-mist-100">
+            This room could not open
+          </h1>
+          <p className="mt-2 text-[13px] leading-relaxed text-mist-300">
+            {loadError || "The interview link may belong to another account, or it has expired."}
+          </p>
+          <div className="mt-6 flex flex-col gap-2 sm:flex-row sm:justify-center">
+            <button type="button" onClick={() => window.location.reload()} className="room-ghost">
+              Try again
+            </button>
             <button
               type="button"
-              onClick={() => {
-                if (!voiceMuted) stopSpeech();
-                setVoiceMuted((m) => !m);
-              }}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
-                voiceMuted
-                  ? "bg-slate-800 border-slate-700 text-slate-400"
-                  : "bg-blue-950/70 border-blue-700 text-blue-300"
-              }`}
+              onClick={() => router.push("/simulator")}
+              className="room-action"
             >
-              {voiceMuted ? "Voice Muted" : "Voice On"}
+              Back to simulator
             </button>
-
-            {session && (
-              <Link
-                href={`/simulator/results/${session.session_id}`}
-                className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-xl text-xs font-semibold text-slate-200"
-              >
-                Scorecard
-              </Link>
-            )}
           </div>
         </div>
-      </header>
+      </div>
+    );
+  }
 
-      <main className="max-w-4xl w-full mx-auto px-4 py-6 space-y-6 flex-1">
-        {/* Progress Bar */}
-        <div className="space-y-1.5">
-          <div className="flex justify-between text-[11px] font-semibold text-slate-400">
-            <span>Interview Progress</span>
-            <span>
-              Question {questionNumber} / {totalQuestions}
-            </span>
-          </div>
-          <div className="w-full h-2 bg-slate-900 rounded-full overflow-hidden border border-slate-800">
+  const historyCount = evaluations.length;
+  const isLast = Boolean(pendingNext?.completed);
+
+  return (
+    <div className="room-shell min-h-screen">
+      <RoomHeader
+        role={session.target_role}
+        company={session.company_name}
+        currentNumber={questionNumber}
+        total={totalQuestions}
+        mode={mode}
+        onModeChange={changeMode}
+        muted={muted}
+        onToggleMute={() => {
+          if (!muted) speech.stop();
+          setMuted((current) => !current);
+        }}
+        language={language}
+        onLanguageChange={changeLanguage}
+        historyCount={historyCount}
+        onOpenHistory={() => setHistoryOpen(true)}
+        onOpenScorecard={() => router.push(`/simulator/results/${session.session_id}`)}
+        onExit={() => setLeaveOpen(true)}
+      />
+
+      {!started ? (
+        <StartGate
+          role={session.target_role}
+          company={session.company_name}
+          language={language}
+          onLanguageChange={changeLanguage}
+          micLevel={audio.level}
+          micActive={audio.active}
+          micError={micError}
+          testing={micTesting}
+          supported={recognition.supported}
+          onTestMic={() => void testMicrophone()}
+          onBegin={beginInterview}
+        />
+      ) : (
+        <main className="mx-auto w-full max-w-6xl px-4 pb-28 pt-5 sm:px-6 sm:pb-16">
+          <ProgressRail
+            questions={session.questions}
+            currentNumber={questionNumber}
+            evaluations={evaluations}
+          />
+
+          {errorMsg ? (
             <div
-              className="h-full bg-gradient-to-r from-blue-500 to-emerald-500 transition-all duration-500"
-              style={{ width: `${Math.min(100, (questionNumber / Math.max(1, totalQuestions)) * 100)}%` }}
-            />
-          </div>
-        </div>
-
-        {errorMsg && (
-          <div
-            role="alert"
-            className="bg-amber-950/60 border border-amber-700/80 text-amber-200 px-4 py-3 rounded-2xl text-xs flex justify-between items-center"
-          >
-            <span>{errorMsg}</span>
-            <button type="button" onClick={() => setErrorMsg("")} className="font-bold ms-3 cursor-pointer">
-              ×
-            </button>
-          </div>
-        )}
-
-        {/* AI Recruiter Question Stage */}
-        {activeQuestion && (
-          <section className="bg-slate-900 border border-slate-800 rounded-3xl p-6 shadow-2xl space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <span className="text-[11px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-blue-950 text-blue-300 border border-blue-800">
-                  AI Recruiter • {activeQuestion.category.replace("_", " ")}
-                </span>
-
-                {/* Animated Speaking Waveform */}
-                {isSpeaking && (
-                  <div className="flex items-end gap-0.5 h-4 px-2" aria-label="AI speaking">
-                    <span className="w-1 bg-emerald-400 rounded-full h-2 animate-pulse" />
-                    <span className="w-1 bg-emerald-400 rounded-full h-4 animate-pulse" />
-                    <span className="w-1 bg-emerald-400 rounded-full h-2.5 animate-pulse" />
-                    <span className="w-1 bg-emerald-400 rounded-full h-3.5 animate-pulse" />
-                    <span className="w-1 bg-emerald-400 rounded-full h-2 animate-pulse" />
-                  </div>
-                )}
-              </div>
-
-              <button
-                type="button"
-                onClick={() => speakText(activeQuestion.question, true)}
-                className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 rounded-xl text-xs font-semibold cursor-pointer transition-colors"
-              >
-                {isSpeaking ? "Replaying..." : "Replay Question"}
-              </button>
-            </div>
-
-            <h2 className="text-lg sm:text-xl font-bold text-white leading-relaxed">
-              &ldquo;{activeQuestion.question}&rdquo;
-            </h2>
-          </section>
-        )}
-
-        {/* Instant STAR Coaching Feedback Card (after submitting answer) */}
-        {lastEvaluation ? (
-          <section className="bg-slate-900 border border-emerald-700/60 rounded-3xl p-6 shadow-2xl space-y-4 animate-in fade-in duration-300">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <span
-                  className={`text-sm font-black px-3.5 py-1 rounded-full border ${
-                    lastEvaluation.score >= 80
-                      ? "bg-emerald-950 text-emerald-300 border-emerald-700"
-                      : lastEvaluation.score >= 60
-                      ? "bg-amber-950 text-amber-300 border-amber-700"
-                      : "bg-rose-950 text-rose-300 border-rose-700"
-                  }`}
-                >
-                  Answer Score: {lastEvaluation.score}%
-                </span>
-                <span className="text-xs font-bold text-slate-300">Instant STAR Coaching</span>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => speakText(lastEvaluation.star_rewrite, true)}
-                className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold cursor-pointer transition-all"
-              >
-                Hear Ideal STAR Answer
-              </button>
-            </div>
-
-            {lastEvaluation.strengths.length > 0 && (
-              <div className="flex flex-wrap gap-2">
-                {lastEvaluation.strengths.map((st, idx) => (
-                  <span
-                    key={idx}
-                    className="text-[11px] font-semibold bg-emerald-950/70 text-emerald-300 border border-emerald-800/80 px-2.5 py-1 rounded-full"
-                  >
-                    + {st}
-                  </span>
-                ))}
-              </div>
-            )}
-
-            <div className="bg-slate-950/80 border border-slate-800 rounded-2xl p-4 space-y-1">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-amber-400">
-                Quick Coaching Tip
-              </div>
-              <p className="text-xs text-slate-200 leading-relaxed">{lastEvaluation.improvement_tip}</p>
-            </div>
-
-            <div className="bg-blue-950/30 border border-blue-800/70 rounded-2xl p-4 space-y-1.5">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-blue-300">
-                Executive STAR Model Answer
-              </div>
-              <p className="text-xs text-slate-100 leading-relaxed">{lastEvaluation.star_rewrite}</p>
-            </div>
-
-            <div className="flex justify-end pt-1">
-              <button
-                type="button"
-                onClick={handleAdvanceQuestion}
-                className="px-6 py-3 btn-primary rounded-xl text-xs font-bold text-white cursor-pointer"
-              >
-                {sessionCompleted
-                  ? "View Final Interview Scorecard"
-                  : `Next Question (${pendingNextNumber}/${totalQuestions})`}
-              </button>
-            </div>
-          </section>
-        ) : (
-          /* 1-Tap Microphone Answer + Editable Transcript Fallback */
-          <section className="bg-slate-900 border border-slate-800 rounded-3xl p-6 shadow-2xl space-y-5">
-            <div className="flex flex-col items-center justify-center space-y-3 py-2">
-              <button
-                type="button"
-                onClick={isListening ? stopListening : startListening}
-                className={`w-24 h-24 rounded-full flex flex-col items-center justify-center gap-1 font-bold text-xs transition-all cursor-pointer shadow-2xl ${
-                  isListening
-                    ? "bg-rose-600 hover:bg-rose-500 text-white ring-8 ring-rose-500/30 animate-pulse"
-                    : "bg-blue-600 hover:bg-blue-500 text-white ring-4 ring-blue-500/20 hover:scale-105"
-                }`}
-              >
-                <svg className="w-7 h-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
-                  <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
-                  <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-                  <line x1="12" x2="12" y1="19" y2="22" />
-                </svg>
-                <span className="text-[10px] uppercase tracking-wide">
-                  {isListening ? `${recordingSeconds}s` : "Tap"}
-                </span>
-              </button>
-
-              <p className="text-xs font-semibold text-slate-300 text-center">
-                {isListening
-                  ? "Listening to your answer... Tap the mic to stop or click Stop & Submit Answer."
-                  : micSupported
-                  ? "Tap to Speak Answer (or edit/type in the transcript box below)"
-                  : "Speech recognition unavailable in this browser — type your answer below"}
-              </p>
-            </div>
-
-            <div className="space-y-2">
-              <label htmlFor="spoken-transcript" className="block text-[11px] font-bold text-slate-400">
-                Live Spoken Transcript / Text Fallback
-              </label>
-              <textarea
-                id="spoken-transcript"
-                rows={4}
-                value={transcript}
-                onChange={(e) => setTranscript(e.target.value)}
-                placeholder="Your spoken words appear here in real time. You can also type or refine your answer before submitting..."
-                className="w-full p-4 bg-slate-950 border border-slate-700 rounded-2xl text-xs text-slate-100 placeholder-slate-500 outline-none focus:border-blue-500 resize-none leading-relaxed"
-              />
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <span className="text-[11px] text-slate-500">
-                Tip: Structure with Situation, Task, Action, and quantified Result.
+              role="alert"
+              className="mt-5 flex items-start justify-between gap-3 rounded-control border border-critical/30 bg-critical/10 px-4 py-3 text-[12.5px] text-critical"
+            >
+              <span className="flex items-start gap-2">
+                <AlertIcon size={14} className="mt-0.5 shrink-0" />
+                {errorMsg}
               </span>
-
               <button
                 type="button"
-                onClick={handleSubmitAnswer}
-                disabled={!transcript.trim() || submitting}
-                className="px-6 py-3 bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-500 text-white rounded-xl text-xs font-bold shadow-lg transition-all flex items-center gap-2 cursor-pointer"
+                onClick={() => setErrorMsg("")}
+                className="font-semibold underline-offset-2 hover:underline"
               >
-                {submitting ? (
-                  <>
-                    <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                    <span>Evaluating STAR Answer...</span>
-                  </>
-                ) : (
-                  <span>{isListening ? "Stop & Submit Answer" : "Submit Answer"}</span>
-                )}
+                Dismiss
               </button>
             </div>
-          </section>
-        )}
-      </main>
+          ) : null}
+
+          <div className="mt-5 grid gap-6 lg:grid-cols-[minmax(0,1.62fr)_minmax(0,1fr)]">
+            <section className="room-panel space-y-7 p-5 sm:p-7">
+              <QuestionStage
+                question={activeQuestion}
+                currentNumber={questionNumber}
+                total={totalQuestions}
+                company={session.company_name}
+                speaking={speech.speaking}
+                onReplay={() => speech.speak(activeQuestion.question, { force: true })}
+              />
+
+              {lastEvaluation ? (
+                <div className="space-y-3 rounded-panel border border-white/10 bg-white/[0.02] p-4">
+                  <p className="flex items-center gap-2 text-[12px] font-semibold text-positive">
+                    <CheckIcon size={14} />
+                    Answer saved
+                  </p>
+                  <blockquote className="max-h-40 overflow-y-auto text-[13px] leading-relaxed text-mist-300">
+                    {lastEvaluation.answer_text}
+                  </blockquote>
+                  <p className="text-[11px] text-mist-600">
+                    Coach feedback is ready. Use “Next question” when you are done reading.
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <div className="flex flex-col items-center gap-4 rounded-panel border border-white/10 bg-white/[0.02] px-4 py-7 sm:py-8">
+                    <MicControl
+                      listening={recognition.listening}
+                      level={audio.level}
+                      active={audio.active}
+                      seconds={recordingSeconds}
+                      supported={recognition.supported}
+                      disabled={submitting}
+                      submitting={submitting}
+                      onToggle={toggleMic}
+                    />
+
+                    {micError || recognition.notice ? (
+                      <p className="max-w-sm text-center text-[11.5px] leading-relaxed text-caution">
+                        {micError || recognition.notice}
+                      </p>
+                    ) : null}
+                  </div>
+
+                  <TranscriptBox
+                    value={transcript}
+                    onChange={recognition.setTranscript}
+                    onClear={() => {
+                      recognition.reset();
+                      setTranscript("");
+                    }}
+                    disabled={submitting}
+                    listening={recognition.listening}
+                  />
+
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-mist-600">
+                      <kbd className="rounded border border-white/10 px-1.5 py-0.5 font-sans">Space</kbd>
+                      record
+                      <span aria-hidden="true">·</span>
+                      <kbd className="rounded border border-white/10 px-1.5 py-0.5 font-sans">
+                        Ctrl + Enter
+                      </kbd>
+                      submit
+                    </p>
+
+                    <button
+                      type="button"
+                      onClick={() => void submitAnswer()}
+                      disabled={!transcript.trim() || submitting}
+                      className="room-action w-full sm:w-auto"
+                    >
+                      {submitting ? (
+                        <>
+                          <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white/40 border-t-white" />
+                          Scoring your answer…
+                        </>
+                      ) : (
+                        <>
+                          {recognition.listening && transcript.trim()
+                            ? "Stop and submit"
+                            : "Submit answer"}
+                          <ArrowRightIcon size={16} />
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </>
+              )}
+            </section>
+
+            {lastEvaluation ? (
+              <div ref={coachRef} className="scroll-mt-20">
+                <span role="status" aria-live="polite" className="sr-only">
+                  Answer scored {lastEvaluation.score} out of 100. Coach feedback is ready.
+                </span>
+                <CoachPanel
+                  evaluation={lastEvaluation}
+                  isLast={isLast}
+                  nextNumber={pendingNext?.number || questionNumber + 1}
+                  total={totalQuestions}
+                  speaking={speech.speaking}
+                  onHearModel={() => speech.speak(lastEvaluation.star_rewrite, { force: true })}
+                  onNext={advance}
+                />
+              </div>
+            ) : (
+              <aside className="room-panel h-fit space-y-5 p-5 sm:p-6 lg:sticky lg:top-24">
+                <div>
+                  <p className="text-[12px] font-medium text-mist-500">How this is scored</p>
+                  <h2 className="mt-1 text-[16px] font-semibold text-mist-100">
+                    Three things an executive listens for
+                  </h2>
+                </div>
+                <ul className="space-y-3">
+                  {[
+                    {
+                      title: "Structure",
+                      body: "Situation, task, action, result — in that order, without rambling.",
+                    },
+                    {
+                      title: "Evidence",
+                      body: "A number, amount, percentage, or timeframe that proves the result.",
+                    },
+                    {
+                      title: "Relevance",
+                      body: "A direct link to this role, this employer, and the GCC market.",
+                    },
+                  ].map((item, index) => (
+                    <li key={item.title} className="flex gap-3">
+                      <span className="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full border border-white/10 text-[10px] font-bold text-mist-500">
+                        {index + 1}
+                      </span>
+                      <div>
+                        <p className="text-[12.5px] font-semibold text-mist-100">{item.title}</p>
+                        <p className="text-[12px] leading-relaxed text-mist-500">{item.body}</p>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+
+                <div className="rounded-control border border-white/10 bg-white/[0.02] p-3.5">
+                  <p className="flex items-center gap-2 text-[11px] font-semibold text-mist-300">
+                    <ClockIcon size={13} />
+                    {mode === "coach" ? "Coach mode" : "Realistic mode"}
+                  </p>
+                  <p className="mt-1 text-[11.5px] leading-relaxed text-mist-600">
+                    {mode === "coach"
+                      ? "You get a score, one fix, and a model answer after every response."
+                      : "Feedback is held until the final scorecard, like a real panel."}
+                  </p>
+                </div>
+
+                <p className="text-[11px] leading-relaxed text-mist-600">
+                  Need to stop? Leave the room and resume from the simulator hub — answers save
+                  automatically.
+                </p>
+              </aside>
+            )}
+          </div>
+        </main>
+      )}
+
+      {toast ? (
+        <div
+          role="status"
+          className="fixed bottom-6 left-1/2 z-40 -translate-x-1/2 rounded-full border border-white/10 bg-ink-800 px-4 py-2 text-[12px] font-medium text-mist-100 shadow-room"
+        >
+          {toast}
+        </div>
+      ) : null}
+
+      <LeaveSheet
+        open={leaveOpen}
+        answered={historyCount}
+        total={totalQuestions}
+        onStay={() => setLeaveOpen(false)}
+        onLeave={() => router.push("/simulator")}
+      />
+
+      <AnswersDrawer
+        open={historyOpen}
+        evaluations={evaluations}
+        questions={session.questions}
+        onClose={() => setHistoryOpen(false)}
+      />
     </div>
   );
 }

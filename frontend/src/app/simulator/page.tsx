@@ -18,6 +18,15 @@ interface Scenario {
   durationMins: number;
 }
 
+interface ResumableInterview {
+  id: string;
+  role: string;
+  company: string;
+  answered: number;
+  total: number;
+  updatedAt: number;
+}
+
 const DEFAULT_SCENARIOS: Scenario[] = [
   {
     id: "enterprise-sales",
@@ -80,10 +89,11 @@ function SimulatorHubContent() {
   const [loading, setLoading] = useState(true);
   const [starting, setStarting] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
+  const [resumable, setResumable] = useState<ResumableInterview | null>(null);
 
   useEffect(() => {
     if (!api.isAuthenticated()) {
-      router.replace("/login");
+      router.replace("/login?next=%2Fsimulator");
       return;
     }
 
@@ -98,6 +108,28 @@ function SimulatorHubContent() {
 
         const initialApp = queryAppId || apps[0]?.id || "";
         setSelectedAppId(initialApp);
+
+        try {
+          const raw = localStorage.getItem("flexir_last_interview");
+          if (raw) {
+            const parsed = JSON.parse(raw) as Partial<ResumableInterview>;
+            const fresh =
+              typeof parsed.updatedAt === "number" &&
+              Date.now() - parsed.updatedAt < 30 * 24 * 60 * 60 * 1000;
+            if (parsed.id && fresh) {
+              setResumable({
+                id: String(parsed.id),
+                role: String(parsed.role || "Interview"),
+                company: String(parsed.company || "GCC employer"),
+                answered: Number(parsed.answered) || 0,
+                total: Number(parsed.total) || 5,
+                updatedAt: Number(parsed.updatedAt) || Date.now(),
+              });
+            }
+          }
+        } catch {
+          // ignore malformed or unavailable storage
+        }
 
         if (autoStart && queryAppId) {
           setStarting(true);
@@ -226,6 +258,41 @@ function SimulatorHubContent() {
             </button>
           </div>
         )}
+
+        {resumable ? (
+          <section className="bg-slate-900 border border-blue-800/60 rounded-3xl p-5 sm:p-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0 space-y-1">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-blue-300">
+                In progress
+              </span>
+              <p className="text-sm font-bold text-white truncate">
+                {resumable.role} · {resumable.company}
+              </p>
+              <div className="flex items-center gap-2 pt-1">
+                <div className="h-1.5 w-40 max-w-full rounded-full bg-slate-800 overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-blue-500"
+                    style={{
+                      width: `${Math.min(
+                        100,
+                        Math.round((resumable.answered / Math.max(1, resumable.total)) * 100)
+                      )}%`,
+                    }}
+                  />
+                </div>
+                <span className="text-[11px] text-slate-400 tabular-nums">
+                  {resumable.answered} of {resumable.total} answered
+                </span>
+              </div>
+            </div>
+            <Link
+              href={`/simulator/chat/${resumable.id}`}
+              className="btn-primary rounded-xl px-4 py-2.5 text-xs font-bold text-white shrink-0"
+            >
+              Resume interview &rarr;
+            </Link>
+          </section>
+        ) : null}
 
         {/* Hero Launchpad: Job-Linked or Standalone Voice Interview */}
         <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">

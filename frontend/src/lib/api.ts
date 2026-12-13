@@ -115,6 +115,45 @@ export interface ProfileResponse {
   availability?: string | null;
   public_slug?: string | null;
   is_public_card?: boolean;
+  cv_download_unlocked?: boolean;
+}
+
+export interface DefaultCVExperience {
+  job_title: string;
+  company: string;
+  city?: string | null;
+  period: string;
+  highlights: string[];
+}
+
+export interface DefaultCVEducation {
+  degree: string;
+  institution: string;
+  detail?: string | null;
+}
+
+export interface DefaultCVDocument {
+  full_name: string;
+  headline?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  location?: string | null;
+  linkedin_url?: string | null;
+  portfolio_url?: string | null;
+  nationality?: string | null;
+  target_job_title?: string | null;
+  target_industry?: string | null;
+  visa_status?: string | null;
+  availability?: string | null;
+  summary: string;
+  skills: string[];
+  experience: DefaultCVExperience[];
+  education: DefaultCVEducation[];
+  photo_data?: string | null;
+  completion_percentage: number;
+  has_content: boolean;
+  cv_download_unlocked: boolean;
+  download_price_aed: number;
 }
 
 export interface WorkHistoryItem {
@@ -392,6 +431,7 @@ export interface CheckoutPayload {
   purchase_tier?: string;
   application_id?: string | null;
   add_manager?: boolean;
+  return_path?: string | null;
 }
 
 export interface CheckoutResponse {
@@ -905,7 +945,8 @@ class ApiClient {
       // If refresh failed or refresh token is expired, cleanly redirect to login
       this.clearToken();
       if (typeof window !== "undefined" && !window.location.pathname.includes("/login")) {
-        window.location.href = "/login?expired=true";
+        const returnTo = `${window.location.pathname}${window.location.search}`;
+        window.location.href = `/login?expired=true&next=${encodeURIComponent(returnTo)}`;
         return new Promise<never>(() => {});
       }
     }
@@ -1604,6 +1645,63 @@ async startVoiceSimulator(payload: {
     return this.request<ProfileResponse>("/profile/me");
   }
 
+  /** GET /profile/me/cv — free read-only default CV composed from the profile. */
+  async getDefaultCv(): Promise<DefaultCVDocument> {
+    return this.request<DefaultCVDocument>("/profile/me/cv");
+  }
+
+  /**
+   * GET /profile/me/cv.pdf — exports the default CV.
+   * Returns a payment-required result instead of throwing so the caller can
+   * open the checkout modal without parsing an exception message.
+   */
+  async downloadDefaultCv(): Promise<
+    | { status: "downloaded" }
+    | { status: "payment_required"; tier: string; amount: number; message: string }
+  > {
+    const headers: Record<string, string> = {};
+    const token = this.getToken();
+    if (token) {
+      headers["Authorization"] = `Bearer ${token}`;
+    }
+
+    const response = await fetch(`${API_BASE_URL}/profile/me/cv.pdf`, { method: "GET", headers });
+
+    if (response.status === 402) {
+      const body = await response.json().catch(() => ({}));
+      const detail = body?.detail && typeof body.detail === "object" ? body.detail : {};
+      return {
+        status: "payment_required",
+        tier: String(detail.tier || "tier_cv_download_10"),
+        amount: Number(detail.amount || 10),
+        message: String(
+          detail.message || "Unlock CV download once to export it as PDF. Viewing stays free."
+        ),
+      };
+    }
+
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({}));
+      throw new Error(
+        typeof errorData.detail === "string"
+          ? errorData.detail
+          : "We could not prepare your CV download."
+      );
+    }
+
+    const blob = await response.blob();
+    const blobUrl = window.URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = blobUrl;
+    link.download = "FLEXIR_CV.pdf";
+    document.body.appendChild(link);
+    link.click();
+    window.URL.revokeObjectURL(blobUrl);
+    document.body.removeChild(link);
+
+    return { status: "downloaded" };
+  }
+
   /** PATCH /profile/me — partial update of profile, work history and education. */
   async updateProfile(payload: ProfileUpdate): Promise<ProfileResponse> {
     return this.request<ProfileResponse>("/profile/me", {
@@ -1643,6 +1741,239 @@ async startVoiceSimulator(payload: {
       method: "POST",
     });
   }
+
+  // ---------------------------------------------------------------------------
+  // Recruiter Portal (/api/v1/recruiter)
+  // ---------------------------------------------------------------------------
+
+  /** GET /recruiter/me — company profile plus pipeline statistics. */
+  async getRecruiterMe(): Promise<RecruiterMe> {
+    return this.request<RecruiterMe>("/recruiter/me");
+  }
+
+  /** POST /recruiter/onboard — create or update the company profile. */
+  async onboardRecruiter(payload: RecruiterProfileUpsert): Promise<RecruiterProfile> {
+    return this.request<RecruiterProfile>("/recruiter/onboard", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  /** GET /recruiter/jobs — list job postings owned by the current recruiter. */
+  async listRecruiterJobs(): Promise<RecruiterJob[]> {
+    return this.request<RecruiterJob[]>("/recruiter/jobs");
+  }
+
+  /** POST /recruiter/jobs — create a job posting. */
+  async createRecruiterJob(payload: RecruiterJobCreate): Promise<RecruiterJob> {
+    return this.request<RecruiterJob>("/recruiter/jobs", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  /** GET /recruiter/jobs/{jobId} — job detail with its candidate pipeline. */
+  async getRecruiterJob(jobId: string): Promise<RecruiterJobDetail> {
+    return this.request<RecruiterJobDetail>(`/recruiter/jobs/${jobId}`);
+  }
+
+  /** PATCH /recruiter/jobs/{jobId} — partial update of a job posting. */
+  async updateRecruiterJob(
+    jobId: string,
+    payload: Partial<RecruiterJobCreate>
+  ): Promise<RecruiterJob> {
+    return this.request<RecruiterJob>(`/recruiter/jobs/${jobId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  /** DELETE /recruiter/jobs/{jobId} — delete a job posting and its pipeline. */
+  async deleteRecruiterJob(jobId: string): Promise<{ status: string; message: string }> {
+    return this.request<{ status: string; message: string }>(`/recruiter/jobs/${jobId}`, {
+      method: "DELETE",
+    });
+  }
+
+  /** POST /recruiter/jobs/{jobId}/candidates — invite a user into a pipeline by email. */
+  async inviteRecruiterCandidate(
+    jobId: string,
+    payload: { email: string; note?: string | null }
+  ): Promise<RecruiterCandidate> {
+    return this.request<RecruiterCandidate>(`/recruiter/jobs/${jobId}/candidates`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  /** PATCH /recruiter/candidates/{linkId} — move a candidate between stages. */
+  async updateRecruiterCandidateStage(
+    linkId: string,
+    payload: { stage: CandidateStage; note?: string | null }
+  ): Promise<RecruiterCandidate> {
+    return this.request<RecruiterCandidate>(`/recruiter/candidates/${linkId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  /**
+   * POST /recruiter/candidates/{linkId}/unlock — reveal a candidate's contact.
+   * Costs 1 contact credit. On 402 this resolves to a payment_required result
+   * (rather than throwing) so the caller can open the checkout modal directly.
+   */
+  async unlockRecruiterCandidate(linkId: string): Promise<
+    | { status: "unlocked"; candidate: RecruiterCandidate }
+    | { status: "payment_required"; message: string }
+  > {
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    const token = this.getToken();
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+
+    const response = await fetch(`${API_BASE_URL}/recruiter/candidates/${linkId}/unlock`, {
+      method: "POST",
+      headers,
+    });
+
+    if (response.status === 402) {
+      const body = await response.json().catch(() => ({}));
+      return {
+        status: "payment_required",
+        message:
+          typeof body?.detail === "string"
+            ? body.detail
+            : "Unlocking a candidate contact costs 1 contact credit.",
+      };
+    }
+
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({}));
+      throw new Error(
+        typeof errorData.detail === "string" ? errorData.detail : "Could not unlock this candidate."
+      );
+    }
+
+    const candidate = (await response.json()) as RecruiterCandidate;
+    return { status: "unlocked", candidate };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Recruiter Portal (/api/v1/recruiter)
+// ---------------------------------------------------------------------------
+
+export type RecruiterJobStatus = "draft" | "open" | "paused" | "closed";
+
+export type CandidateStage =
+  | "new"
+  | "shortlisted"
+  | "interview"
+  | "offer"
+  | "hired"
+  | "rejected";
+
+export interface RecruiterProfile {
+  id: string;
+  company_name: string;
+  company_website?: string | null;
+  industry?: string | null;
+  company_size?: string | null;
+  location?: string | null;
+  about?: string | null;
+  logo_url?: string | null;
+  contact_email?: string | null;
+  contact_phone?: string | null;
+  is_verified: boolean;
+  created_at: string;
+}
+
+export interface RecruiterStats {
+  total_jobs: number;
+  open_jobs: number;
+  total_candidates: number;
+  new_candidates: number;
+  shortlisted: number;
+  in_interview: number;
+  hired: number;
+}
+
+export interface RecruiterMe {
+  has_profile: boolean;
+  role: string;
+  profile?: RecruiterProfile | null;
+  stats: RecruiterStats;
+}
+
+export interface RecruiterProfileUpsert {
+  company_name: string;
+  company_website?: string | null;
+  industry?: string | null;
+  company_size?: string | null;
+  location?: string | null;
+  about?: string | null;
+  logo_url?: string | null;
+  contact_email?: string | null;
+  contact_phone?: string | null;
+}
+
+export interface RecruiterJob {
+  id: string;
+  title: string;
+  company_name: string;
+  location?: string | null;
+  work_mode: string;
+  employment_type: string;
+  seniority: string;
+  salary_min_aed?: number | null;
+  salary_max_aed?: number | null;
+  description: string;
+  requirements: string[];
+  status: RecruiterJobStatus;
+  candidate_count: number;
+  created_at: string;
+}
+
+export interface RecruiterJobCreate {
+  title: string;
+  location?: string | null;
+  work_mode?: string;
+  employment_type?: string;
+  seniority?: string;
+  salary_min_aed?: number | null;
+  salary_max_aed?: number | null;
+  description: string;
+  requirements?: string[];
+  status?: RecruiterJobStatus;
+}
+
+export interface RecruiterCandidateContact {
+  full_name?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  location?: string | null;
+  linkedin_url?: string | null;
+  headline?: string | null;
+  target_job_title?: string | null;
+  skills: string[];
+}
+
+export interface RecruiterCandidate {
+  id: string;
+  job_id: string;
+  stage: CandidateStage;
+  source: string;
+  match_score: number;
+  note?: string | null;
+  is_unlocked: boolean;
+  applied_at?: string | null;
+  created_at: string;
+  contact?: RecruiterCandidateContact | null;
+  contact_locked: boolean;
+}
+
+export interface RecruiterJobDetail {
+  job: RecruiterJob;
+  candidates: RecruiterCandidate[];
 }
 
 export const api = new ApiClient();

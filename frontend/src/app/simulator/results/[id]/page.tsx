@@ -3,9 +3,15 @@
 
 import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
-import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import Logo from "@/components/Logo";
 import PaymentModal from "@/components/PaymentModal";
+import ScorecardReport from "@/components/simulator/ScorecardReport";
+import {
+  AlertIcon,
+  ArrowLeftIcon,
+  SparkIcon,
+} from "@/components/simulator/Icons";
 import {
   api,
   ApplicationDetail,
@@ -13,19 +19,19 @@ import {
   ManagerUnlockResponse,
   SimulatorSessionResponse,
 } from "@/lib/api";
+import { useSpeechSynthesis } from "@/lib/simulator/useSpeechSynthesis";
 
 function SimulatorResultsContent() {
   const params = useParams();
-  const searchParams = useSearchParams();
   const router = useRouter();
 
   const routeId = (params?.id as string) || "";
-  const fallbackCount = parseInt(searchParams.get("count") || "5", 10);
 
   const [session, setSession] = useState<SimulatorSessionResponse | null>(null);
   const [application, setApplication] = useState<ApplicationDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [restarting, setRestarting] = useState(false);
+  const [loadError, setLoadError] = useState("");
 
   // Optional Hiring Manager outreach card when linked to an application
   const [previewingManager, setPreviewingManager] = useState(false);
@@ -35,9 +41,12 @@ function SimulatorResultsContent() {
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
 
+  const speech = useSpeechSynthesis({ language: "en-US", muted: false });
+
   useEffect(() => {
+    const returnTo = `/simulator/results/${routeId}`;
     if (!api.isAuthenticated()) {
-      router.replace("/login");
+      router.replace(`/login?next=${encodeURIComponent(returnTo)}`);
       return;
     }
 
@@ -47,19 +56,29 @@ function SimulatorResultsContent() {
       try {
         const sess = await api.getSimulatorSession(routeId).catch(() => null);
         if (cancelled) return;
+
         if (sess) {
           setSession(sess);
           if (sess.application_id) {
             const appDetail = await api.getApplicationDetail(sess.application_id).catch(() => null);
             if (!cancelled && appDetail) setApplication(appDetail);
           }
+          return;
+        }
+
+        // Legacy links may point at an application rather than a session.
+        const appDetail = await api.getApplicationDetail(routeId).catch(() => null);
+        if (cancelled) return;
+        if (appDetail) {
+          setApplication(appDetail);
         } else {
-          const appDetail = await api.getApplicationDetail(routeId).catch(() => null);
-          if (!cancelled && appDetail) setApplication(appDetail);
+          setLoadError("This scorecard could not be found, or it belongs to another account.");
         }
       } catch (err) {
         if (!cancelled) {
-          setErrorMsg(err instanceof Error ? err.message : "Failed to load interview scorecard.");
+          setLoadError(
+            err instanceof Error ? err.message : "Failed to load the interview scorecard."
+          );
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -69,19 +88,11 @@ function SimulatorResultsContent() {
     loadResults();
     return () => {
       cancelled = true;
-      if (typeof window !== "undefined" && "speechSynthesis" in window) {
-        window.speechSynthesis.cancel();
-      }
+      speech.stop();
     };
+    // `speech` is stable; reloading on speech state would refetch the session.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [routeId, router]);
-
-  const speakRewrite = (text: string) => {
-    if (typeof window === "undefined" || !("speechSynthesis" in window) || !text.trim()) return;
-    window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.rate = 0.98;
-    window.speechSynthesis.speak(utterance);
-  };
 
   const handlePracticeAgain = async () => {
     if (restarting) return;
@@ -111,7 +122,7 @@ function SimulatorResultsContent() {
       const res = await api.previewLineManager(linkedAppId);
       setManagerPreview(res);
     } catch {
-      setErrorMsg("Failed to identify line manager.");
+      setErrorMsg("Could not identify the hiring manager for this role.");
     } finally {
       setPreviewingManager(false);
     }
@@ -128,248 +139,187 @@ function SimulatorResultsContent() {
       if (err?.message?.includes("402") || err?.message?.toLowerCase().includes("credit")) {
         setShowPaymentModal(true);
       } else {
-        setErrorMsg("Failed to unlock manager details.");
+        setErrorMsg("Could not unlock the manager details.");
       }
     } finally {
       setUnlockingManager(false);
     }
   };
 
-  const overallScore = session?.summary?.overall_score ?? session?.overall_score ?? 86;
-  const readinessLabel = session?.summary?.readiness_label || (overallScore >= 85 ? "Executive Ready" : "Strong Contender");
-  const clarityScore = session?.summary?.clarity_score ?? 8.6;
-  const confidenceScore = session?.summary?.confidence_score ?? 8.9;
   const evaluations = session?.summary?.evaluations || session?.evaluations || [];
-  const ringCirc = 2 * Math.PI * 36;
+  const role =
+    session?.target_role || application?.job_posting?.job_title || "Target role";
+  const company =
+    session?.company_name || application?.job_posting?.company_name || "GCC employer";
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-950 text-slate-400 flex items-center justify-center text-xs">
-        Loading Interview Scorecard...
+      <div className="room-shell min-h-screen">
+        <div className="mx-auto max-w-4xl space-y-6 px-4 py-10 sm:px-6">
+          <div className="h-32 animate-pulse rounded-panel bg-white/5" />
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div className="h-24 animate-pulse rounded-panel bg-white/5" />
+            <div className="h-24 animate-pulse rounded-panel bg-white/5" />
+            <div className="h-24 animate-pulse rounded-panel bg-white/5" />
+          </div>
+          <div className="h-48 animate-pulse rounded-panel bg-white/5" />
+        </div>
+      </div>
+    );
+  }
+
+  if (loadError || (!session && !application)) {
+    return (
+      <div className="room-shell flex min-h-screen items-center justify-center px-4">
+        <div className="room-panel w-full max-w-md p-6 text-center">
+          <span className="mx-auto grid h-11 w-11 place-items-center rounded-full border border-caution/30 bg-caution/10 text-caution">
+            <AlertIcon size={20} />
+          </span>
+          <h1 className="mt-4 text-[18px] font-semibold text-mist-100">
+            This scorecard is unavailable
+          </h1>
+          <p className="mt-2 text-[13px] leading-relaxed text-mist-300">
+            {loadError ||
+              "We could not find this interview. Start a new session from the simulator."}
+          </p>
+          <button
+            type="button"
+            onClick={() => router.push("/simulator")}
+            className="room-action mt-6"
+          >
+            Back to simulator
+          </button>
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 pb-16">
-      <header className="bg-slate-900/90 border-b border-slate-800 px-6 py-4 sticky top-0 z-20 backdrop-blur-md">
-        <div className="max-w-4xl mx-auto flex flex-wrap items-center justify-between gap-3">
-          <Link href="/simulator" className="inline-flex items-center">
-            <Logo size="sm" variant="light" />
+    <div className="room-shell min-h-screen">
+      <header className="no-print sticky top-0 z-30 border-b border-white/10 bg-ink-950/85 backdrop-blur-md">
+        <div className="mx-auto flex h-16 max-w-4xl items-center gap-3 px-4 sm:px-6">
+          <Link
+            href="/simulator"
+            className="inline-flex items-center gap-1.5 rounded-control px-2.5 py-2 text-[12px] font-medium text-mist-500 transition-colors hover:bg-white/5 hover:text-mist-100"
+          >
+            <ArrowLeftIcon size={16} />
+            <span className="hidden sm:inline">Simulator</span>
           </Link>
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={handlePracticeAgain}
-              disabled={restarting}
-              className="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 rounded-xl text-xs font-bold cursor-pointer"
-            >
-              {restarting ? "Starting..." : "Practice Again"}
-            </button>
-            <Link
-              href="/dashboard"
-              className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold transition-all"
-            >
-              Back to Dashboard &rarr;
-            </Link>
+
+          <span aria-hidden="true" className="h-6 w-px bg-white/10" />
+
+          <Link href="/dashboard" className="shrink-0" aria-label="FLEXIR.AI dashboard">
+            <Logo size="sm" variant="light" showText={false} />
+          </Link>
+
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-[13px] font-semibold text-mist-100">Interview scorecard</p>
+            <p className="truncate text-[11px] text-mist-600">
+              {role} · {company}
+            </p>
           </div>
+
+          <Link href="/dashboard" className="room-ghost !px-3 !py-1.5 !text-[12px]">
+            Dashboard
+          </Link>
         </div>
       </header>
 
-      <main className="max-w-4xl mx-auto px-4 py-8 space-y-8">
-        <div className="text-center space-y-2">
-          <span className="inline-flex items-center gap-1.5 bg-emerald-950/80 border border-emerald-700 text-emerald-300 text-xs font-bold px-3.5 py-1 rounded-full">
-            Readiness Score: {overallScore}% • {readinessLabel}
-          </span>
-          <h1 className="text-2xl font-black text-white tracking-tight">
-            Voice Interview Scorecard
-          </h1>
-          <p className="text-xs text-slate-400 max-w-lg mx-auto">
-            {session?.target_role || application?.job_posting?.job_title || "Target Role"} at{" "}
-            {session?.company_name || application?.job_posting?.company_name || "GCC Employer"} (
-            {evaluations.length || fallbackCount} questions evaluated)
-          </p>
-        </div>
-
-        {errorMsg && (
-          <div className="bg-rose-950/60 border border-rose-800 text-rose-200 px-4 py-2.5 rounded-xl text-xs flex justify-between items-center">
-            <span>{errorMsg}</span>
-            <button type="button" onClick={() => setErrorMsg("")} className="font-bold ms-2 cursor-pointer">
-              ×
+      <main className="mx-auto max-w-4xl px-4 py-8 sm:px-6 sm:py-10">
+        {errorMsg ? (
+          <div
+            role="alert"
+            className="no-print mb-6 flex items-start justify-between gap-3 rounded-control border border-critical/30 bg-critical/10 px-4 py-3 text-[12.5px] text-critical"
+          >
+            <span className="flex items-start gap-2">
+              <AlertIcon size={14} className="mt-0.5 shrink-0" />
+              {errorMsg}
+            </span>
+            <button
+              type="button"
+              onClick={() => setErrorMsg("")}
+              className="font-semibold underline-offset-2 hover:underline"
+            >
+              Dismiss
             </button>
           </div>
-        )}
+        ) : null}
 
-        {/* Score Rings */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div className="bg-slate-900 rounded-3xl p-6 border border-slate-800 flex items-center gap-5">
-            <div className="relative w-24 h-24 shrink-0 flex items-center justify-center">
-              <svg className="w-full h-full transform -rotate-90" viewBox="0 0 88 88">
-                <circle cx="44" cy="44" r="36" className="stroke-slate-800" strokeWidth="8" fill="transparent" />
-                <circle
-                  cx="44"
-                  cy="44"
-                  r="36"
-                  className="stroke-blue-500 transition-all duration-1000"
-                  strokeWidth="8"
-                  strokeDasharray={ringCirc}
-                  strokeDashoffset={ringCirc - (clarityScore / 10) * ringCirc}
-                  strokeLinecap="round"
-                  fill="transparent"
-                />
-              </svg>
-              <div className="absolute text-center">
-                <span className="text-lg font-black text-white">{clarityScore}</span>
-                <span className="text-[10px] text-slate-400 block font-bold">/10</span>
-              </div>
-            </div>
-            <div className="space-y-1">
-              <h3 className="text-sm font-bold text-white">STAR Clarity</h3>
-              <p className="text-xs text-slate-400 leading-relaxed">
-                Structured Situation, Task, Action, and Result clarity across spoken answers.
-              </p>
-            </div>
-          </div>
+        <ScorecardReport
+          sessionId={session?.session_id || routeId}
+          role={role}
+          company={company}
+          status={session?.status || (evaluations.length ? "completed" : "in_progress")}
+          totalQuestions={session?.total_questions || evaluations.length || 5}
+          evaluations={evaluations}
+          summary={session?.summary}
+          sessionOverall={session?.overall_score}
+          restarting={restarting}
+          speaking={speech.speaking}
+          onPracticeAgain={() => void handlePracticeAgain()}
+          onSpeak={(text) => speech.speak(text, { force: true })}
+        />
 
-          <div className="bg-slate-900 rounded-3xl p-6 border border-slate-800 flex items-center gap-5">
-            <div className="relative w-24 h-24 shrink-0 flex items-center justify-center">
-              <svg className="w-full h-full transform -rotate-90" viewBox="0 0 88 88">
-                <circle cx="44" cy="44" r="36" className="stroke-slate-800" strokeWidth="8" fill="transparent" />
-                <circle
-                  cx="44"
-                  cy="44"
-                  r="36"
-                  className="stroke-emerald-500 transition-all duration-1000"
-                  strokeWidth="8"
-                  strokeDasharray={ringCirc}
-                  strokeDashoffset={ringCirc - (confidenceScore / 10) * ringCirc}
-                  strokeLinecap="round"
-                  fill="transparent"
-                />
-              </svg>
-              <div className="absolute text-center">
-                <span className="text-lg font-black text-white">{confidenceScore}</span>
-                <span className="text-[10px] text-slate-400 block font-bold">/10</span>
-              </div>
-            </div>
-            <div className="space-y-1">
-              <h3 className="text-sm font-bold text-white">Executive Readiness</h3>
-              <p className="text-xs text-slate-400 leading-relaxed">
-                Overall GCC leadership conviction, metric orientation, and role alignment.
-              </p>
-            </div>
-          </div>
-        </div>
-
-        {/* Executive Benchmark Summary */}
-        <section className="bg-slate-900 rounded-3xl p-6 border border-slate-800 space-y-2">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-blue-300 bg-blue-950 px-2.5 py-0.5 rounded border border-blue-800">
-            Executive Interview Critique
-          </span>
-          <p className="text-xs text-slate-200 leading-relaxed pt-1">
-            {session?.summary?.executive_summary ||
-              "Strong operational instincts. Anchor every answer with a clear UAE/GCC metric in your opening sentence."}
-          </p>
-        </section>
-
-        {/* Question-by-Question Breakdown */}
-        {evaluations.length > 0 && (
-          <section className="space-y-4">
-            <h2 className="text-base font-bold text-white">Question-by-Question Breakdown</h2>
-            <div className="space-y-4">
-              {evaluations.map((ev, idx) => (
-                <div key={idx} className="bg-slate-900 border border-slate-800 rounded-3xl p-5 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-blue-300">
-                      Question {ev.question_index}
-                    </span>
-                    <span className="text-xs font-black px-2.5 py-0.5 rounded-full bg-emerald-950 text-emerald-300 border border-emerald-700">
-                      {ev.score}%
-                    </span>
-                  </div>
-
-                  <p className="text-sm font-bold text-white">{ev.question}</p>
-
-                  <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3 space-y-1">
-                    <span className="text-[10px] font-bold uppercase text-slate-400">Your Answer</span>
-                    <p className="text-xs text-slate-300 leading-relaxed">{ev.answer_text}</p>
-                  </div>
-
-                  <div className="text-xs text-amber-300">
-                    <span className="font-bold">Coaching Tip:</span> {ev.improvement_tip}
-                  </div>
-
-                  <div className="bg-blue-950/30 border border-blue-800/60 rounded-2xl p-3.5 space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[10px] font-bold uppercase text-blue-300">Model STAR Rewrite</span>
-                      <button
-                        type="button"
-                        onClick={() => speakRewrite(ev.star_rewrite)}
-                        className="text-[11px] font-bold text-blue-300 hover:text-white cursor-pointer"
-                      >
-                        Hear STAR Answer
-                      </button>
-                    </div>
-                    <p className="text-xs text-slate-200 leading-relaxed">{ev.star_rewrite}</p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </section>
-        )}
-
-        {/* Hiring Manager Pitch CTA (when linked to an application) */}
-        {linkedAppId && (
-          <section className="bg-gradient-to-br from-blue-950 via-slate-900 to-emerald-950 border border-blue-800/60 rounded-3xl p-6 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        {linkedAppId ? (
+          <section className="no-print room-panel mt-8 space-y-4 border-signal/20 p-5 sm:p-6">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
-                <h3 className="text-base font-bold text-white">
-                  Ready to Pitch {application?.job_posting?.company_name || session?.company_name}?
-                </h3>
-                <p className="text-xs text-slate-300">
-                  Discover the decision maker and send your tailored application note directly.
+                <p className="inline-flex items-center gap-2 text-[11px] font-semibold text-signal-400">
+                  <SparkIcon size={14} /> Next step
+                </p>
+                <h2 className="mt-1 text-[16px] font-semibold text-mist-100">
+                  Ready to pitch {company}?
+                </h2>
+                <p className="mt-1 text-[12.5px] text-mist-500">
+                  Find the decision maker and send a tailored note that references this practice
+                  run.
                 </p>
               </div>
-              {!managerPreview && !managerUnlocked && (
+              {!managerPreview && !managerUnlocked ? (
                 <button
                   type="button"
-                  onClick={handlePreviewManager}
+                  onClick={() => void handlePreviewManager()}
                   disabled={previewingManager}
-                  className="px-4 py-2.5 bg-white text-slate-950 hover:bg-slate-200 rounded-xl text-xs font-bold cursor-pointer shrink-0"
+                  className="room-action shrink-0 !py-2.5 !text-[12.5px]"
                 >
-                  {previewingManager ? "Searching..." : "Find Hiring Manager"}
+                  {previewingManager ? "Searching…" : "Find hiring manager"}
                 </button>
-              )}
+              ) : null}
             </div>
 
-            {managerPreview && !managerUnlocked && (
-              <div className="bg-slate-950/70 border border-slate-800 rounded-2xl p-4 flex items-center justify-between gap-3">
-                <div className="text-xs">
-                  <div className="font-bold text-white">{managerPreview.name}</div>
-                  <div className="text-slate-400">{managerPreview.title}</div>
+            {managerPreview && !managerUnlocked ? (
+              <div className="flex flex-col gap-3 rounded-control border border-white/10 bg-white/[0.03] p-4 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0">
+                  <p className="text-[13px] font-semibold text-mist-100">{managerPreview.name}</p>
+                  <p className="text-[12px] text-mist-500">{managerPreview.title}</p>
                 </div>
                 <button
                   type="button"
-                  onClick={handleUnlockManager}
+                  onClick={() => void handleUnlockManager()}
                   disabled={unlockingManager}
-                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold cursor-pointer"
+                  className="room-action shrink-0 !py-2 !text-[12px]"
                 >
-                  {unlockingManager ? "Unlocking..." : "Unlock Direct Contact"}
+                  {unlockingManager ? "Unlocking…" : "Unlock direct contact"}
                 </button>
               </div>
-            )}
+            ) : null}
 
-            {managerUnlocked && (
-              <div className="bg-slate-950/80 border border-emerald-700/60 rounded-2xl p-4 space-y-2 text-xs">
-                <div className="font-bold text-emerald-300">
-                  {managerUnlocked.name} ({managerUnlocked.title})
-                </div>
-                {managerUnlocked.email && <div className="text-slate-200">Email: {managerUnlocked.email}</div>}
-                <p className="text-slate-300 italic">{managerUnlocked.drafted_message}</p>
+            {managerUnlocked ? (
+              <div className="space-y-2 rounded-control border border-positive/25 bg-positive/5 p-4 text-[12.5px]">
+                <p className="font-semibold text-positive">
+                  {managerUnlocked.name}
+                  {managerUnlocked.title ? ` · ${managerUnlocked.title}` : ""}
+                </p>
+                {managerUnlocked.email ? (
+                  <p className="text-mist-200">Email: {managerUnlocked.email}</p>
+                ) : null}
+                <p className="italic leading-relaxed text-mist-300">
+                  {managerUnlocked.drafted_message}
+                </p>
               </div>
-            )}
+            ) : null}
           </section>
-        )}
+        ) : null}
       </main>
 
       <PaymentModal
@@ -385,8 +335,8 @@ export default function SimulatorResultsPage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen bg-slate-950 flex items-center justify-center text-xs text-slate-400">
-          Loading Scorecard...
+        <div className="room-shell flex min-h-screen items-center justify-center text-[13px] text-mist-500">
+          Loading scorecard…
         </div>
       }
     >

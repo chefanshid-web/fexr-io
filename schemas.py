@@ -15,7 +15,7 @@ from typing import Any, List, Optional
 from fastapi import UploadFile
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
-from enums import ApplicationStatus, GCCCountry, PaymentProvider, PlanType
+from enums import ApplicationStatus, CandidateStage, GCCCountry, PaymentProvider, PlanType, RecruiterJobStatus
 
 
 # ==============================================================================
@@ -234,6 +234,8 @@ class ProfileResponse(BaseModel):
     id: uuid.UUID
     first_name: Optional[str] = None
     last_name: Optional[str] = None
+    phone: Optional[str] = None
+    current_location: Optional[str] = None
     linkedin_url: Optional[str] = None
     portfolio_url: Optional[str] = None
     target_countries: List[str] = []
@@ -258,6 +260,7 @@ class ProfileResponse(BaseModel):
     availability: Optional[str] = None
     public_slug: Optional[str] = None
     is_public_card: bool = False
+    cv_download_unlocked: bool = False
 
 
 # ==============================================================================
@@ -283,6 +286,47 @@ class EducationHistoryItem(BaseModel):
     institution: str = Field(..., min_length=1, max_length=255)
     year: Optional[str] = Field(None, max_length=20)
     field_of_study: Optional[str] = Field(None, max_length=150)
+
+
+class DefaultCVExperienceItem(BaseModel):
+    """One role inside the default CV built from the saved profile."""
+    job_title: str
+    company: str
+    city: Optional[str] = None
+    period: str
+    highlights: List[str] = Field(default_factory=list)
+
+
+class DefaultCVEducationItem(BaseModel):
+    """One education or certification entry inside the default CV."""
+    degree: str
+    institution: str
+    detail: Optional[str] = None
+
+
+class DefaultCVDocumentResponse(BaseModel):
+    """Read-only default CV composed from the saved profile (free to view)."""
+    full_name: str
+    headline: Optional[str] = None
+    email: Optional[str] = None
+    phone: Optional[str] = None
+    location: Optional[str] = None
+    linkedin_url: Optional[str] = None
+    portfolio_url: Optional[str] = None
+    nationality: Optional[str] = None
+    target_job_title: Optional[str] = None
+    target_industry: Optional[str] = None
+    visa_status: Optional[str] = None
+    availability: Optional[str] = None
+    summary: str
+    skills: List[str] = Field(default_factory=list)
+    experience: List[DefaultCVExperienceItem] = Field(default_factory=list)
+    education: List[DefaultCVEducationItem] = Field(default_factory=list)
+    photo_data: Optional[str] = None
+    completion_percentage: int = 0
+    has_content: bool = False
+    cv_download_unlocked: bool = False
+    download_price_aed: float = 10.0
 
 
 class ProfileUpdate(BaseModel):
@@ -607,6 +651,11 @@ class CheckoutRequest(BaseModel):
     purchase_tier: Optional[str] = Field(None, description="Tier identifier (e.g. tier_vacancy_1, tier_vacancy_5, tier_vacancy_10, tier_unlimited, tier_contact_1)")
     application_id: Optional[str] = Field(None, description="Optional target application ID to auto-unlock via webhook")
     add_manager: bool = Field(default=False, description="Whether to unlock the UAE Line Manager add-on when application_id is set")
+    return_path: Optional[str] = Field(
+        None,
+        max_length=255,
+        description="Optional same-origin path to return to after checkout (e.g. /profile)",
+    )
 
 
 class CheckoutResponse(BaseModel):
@@ -981,3 +1030,139 @@ class PublicReviewsResponse(BaseModel):
 
 class AdminFeatureReviewRequest(BaseModel):
     is_featured: Optional[bool] = None
+
+
+# ==============================================================================
+# RECRUITER PORTAL SCHEMAS
+# ==============================================================================
+
+class RecruiterProfileUpsert(BaseModel):
+    company_name: str = Field(..., min_length=2, max_length=255)
+    company_website: Optional[str] = Field(None, max_length=512)
+    industry: Optional[str] = Field(None, max_length=150)
+    company_size: Optional[str] = Field(None, max_length=50)
+    location: Optional[str] = Field(None, max_length=150)
+    about: Optional[str] = Field(None, max_length=4000)
+    logo_url: Optional[str] = Field(None, max_length=1024)
+    contact_email: Optional[EmailStr] = None
+    contact_phone: Optional[str] = Field(None, max_length=50)
+
+
+class RecruiterProfileResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    company_name: str
+    company_website: Optional[str] = None
+    industry: Optional[str] = None
+    company_size: Optional[str] = None
+    location: Optional[str] = None
+    about: Optional[str] = None
+    logo_url: Optional[str] = None
+    contact_email: Optional[str] = None
+    contact_phone: Optional[str] = None
+    is_verified: bool = False
+    created_at: datetime
+
+
+class RecruiterStats(BaseModel):
+    total_jobs: int = 0
+    open_jobs: int = 0
+    total_candidates: int = 0
+    new_candidates: int = 0
+    shortlisted: int = 0
+    in_interview: int = 0
+    hired: int = 0
+
+
+class RecruiterMeResponse(BaseModel):
+    has_profile: bool = False
+    role: str = "user"
+    profile: Optional[RecruiterProfileResponse] = None
+    stats: RecruiterStats = Field(default_factory=RecruiterStats)
+
+
+class RecruiterJobCreate(BaseModel):
+    title: str = Field(..., min_length=2, max_length=255)
+    location: Optional[str] = Field(None, max_length=150)
+    work_mode: str = Field(default="onsite", max_length=30)
+    employment_type: str = Field(default="full_time", max_length=30)
+    seniority: str = Field(default="mid", max_length=30)
+    salary_min_aed: Optional[int] = Field(None, ge=0, le=10_000_000)
+    salary_max_aed: Optional[int] = Field(None, ge=0, le=10_000_000)
+    description: str = Field(..., min_length=10)
+    requirements: List[str] = Field(default_factory=list)
+    status: RecruiterJobStatus = RecruiterJobStatus.DRAFT
+
+
+class RecruiterJobUpdate(BaseModel):
+    title: Optional[str] = Field(None, min_length=2, max_length=255)
+    location: Optional[str] = Field(None, max_length=150)
+    work_mode: Optional[str] = Field(None, max_length=30)
+    employment_type: Optional[str] = Field(None, max_length=30)
+    seniority: Optional[str] = Field(None, max_length=30)
+    salary_min_aed: Optional[int] = Field(None, ge=0, le=10_000_000)
+    salary_max_aed: Optional[int] = Field(None, ge=0, le=10_000_000)
+    description: Optional[str] = Field(None, min_length=10)
+    requirements: Optional[List[str]] = None
+    status: Optional[RecruiterJobStatus] = None
+
+
+class RecruiterJobResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    title: str
+    company_name: str
+    location: Optional[str] = None
+    work_mode: str = "onsite"
+    employment_type: str = "full_time"
+    seniority: str = "mid"
+    salary_min_aed: Optional[int] = None
+    salary_max_aed: Optional[int] = None
+    description: str
+    requirements: List[str] = Field(default_factory=list)
+    status: RecruiterJobStatus
+    candidate_count: int = 0
+    created_at: datetime
+
+
+class RecruiterCandidateAdd(BaseModel):
+    email: EmailStr
+    note: Optional[str] = Field(None, max_length=2000)
+
+
+class RecruiterCandidateStageUpdate(BaseModel):
+    stage: CandidateStage
+    note: Optional[str] = Field(None, max_length=2000)
+
+
+class RecruiterCandidateContact(BaseModel):
+    full_name: Optional[str] = None
+    email: Optional[str] = None
+    phone: Optional[str] = None
+    location: Optional[str] = None
+    linkedin_url: Optional[str] = None
+    headline: Optional[str] = None
+    target_job_title: Optional[str] = None
+    skills: List[str] = Field(default_factory=list)
+
+
+class RecruiterCandidateResponse(BaseModel):
+    id: uuid.UUID
+    job_id: uuid.UUID
+    stage: CandidateStage
+    source: str = "applied"
+    match_score: int = 0
+    note: Optional[str] = None
+    is_unlocked: bool = False
+    applied_at: Optional[datetime] = None
+    created_at: datetime
+    # Contact is masked (None) until the recruiter unlocks it (1 contact credit).
+    contact: Optional[RecruiterCandidateContact] = None
+    contact_locked: bool = True
+
+
+class RecruiterJobDetailResponse(BaseModel):
+    job: RecruiterJobResponse
+    candidates: List[RecruiterCandidateResponse] = Field(default_factory=list)

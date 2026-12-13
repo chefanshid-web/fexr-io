@@ -6,6 +6,15 @@ import { useRouter } from "next/navigation";
 import { api, ProfileIntakePayload } from "@/lib/api";
 import Logo from "@/components/Logo";
 import JourneyStepper from "@/components/JourneyStepper";
+import { trackSignUpOnce } from "@/lib/redditPixel";
+
+/** Only same-origin, absolute paths are allowed as a post-onboarding destination. */
+function safeNextPath(value: string | null): string | null {
+  if (!value) return null;
+  if (!value.startsWith("/") || value.startsWith("//")) return null;
+  if (value.includes("\\") || value.includes("\n") || value.includes("\r")) return null;
+  return value;
+}
 
 const GCC_COUNTRIES = [
   { id: "uae", label: "United Arab Emirates 🇦🇪" },
@@ -78,6 +87,9 @@ export default function OnboardingPage() {
   const eduRef = useRef<HTMLTextAreaElement>(null);
   const skillsRef = useRef<HTMLTextAreaElement>(null);
   const projRef = useRef<HTMLTextAreaElement>(null);
+  // True when the account already had a finished profile before this visit, so
+  // re-saving an existing profile must never be counted as a new sign-up.
+  const hadExistingProfile = useRef(false);
 
   useEffect(() => {
     if (!api.isAuthenticated()) {
@@ -109,6 +121,7 @@ export default function OnboardingPage() {
     // Auto-load existing saved profile if available
     api.getProfile().then((existing) => {
       if (existing && existing.completion_percentage && existing.completion_percentage > 0) {
+        hadExistingProfile.current = true;
         setForm((prev) => ({
           ...prev,
           first_name: existing.first_name || prev.first_name,
@@ -307,7 +320,14 @@ export default function OnboardingPage() {
       };
 
       await api.submitIntake(payloadToSend);
-      router.push("/dashboard");
+      if (!hadExistingProfile.current) {
+        trackSignUpOnce();
+      }
+      const requested =
+        typeof window !== "undefined"
+          ? safeNextPath(new URLSearchParams(window.location.search).get("next"))
+          : null;
+      router.push(requested || "/dashboard");
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Could not save your profile. Please verify highlighted fields.";
       if (msg.toLowerCase().includes("linkedin")) {

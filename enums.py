@@ -45,6 +45,22 @@ class AssessmentType(str, Enum):
     BEHAVIORAL_STAR = "behavioral_star"
 
 
+class RecruiterJobStatus(str, Enum):
+    DRAFT = "draft"                  # Saved but not visible to candidates
+    OPEN = "open"                    # Actively accepting candidates
+    PAUSED = "paused"                # Temporarily not accepting
+    CLOSED = "closed"                # Filled or withdrawn
+
+
+class CandidateStage(str, Enum):
+    NEW = "new"                      # Applied / added, not yet reviewed
+    SHORTLISTED = "shortlisted"
+    INTERVIEW = "interview"
+    OFFER = "offer"
+    HIRED = "hired"
+    REJECTED = "rejected"
+
+
 class GCCCountry(str, Enum):
     UAE = "uae"
     SAUDI_ARABIA = "saudi_arabia"

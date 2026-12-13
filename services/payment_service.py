@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 
 from config import settings
 from enums import ApplicationStatus, PaymentProvider, PaymentStatus, PlanType
-from models import JobApplication, PaymentTransaction, User
+from models import JobApplication, PaymentTransaction, Profile, User
 from services import credit_service
 
 logger = logging.getLogger(__name__)
@@ -81,6 +81,14 @@ PRICING_TIERS: dict[str, dict[str, Any]] = {
         "amount": Decimal("10.00"),
         "currency": "AED",
         "vacancy_credits": 10,
+        "contact_credits": 0,
+    },
+    "tier_cv_download_10": {
+        "name": "CV Download Unlock (one-time)",
+        "plan_type": PlanType.STARTER,
+        "amount": Decimal("10.00"),
+        "currency": "AED",
+        "vacancy_credits": 0,
         "contact_credits": 0,
     },
     "tier_bundle_with_manager_20": {
@@ -155,6 +163,17 @@ class PaymentGateway:
         raw = (settings.API_URL or "https://fexr-io.onrender.com").strip().rstrip("/")
         return raw or "https://fexr-io.onrender.com"
 
+    @staticmethod
+    def _checkout_return_url(
+        frontend_base: str, pending_ctx: dict[str, Any], fallback: str
+    ) -> str:
+        """Honours a same-origin return_path so purchases can land back where they started."""
+        path = str((pending_ctx or {}).get("return_path") or "").strip()
+        if not path.startswith("/") or path.startswith("//"):
+            return f"{frontend_base}{fallback}"
+        joiner = "&" if "?" in path else "?"
+        return f"{frontend_base}{path}{joiner}payment=success"
+
     def create_checkout_session(
         self,
         user: User,
@@ -166,6 +185,7 @@ class PaymentGateway:
         purchase_tier: Optional[str] = None,
         application_id: Optional[str] = None,
         add_manager: bool = False,
+        return_path: Optional[str] = None,
     ) -> dict[str, Any]:
         """Creates a payment session and returns checkout redirect URL."""
         idempotency_key = f"{provider.value}_{user.id}_{uuid.uuid4().hex[:12]}"
@@ -199,6 +219,10 @@ class PaymentGateway:
                 "pending_application_id": str(application_id),
                 "add_manager": bool(add_manager),
             }
+        safe_return_path = (return_path or "").strip()
+        if safe_return_path.startswith("/") and not safe_return_path.startswith("//"):
+            pending_ctx = pending_ctx or {}
+            pending_ctx["return_path"] = safe_return_path
 
         # Record pending transaction with total authorized amount
         tx = PaymentTransaction(
@@ -290,7 +314,9 @@ class PaymentGateway:
                 client_reference_id=str(user.id),
                 line_items=line_items,
                 mode="payment",
-                success_url=f"{frontend_base}/dashboard?payment=success&tx={tx.id}&session_id={{CHECKOUT_SESSION_ID}}",
+                success_url=self._checkout_return_url(
+                    frontend_base, pending_ctx, f"/dashboard?payment=success&tx={tx.id}"
+                ),
                 cancel_url=f"{frontend_base}/dashboard?payment=cancelled",
                 metadata=metadata,
             )
@@ -363,6 +389,7 @@ class PaymentGateway:
         """Maps internal tier identifier to configured Paddle Price ID."""
         tier_map = {
             "tier_single_unlock_10": settings.PADDLE_PRICE_SINGLE,
+            "tier_cv_download_10": settings.PADDLE_PRICE_SINGLE,
             "tier_vacancy_1": settings.PADDLE_PRICE_SINGLE,
             "tier_bundle_with_manager_20": settings.PADDLE_PRICE_BUNDLE,
             "tier_manager_addon_10": settings.PADDLE_PRICE_ADDON_MANAGER,
@@ -430,6 +457,7 @@ class PaymentGateway:
         """Maps internal tier identifier to configured Dodo Payments Product ID."""
         tier_map = {
             "tier_single_unlock_10": settings.DODO_PRODUCT_SINGLE,
+            "tier_cv_download_10": settings.DODO_PRODUCT_SINGLE,
             "tier_vacancy_1": settings.DODO_PRODUCT_SINGLE,
             "tier_bundle_with_manager_20": settings.DODO_PRODUCT_BUNDLE,
             "tier_manager_addon_10": settings.DODO_PRODUCT_ADDON_MANAGER,
@@ -472,7 +500,9 @@ class PaymentGateway:
                     "application_id": str(pending_ctx.get("pending_application_id") or ""),
                     "include_manager": str(bool(pending_ctx.get("add_manager"))).lower(),
                 },
-                "return_url": f"{frontend_base}/dashboard?payment=success&tx={tx.id}",
+                "return_url": self._checkout_return_url(
+                    frontend_base, pending_ctx, f"/dashboard?payment=success&tx={tx.id}"
+                ),
             }
             try:
                 resp = requests.post(api_url, json=payload, headers=headers, timeout=10)
@@ -836,6 +866,16 @@ class PaymentGateway:
                 reason="pro_monthly_bonus",
                 reference_id=str(tx.id),
             )
+        elif tx.purchase_tier == "tier_cv_download_10":
+            profile = self.db.query(Profile).filter(Profile.user_id == user.id).first()
+            if profile is not None:
+                profile.cv_download_unlocked = True
+                profile.cv_unlocked_at = datetime.now(timezone.utc)
+                logger.info(f"Granted CV download entitlement to user {user.id}")
+            else:
+                logger.warning(
+                    f"CV download purchase for user {user.id} has no profile row; entitlement not stored."
+                )
         else:
             vac_to_grant = tx.vacancy_credits_granted
             cont_to_grant = tx.contact_credits_granted

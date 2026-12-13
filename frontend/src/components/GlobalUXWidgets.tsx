@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import { usePathname } from "next/navigation";
 import SupportModal from "@/components/SupportModal";
 import { api } from "@/lib/api";
 
@@ -10,12 +11,25 @@ interface BeforeInstallPromptEvent extends Event {
 }
 
 export default function GlobalUXWidgets() {
+  const pathname = usePathname();
   const [coldStartActive, setColdStartActive] = useState(false);
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [showIosInstall, setShowIosInstall] = useState(false);
   const [pwaDismissed, setPwaDismissed] = useState(true);
   const [showHelpMenu, setShowHelpMenu] = useState(false);
   const [showSupportModal, setShowSupportModal] = useState(false);
+
+  // Immersive routes (auth and the interview room) hide floating overlays so
+  // they can never cover the microphone, transcript or submit controls.
+  const immersive =
+    Boolean(pathname?.startsWith("/simulator/chat")) ||
+    Boolean(pathname?.startsWith("/simulator/results")) ||
+    Boolean(pathname?.startsWith("/profile")) ||
+    Boolean(pathname?.startsWith("/login"));
+
+  useEffect(() => {
+    setShowHelpMenu(false);
+  }, [pathname]);
 
   useEffect(() => {
     const handleColdStart = (ev: Event) => {
@@ -82,7 +96,7 @@ export default function GlobalUXWidgets() {
         </div>
       )}
 
-      {!pwaDismissed && (deferredPrompt || showIosInstall) && (
+      {!immersive && !pwaDismissed && (deferredPrompt || showIosInstall) && (
         <div className="fixed bottom-20 left-3 right-3 sm:bottom-5 sm:left-4 sm:right-auto sm:max-w-sm max-w-[calc(100vw-1.5rem)] z-40 bg-slate-900 text-white border border-slate-700 rounded-2xl px-4 py-3 shadow-2xl flex items-center justify-between gap-3 text-xs">
           <div className="space-y-0.5">
             <div className="font-extrabold text-emerald-400">Install App on Home Screen</div>
@@ -119,7 +133,8 @@ export default function GlobalUXWidgets() {
       )}
 
       {/* Floating Need Help Support Pill */}
-      <div className="fixed bottom-20 right-4 sm:bottom-6 sm:right-6 z-40 flex flex-col items-end gap-2">
+      {!immersive ? (
+        <div className="fixed bottom-20 right-4 sm:bottom-6 sm:right-6 z-40 flex flex-col items-end gap-2">
         {showHelpMenu && (
           <div className="bg-white border border-gray-200 rounded-2xl shadow-2xl p-3 w-56 space-y-2 text-xs animate-in fade-in slide-in-from-bottom-2 duration-150">
             <div className="font-bold text-gray-900 px-1">Need Help?</div>
@@ -155,7 +170,8 @@ export default function GlobalUXWidgets() {
           <span className="w-2 h-2 rounded-full bg-emerald-400" />
           <span>Need Help?</span>
         </button>
-      </div>
+        </div>
+      ) : null}
 
       <SupportModal
         isOpen={showSupportModal}

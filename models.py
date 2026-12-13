@@ -22,6 +22,7 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
+    UniqueConstraint,
     func,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
@@ -33,10 +34,12 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship,
 from enums import (
     ApplicationStatus,
     AssessmentType,
+    CandidateStage,
     GCCCountry,
     PaymentProvider,
     PaymentStatus,
     PlanType,
+    RecruiterJobStatus,
 )
 
 
@@ -135,6 +138,15 @@ class User(Base):
     refresh_tokens: Mapped[List["RefreshToken"]] = relationship(
         "RefreshToken", back_populates="user", cascade="all, delete-orphan"
     )
+    recruiter_profile: Mapped[Optional["RecruiterProfile"]] = relationship(
+        "RecruiterProfile", back_populates="user", uselist=False, cascade="all, delete-orphan"
+    )
+    recruiter_jobs: Mapped[List["RecruiterJob"]] = relationship(
+        "RecruiterJob", back_populates="recruiter", cascade="all, delete-orphan"
+    )
+    recruiter_candidate_links: Mapped[List["RecruiterCandidate"]] = relationship(
+        "RecruiterCandidate", foreign_keys="RecruiterCandidate.candidate_user_id", back_populates="candidate"
+    )
 
 
 class Profile(Base):
@@ -179,6 +191,11 @@ class Profile(Base):
     availability: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     public_slug: Mapped[Optional[str]] = mapped_column(String(100), unique=True, nullable=True, index=True)
     is_public_card: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+    # One-time CV download entitlement. Viewing the default CV in-app is free
+    # forever; exporting it as a file requires this flag.
+    cv_download_unlocked: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    cv_unlocked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
@@ -535,3 +552,105 @@ class ReviewComment(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     review: Mapped["UserReview"] = relationship("UserReview", back_populates="comments")
+
+
+# ==============================================================================
+# RECRUITER PORTAL
+# ==============================================================================
+
+class RecruiterProfile(Base):
+    """Company/employer profile for a user who posts jobs on the recruiter side."""
+
+    __tablename__ = "recruiter_profiles"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), unique=True, nullable=False
+    )
+    company_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    company_website: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    industry: Mapped[Optional[str]] = mapped_column(String(150), nullable=True)
+    company_size: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    location: Mapped[Optional[str]] = mapped_column(String(150), nullable=True)
+    about: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    logo_url: Mapped[Optional[str]] = mapped_column(String(1024), nullable=True)
+    contact_email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    contact_phone: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    is_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    user: Mapped["User"] = relationship("User", back_populates="recruiter_profile")
+
+
+class RecruiterJob(Base):
+    """A job vacancy posted by a recruiter/employer."""
+
+    __tablename__ = "recruiter_jobs"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    recruiter_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    company_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    location: Mapped[Optional[str]] = mapped_column(String(150), nullable=True)
+    work_mode: Mapped[str] = mapped_column(String(30), default="onsite", nullable=False)
+    employment_type: Mapped[str] = mapped_column(String(30), default="full_time", nullable=False)
+    seniority: Mapped[str] = mapped_column(String(30), default="mid", nullable=False)
+    salary_min_aed: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    salary_max_aed: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    requirements: Mapped[list[str]] = mapped_column(JSONB, default=list, nullable=False)
+    status: Mapped[RecruiterJobStatus] = mapped_column(
+        SQLEnum(RecruiterJobStatus), default=RecruiterJobStatus.DRAFT, nullable=False
+    )
+    expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    recruiter: Mapped["User"] = relationship("User", back_populates="recruiter_jobs")
+    candidates: Mapped[List["RecruiterCandidate"]] = relationship(
+        "RecruiterCandidate", back_populates="job", cascade="all, delete-orphan"
+    )
+
+
+class RecruiterCandidate(Base):
+    """A candidate linked to a recruiter's job vacancy (applied or invited)."""
+
+    __tablename__ = "recruiter_candidates"
+    __table_args__ = (
+        UniqueConstraint("job_id", "candidate_user_id", name="uq_recruiter_candidate_job_user"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    job_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("recruiter_jobs.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    recruiter_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    candidate_user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    source: Mapped[str] = mapped_column(String(20), default="applied", nullable=False)
+    stage: Mapped[CandidateStage] = mapped_column(
+        SQLEnum(CandidateStage), default=CandidateStage.NEW, nullable=False
+    )
+    match_score: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    unlocked: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    unlocked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    applied_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    job: Mapped["RecruiterJob"] = relationship("RecruiterJob", back_populates="candidates")
+    recruiter: Mapped["User"] = relationship("User", foreign_keys=[recruiter_id])
+    candidate: Mapped["User"] = relationship("User", foreign_keys=[candidate_user_id])

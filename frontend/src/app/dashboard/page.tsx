@@ -1028,6 +1028,12 @@ export default function DashboardPage() {
 
             <div className="flex md:hidden items-center gap-1.5 text-[11px] font-semibold">
               <Link
+                href="/profile"
+                className="px-2 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200"
+              >
+                My CV
+              </Link>
+              <Link
                 href="/tools"
                 className="px-2 py-1 rounded-lg bg-blue-50 text-blue-700 border border-blue-200"
               >
@@ -1056,6 +1062,13 @@ export default function DashboardPage() {
               >
                 + Buy Credits
               </button>
+
+              <Link
+                href="/profile"
+                className="text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-2.5 py-1.5 rounded-lg transition-colors inline-flex items-center gap-1"
+              >
+                My CV
+              </Link>
 
               <Link
                 href="/tools"

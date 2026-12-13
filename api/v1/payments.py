@@ -42,6 +42,7 @@ def create_checkout(
             purchase_tier=payload.purchase_tier,
             application_id=payload.application_id,
             add_manager=payload.add_manager,
+            return_path=payload.return_path,
         )
     except Exception as exc:
         logger.exception(f"Checkout creation failed for user {current_user.id}: {exc}")

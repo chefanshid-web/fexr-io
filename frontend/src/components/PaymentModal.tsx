@@ -20,6 +20,17 @@ export interface PricingTierConfig {
 export const GATEWAY_FEE_AED = 1.5;
 
 export const PRICING_TIERS_CLIENT: Record<string, PricingTierConfig> = {
+  tier_cv_download_10: {
+    id: "tier_cv_download_10",
+    name: "CV Download Unlock",
+    priceAed: 10,
+    plan_type: "starter",
+    vacancy_credits: 0,
+    contact_credits: 0,
+    badge: "One-time",
+    description:
+      "Export your FLEXIR CV as PDF. Viewing stays free — this unlocks unlimited downloads.",
+  },
   tier_single_unlock_10: {
     id: "tier_single_unlock_10",
     name: "Single Job Unlock",
@@ -88,6 +99,11 @@ interface PaymentModalProps {
   title?: string;
   applicationId?: string | null;
   addManager?: boolean;
+  returnPath?: string | null;
+  /** Restrict the visible plans, e.g. ["tier_cv_download_10"] for a CV-only purchase. */
+  allowedTiers?: string[] | null;
+  /** Fired before the provider redirect so callers can persist pending intent. */
+  onPaymentStart?: () => void;
   onSuccess?: () => void;
 }
 
@@ -98,6 +114,9 @@ export default function PaymentModal({
   title = "Unlock Application or Add Wallet Credits",
   applicationId = null,
   addManager = false,
+  returnPath = null,
+  allowedTiers = null,
+  onPaymentStart,
   onSuccess,
 }: PaymentModalProps) {
   const [selectedTier, setSelectedTier] = useState<string>(defaultTier);
@@ -114,12 +133,17 @@ export default function PaymentModal({
 
   const currentTier = PRICING_TIERS_CLIENT[selectedTier] || PRICING_TIERS_CLIENT.tier_single_unlock_10;
   const totalWithFee = (currentTier.priceAed + GATEWAY_FEE_AED).toFixed(2);
+  const restrictToAllowed = Boolean(allowedTiers && allowedTiers.length > 0);
+  const visibleTiers = (restrictToAllowed ? allowedTiers! : Object.keys(PRICING_TIERS_CLIENT))
+    .filter((id) => (restrictToAllowed ? true : id !== "tier_contact_1" && id !== "tier_cv_download_10"))
+    .filter((id) => Boolean(PRICING_TIERS_CLIENT[id]));
 
   const handleCheckout = async (provider: PaymentProvider) => {
     setError("");
     setLoadingProvider(provider);
 
     try {
+      if (onPaymentStart) onPaymentStart();
       const payload = {
         plan_type: currentTier.plan_type,
         provider,
@@ -133,6 +157,7 @@ export default function PaymentModal({
             currentTier.id === "tier_bundle_with_manager_20" ||
             currentTier.id === "tier_contact_1"
         ),
+        return_path: returnPath || null,
       };
 
       const res = await api.createCheckout(payload);
@@ -183,8 +208,8 @@ export default function PaymentModal({
           </label>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            {Object.entries(PRICING_TIERS_CLIENT)
-              .filter(([id]) => id !== "tier_contact_1")
+            {visibleTiers
+              .map((id) => [id, PRICING_TIERS_CLIENT[id]] as const)
               .map(([id, tier]) => {
                 const isSelected = selectedTier === id;
                 return (
@@ -213,6 +238,7 @@ export default function PaymentModal({
           </div>
 
           {/* Quick Line Manager Add-On Option */}
+          {!restrictToAllowed && (
           <div
             onClick={() => setSelectedTier("tier_contact_1")}
             className={`p-3 rounded-xl border-2 cursor-pointer transition-all flex items-center justify-between ${
@@ -229,6 +255,7 @@ export default function PaymentModal({
             </div>
             <div className="text-sm font-black text-purple-600">+10 AED</div>
           </div>
+          )}
         </div>
 
         {/* Selected Tier Summary with 1.50 AED Gateway Fee */}
@@ -249,6 +276,8 @@ export default function PaymentModal({
             <div className="text-gray-600 font-medium text-[11px]">
               {currentTier.id === "tier_unlimited" ? (
                 <span>Unlimited Vacancies + 20 Contacts/mo</span>
+              ) : currentTier.id === "tier_cv_download_10" ? (
+                <span>One-time CV export · unlimited PDF downloads</span>
               ) : currentTier.id === "tier_contact_1" ? (
                 <span>1 Contact Credit</span>
               ) : (

@@ -129,3 +129,26 @@ def get_super_admin_user(
             detail="Super-Admin (God Mode) privileges required.",
         )
     return current_user
+
+
+def get_current_recruiter(
+    current_user: User = Depends(get_current_user),
+) -> User:
+    """
+    Restricts access to recruiter/employer endpoints.
+
+    A user qualifies once they hold the recruiter role, already own a company
+    profile, or have administrative privileges.
+    """
+    is_recruiter = (
+        getattr(current_user, "role", "") == "recruiter"
+        or getattr(current_user, "is_admin", False)
+        or getattr(current_user, "is_superuser", False)
+        or current_user.recruiter_profile is not None
+    )
+    if not is_recruiter:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Recruiter access required. Set up your company profile first.",
+        )
+    return current_user

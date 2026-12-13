@@ -8,10 +8,20 @@ import Logo from "@/components/Logo";
 import JourneyStepper from "@/components/JourneyStepper";
 import SamplePackModal from "@/components/SamplePackModal";
 import { api } from "@/lib/api";
+import { trackSignUpOnce } from "@/lib/redditPixel";
+
+/** Only same-origin, absolute paths are allowed as a post-login destination. */
+function safeNextPath(value: string | null): string | null {
+  if (!value) return null;
+  if (!value.startsWith("/") || value.startsWith("//")) return null;
+  if (value.includes("\\") || value.includes("\n") || value.includes("\r")) return null;
+  return value;
+}
 
 function LoginContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const nextPath = safeNextPath(searchParams.get("next"));
 
   const [lang, setLang] = useState<"EN" | "AR">("EN");
   const [isSignUp, setIsSignUp] = useState(false);
@@ -54,7 +64,8 @@ function LoginContent() {
 
   useEffect(() => {
     if (api.isAuthenticated()) {
-      router.replace("/dashboard");
+      router.replace(nextPath || "/dashboard");
+      return;
     }
     api.getPublicReviews(1)
       .then((res) => {
@@ -63,7 +74,7 @@ function LoginContent() {
         }
       })
       .catch(() => null);
-  }, [router]);
+  }, [router, nextPath]);
 
   useEffect(() => {
     if (resendCooldown <= 0) return;
@@ -121,16 +132,31 @@ function LoginContent() {
 
       setSuccess(true);
 
-      if (res?.role === "admin" || res?.is_admin) {
+      // Reddit Ads: the account was just created. Guarded so refreshes and
+      // repeated submissions never double count.
+      if (isSignUp) {
+        trackSignUpOnce(cleanEmail);
+      }
+
+      if (!nextPath && (res?.role === "admin" || res?.is_admin)) {
         router.push("/admin");
         return;
       }
 
       const profile = await api.getProfile().catch(() => null);
-      if (profile && profile.completion_percentage && profile.completion_percentage > 0) {
-        router.push("/dashboard");
+      const profileComplete = Boolean(
+        profile && profile.completion_percentage && profile.completion_percentage > 0
+      );
+      const isAdmin = res?.role === "admin" || res?.is_admin;
+
+      if (profileComplete) {
+        router.push(nextPath || "/dashboard");
+      } else if (isAdmin) {
+        router.push(nextPath || "/admin");
       } else {
-        router.push("/onboarding");
+        router.push(
+          nextPath ? `/onboarding?next=${encodeURIComponent(nextPath)}` : "/onboarding"
+        );
       }
     } catch (err) {
       setSuccess(false);
@@ -165,7 +191,9 @@ function LoginContent() {
     try {
       const res = await api.verifyOtp(email.trim().toLowerCase(), cleanCode, password, referralCode);
       setSuccess(true);
-      if (res?.role === "admin" || res?.is_admin) {
+      if (nextPath) {
+        router.push(nextPath);
+      } else if (res?.role === "admin" || res?.is_admin) {
         router.push("/admin");
       } else {
         router.push("/dashboard");
@@ -538,6 +566,17 @@ function LoginContent() {
           <Link href="/refund" className="hover:text-slate-300 transition-colors">
             Refund Policy
           </Link>
+          <span>•</span>
+          <a
+            href={`https://wa.me/?text=${encodeURIComponent(
+              "Hi FLEXIR.AI Support, I need help signing in."
+            )}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-semibold text-emerald-400 hover:text-emerald-300 transition-colors"
+          >
+            Need help signing in?
+          </a>
         </div>
       </div>
 
