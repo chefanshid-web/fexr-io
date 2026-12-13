@@ -629,6 +629,50 @@ export default function InstantMatchPage() {
                           {m.decision_maker_preview} ({m.decision_maker_title})
                         </strong>
                       </p>
+                      <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
+                        {m.source_board && (
+                          <span className="rounded-full border border-cyan-400/25 bg-cyan-500/10 px-2 py-0.5 font-semibold text-cyan-200">
+                            {m.source_board}
+                          </span>
+                        )}
+                        {m.work_mode && (
+                          <span className="rounded-full border border-white/10 bg-white/5 px-2 py-0.5 font-semibold capitalize text-mist-300">
+                            {m.work_mode}
+                          </span>
+                        )}
+                        {m.posted_date && (
+                          <span className="rounded-full border border-white/10 bg-white/5 px-2 py-0.5 text-mist-400">
+                            {m.posted_date}
+                          </span>
+                        )}
+                        {m.salary_range && (
+                          <span className="rounded-full border border-amber-400/25 bg-amber-500/10 px-2 py-0.5 font-semibold text-amber-200">
+                            {m.salary_range}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {(m.description_snippet || m.full_description) && (
+                      <p className="text-xs leading-relaxed text-mist-400">
+                        {(m.description_snippet || m.full_description || "").slice(0, 220)}
+                      </p>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                      {m.company_careers_url && (
+                        <a
+                          href={m.company_careers_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 rounded-full border border-emerald-400/30 bg-emerald-500/10 px-2.5 py-1 font-semibold text-emerald-200 transition hover:bg-emerald-500/20"
+                        >
+                          Company Careers Portal ↗
+                        </a>
+                      )}
+                      <span className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-mist-400">
+                        Apply link + line manager unlocked in dashboard
+                      </span>
                     </div>
 
                     <div className="rounded-xl border border-white/10 bg-black/35 p-3.5">

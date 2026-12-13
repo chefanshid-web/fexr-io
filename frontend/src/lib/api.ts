@@ -307,6 +307,14 @@ export interface InstantMatchItem {
   outreach_subject: string;
   outreach_preview: string;
   why_fit: string;
+  source_board?: string | null;
+  posted_date?: string | null;
+  work_mode?: string | null;
+  salary_range?: string | null;
+  description_snippet?: string | null;
+  full_description?: string | null;
+  company_careers_url?: string | null;
+  apply_url_masked?: boolean;
 }
 
 export interface InstantMatchResponse {
@@ -769,6 +777,7 @@ export interface HunterJob {
   visa_feasibility_note?: string | null;
   warning_flags?: string[];
   match_rationale?: string | null;
+  company_careers_url?: string | null;
 }
 
 class ApiClient {

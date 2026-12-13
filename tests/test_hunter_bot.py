@@ -334,3 +334,44 @@ def test_work_mode_remote_filtering_and_api_params(client, auth_headers):
     assert len(body) == 1
     assert body[0]["company_name"] == "Careem"
     assert body[0]["work_mode"] == "remote"
+
+
+def test_search_gulf_boards_source_type_surfaces_board_and_careers_url():
+    """source_type='gulf_boards' discovers GulfTalent/Foundit public listings with real board + careers URL."""
+    clear_jsearch_cache()
+    ddg_html = """
+    <div class="result">
+      <a class="result__a" href="https://www.gulftalent.com/uae/jobs/executive-chef-448811">Executive Chef at Jumeirah Group | GulfTalent</a>
+      <a class="result__snippet">Lead the culinary team for a luxury Dubai hotel.</a>
+    </div>
+    <div class="result">
+      <a class="result__a" href="https://www.foundit.ae/job/sous-chef-careem-992211">Sous Chef at Careem | Foundit</a>
+      <a class="result__snippet">Kitchen operations role in Dubai, UAE.</a>
+    </div>
+    <div class="result">
+      <a class="result__a" href="https://www.gulftalent.com/uae/jobs">Browse all UAE jobs</a>
+      <a class="result__snippet">Category listing page (must be ignored).</a>
+    </div>
+    """
+    mock_ddg = MagicMock()
+    mock_ddg.status_code = 200
+    mock_ddg.text = ddg_html
+
+    from bots.hunter_bot import search_jobs_for_user
+
+    with patch("httpx.AsyncClient.get", new=AsyncMock(return_value=mock_ddg)):
+        jobs = search_jobs_for_user(
+            target_job_title="Chef",
+            country="ae",
+            source_type="gulf_boards",
+            mask_links=False,
+        )
+
+    assert len(jobs) == 2
+    by_board = {j["source_board"]: j for j in jobs}
+    assert set(by_board) == {"GulfTalent", "Foundit"}
+    gt = by_board["GulfTalent"]
+    assert gt["company_name"] == "Jumeirah Group"
+    assert gt["external_job_id"] == "GT-448811"
+    assert gt["apply_url"] == "https://www.gulftalent.com/uae/jobs/executive-chef-448811"
+    assert gt.get("company_careers_url", "").startswith("https://www.jumeirah")

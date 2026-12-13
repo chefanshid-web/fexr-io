@@ -154,6 +154,34 @@ _ATS_PORTAL_DOMAINS = (
     "bamboohr.com",
 )
 
+# Public GCC job boards discovered via public web (no auth-walled scraping).
+_GULF_BOARD_DOMAINS = (
+    "gulftalent.com",
+    "foundit.ae",
+    "dubizzle.com",
+    "dubaicareers.ae",
+)
+
+
+def derive_company_careers_url(company_name: str) -> Optional[str]:
+    """
+    Best-effort resolution of a company's own careers portal from its name.
+    Reuses NetworkBot's domain knowledge (known overrides + corporate suffix stripping)
+    and returns None when no confident domain can be derived.
+    """
+    name = (company_name or "").strip()
+    if not name:
+        return None
+    try:
+        from bots.network_bot import derive_domain_from_company
+
+        domain = derive_domain_from_company(name)
+    except Exception:
+        return None
+    if not domain or "." not in domain:
+        return None
+    return f"https://www.{domain}/careers"
+
 
 def detect_work_mode(title: str, description: str, location: str = "") -> str:
     """Classifies listing work arrangement into 'hybrid', 'remote', or 'onsite'."""
@@ -285,6 +313,12 @@ def extract_source_board_and_id(
         board, prefix = "Bayt", "BY"
     elif "gulftalent" in host or "gulftalent" in pub_lower:
         board, prefix = "GulfTalent", "GT"
+    elif "foundit." in host or "foundit" in pub_lower:
+        board, prefix = "Foundit", "FD"
+    elif "dubizzle" in host or "dubizzle" in pub_lower:
+        board, prefix = "Dubizzle", "DZ"
+    elif "dubaicareers" in host or "dubaicareers" in pub_lower:
+        board, prefix = "DubaiCareers", "DC"
     elif "catererglobal" in host or "catererglobal" in pub_lower:
         board, prefix = "CatererGlobal", "CG"
     else:
@@ -341,6 +375,18 @@ def extract_source_board_and_id(
         m = re.search(r"/jobs/[^/?#]*-(\d{3,})", clean_url, flags=re.IGNORECASE)
         if m:
             return board, f"GT-{m.group(1)}"
+    elif prefix == "FD":
+        m = re.search(r"/job/(?:[^/?#]*-)?([a-zA-Z0-9]{6,})", clean_url, flags=re.IGNORECASE)
+        if m:
+            return board, f"FD-{m.group(1)[:16]}"
+    elif prefix == "DZ":
+        m = re.search(r"/jobs/(?:[^/?#]*-)?([a-zA-Z0-9]{6,})", clean_url, flags=re.IGNORECASE)
+        if m:
+            return board, f"DZ-{m.group(1)[:16]}"
+    elif prefix == "DC":
+        m = re.search(r"/(?:jobs?|careers|vacanc\w*)/(?:[^/?#]*-)?([a-zA-Z0-9-]{4,})", clean_url, flags=re.IGNORECASE)
+        if m:
+            return board, f"DC-{m.group(1)[:16].upper()}"
 
     # Generic real path ID (e.g. careers.jumeirah.com/jobs/123 -> EXT-123)
     if clean_url:
@@ -604,6 +650,104 @@ def search_direct_careers_jobs(
     return results
 
 
+def _extract_board_company(title: str, snippet: str, url: str) -> str:
+    """
+    Conservative best-effort employer-name extraction from a public board listing.
+    Returns '' when no confident company name can be derived (caller then skips the row).
+    """
+    text = re.sub(r"\s+", " ", title or "").strip()
+    text = re.sub(
+        r"\s*[|\-–•]\s*(gulf\s*talent|bayt(?:\.com)?|foundit(?:\.ae)?|dubizzle|"
+        r"dubai\s*careers|naukri\s*gulf|linkedin|indeed|monster)\b.*$",
+        "",
+        text,
+        flags=re.IGNORECASE,
+    ).strip()
+    for src in (text, snippet or ""):
+        for pat in (
+            r"\bat\s+([A-Z][\w&.'\-]*(?:\s+[A-Z][\w&.'\-]*){0,4})",
+            r"\bwith\s+([A-Z][\w&.'\-]*(?:\s+[A-Z][\w&.'\-]*){0,4})",
+            r"\b([A-Z][\w&.'\-]*(?:\s+[A-Z][\w&.'\-]*){0,4})\s+(?:is\s+hiring|hiring|seeks|requires)\b",
+        ):
+            m = re.search(pat, src)
+            if m:
+                cand = re.sub(r"\s+", " ", m.group(1)).strip(" -–|•,")
+                cand = re.sub(r"\s*\b(?:in|for|the|a|an|and|or)\s*$", "", cand, flags=re.IGNORECASE).strip()
+                if 2 <= len(cand) <= 48:
+                    return cand
+    # Fallback: URL slug (boards like gulftalent embed "<role>-<company>-<id>")
+    try:
+        slug = urlparse(url).path.rsplit("/", 1)[-1]
+        slug = re.sub(r"-\d{3,}$", "", slug)
+        tokens = [t for t in re.split(r"[-_]", slug) if t and not t.isdigit()]
+        if len(tokens) >= 2:
+            return " ".join(tokens[-2:]).title()
+    except Exception:
+        pass
+    return ""
+
+
+def search_gulf_boards_jobs(
+    query: str,
+    country: str = "ae",
+    mask_links: bool = True,
+    limit: int = 10,
+) -> List[Dict[str, Any]]:
+    """
+    Public GCC board discovery (GulfTalent, Foundit, Dubizzle, Dubai Careers).
+    Uses public DuckDuckGo HTML X-ray only (no auth-walled scraping), surfacing
+    genuine job-detail pages and each employer's own careers portal when derivable.
+    """
+    q = (query or "").strip() or "Operations"
+    loc_label = _COUNTRY_LOCATION_LABELS.get((country or "ae").strip().lower(), "United Arab Emirates")
+    site_filter = " OR ".join(f"site:{dom}" for dom in _GULF_BOARD_DOMAINS)
+    dork = f"({site_filter}) {q} {loc_label}"
+
+    raw_links = _run_coro_sync(fetch_public_xray_links_async(dork, limit=limit * 2))
+    fetched_iso = datetime.now(timezone.utc).isoformat()
+    results: List[Dict[str, Any]] = []
+    seen_ids: set[str] = set()
+
+    for entry in raw_links:
+        real_url = entry["url"]
+        low_url = real_url.lower()
+        if not any(dom in low_url for dom in _GULF_BOARD_DOMAINS):
+            continue
+        # Require a real job-detail path (avoid category/listing/search pages).
+        if not re.search(r"/(jobs?|job-detail|vacanc\w*|careers?)/[^/?#]{3,}", low_url):
+            continue
+        company = _extract_board_company(entry["title"], entry["snippet"], real_url)
+        if not is_valid_real_job(company, real_url):
+            continue
+        board, ext_id = extract_source_board_and_id(real_url, "")
+        if ext_id in seen_ids:
+            continue
+        seen_ids.add(ext_id)
+        clean_title = re.sub(r"\s*[|\-–•].*$", "", entry["title"]).strip() or f"{q} Opportunity"
+        snippet = entry["snippet"] or f"{clean_title} vacancy at {company} in {loc_label}."
+        _register_job_url(company, clean_title, real_url)
+        results.append({
+            "job_title": clean_title,
+            "company_name": company,
+            "job_url": None if mask_links else real_url,
+            "apply_url": None if mask_links else real_url,
+            "real_url": real_url,
+            "external_job_id": ext_id,
+            "source_board": board,
+            "source_badge": f"{board} Board",
+            "job_description": snippet,
+            "publisher": board,
+            "posted_date": f"{board} Listing",
+            "location": loc_label,
+            "company_careers_url": derive_company_careers_url(company),
+            "is_unlocked": not mask_links,
+            "verified_live_at": fetched_iso,
+        })
+        if len(results) >= limit:
+            break
+    return results
+
+
 def search_hiring_posts(
     query: str,
     country: str = "ae",
@@ -703,7 +847,7 @@ def search_jobs(
             country_code = "ae"
 
     src_mode = (source_type or "all").strip().lower()
-    if src_mode not in {"all", "direct_careers", "hiring_posts"}:
+    if src_mode not in {"all", "direct_careers", "hiring_posts", "gulf_boards"}:
         src_mode = "all"
 
     search_query = (query or "").strip()
@@ -762,6 +906,11 @@ def search_jobs(
         if warm_posts:
             _JSEARCH_CACHE[cache_key] = (now, warm_posts)
         return warm_posts
+    elif src_mode == "gulf_boards":
+        gulf_jobs = search_gulf_boards_jobs(query=search_query, country=country_code, mask_links=mask_links)
+        if gulf_jobs:
+            _JSEARCH_CACHE[cache_key] = (now, gulf_jobs)
+        return gulf_jobs
     else:
         search_query_for_jsearch = search_query
 
@@ -920,6 +1069,11 @@ def search_jobs(
             })
         _JSEARCH_CACHE[cache_key] = (now, guest_raw)
         return guest_cleaned
+
+    gulf_raw = search_gulf_boards_jobs(search_query, country=country_code, mask_links=mask_links)
+    if gulf_raw:
+        _JSEARCH_CACHE[cache_key] = (now, gulf_raw)
+        return gulf_raw
 
     logger.info(f"No live verified vacancies returned for query='{search_query}', country='{country_code}'.")
     return []
@@ -1124,7 +1278,7 @@ def search_jobs_for_user(
     isolated_query = build_isolated_search_query(target_job_title=target_job_title, company=company)
     resolved_country = _resolve_gcc_country(country=country, location=location, is_admin=is_admin)
     src_mode = (source_type or "all").strip().lower()
-    if src_mode not in {"all", "direct_careers", "hiring_posts"}:
+    if src_mode not in {"all", "direct_careers", "hiring_posts", "gulf_boards"}:
         src_mode = "all"
     wm_filter = (work_mode or "all").strip().lower()
 

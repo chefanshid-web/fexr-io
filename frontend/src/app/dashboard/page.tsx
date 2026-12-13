@@ -102,7 +102,7 @@ export default function DashboardPage() {
   const [linkedInSearchId, setLinkedInSearchId] = useState("");
   const [targetCompanyFilter, setTargetCompanyFilter] = useState("");
   const [targetCountry, setTargetCountry] = useState("ae");
-  const [sourceTypeFilter, setSourceTypeFilter] = useState<"all" | "direct_careers" | "hiring_posts">("all");
+  const [sourceTypeFilter, setSourceTypeFilter] = useState<"all" | "direct_careers" | "hiring_posts" | "gulf_boards">("all");
   const [workModeFilter, setWorkModeFilter] = useState<"all" | "onsite" | "remote_hybrid">("all");
   const [hunterJobs, setHunterJobs] = useState<HunterJob[]>([]);
   const [searchingJobs, setSearchingJobs] = useState(false);
@@ -482,7 +482,7 @@ export default function DashboardPage() {
 
   const executeJobSearch = async (
     queryOverride?: string,
-    nextSourceType: "all" | "direct_careers" | "hiring_posts" = sourceTypeFilter,
+    nextSourceType: "all" | "direct_careers" | "hiring_posts" | "gulf_boards" = sourceTypeFilter,
     nextWorkMode: "all" | "onsite" | "remote_hybrid" = workModeFilter
   ) => {
     setError("");
@@ -894,6 +894,22 @@ export default function DashboardPage() {
       setEmailingPackage(false);
     }
   };
+
+  // Section 2 deep-link: the emailed "Unlock Line Manager" CTA opens
+  // /dashboard?unlock_manager=<appId> and auto-focuses that role's manager card.
+  const deepLinkHandledRef = React.useRef(false);
+  useEffect(() => {
+    if (typeof window === "undefined" || deepLinkHandledRef.current) return;
+    const unlockAppId = new URLSearchParams(window.location.search).get("unlock_manager");
+    if (!unlockAppId || applications.length === 0) return;
+    deepLinkHandledRef.current = true;
+    window.history.replaceState({}, "", "/dashboard");
+    if (!applications.some((a) => a.id === unlockAppId)) return;
+    viewDetail(unlockAppId)
+      .then(() => setActiveAssetTab("direct_contact"))
+      .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [applications]);
 
   const handleMarkOutreach = async (appId: string) => {
     setMarkingOutreach(true);
@@ -1536,6 +1552,7 @@ export default function DashboardPage() {
                         { id: "all", label: "All Verified Jobs" },
                         { id: "direct_careers", label: "Hidden Company Portals" },
                         { id: "hiring_posts", label: "Direct Hiring Posts" },
+                        { id: "gulf_boards", label: "Gulf Boards" },
                       ] as const
                     ).map((src) => (
                       <button
@@ -1748,6 +1765,16 @@ export default function DashboardPage() {
                                 <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-gray-100 text-gray-700 border border-gray-200 capitalize">
                                   {job.work_mode}
                                 </span>
+                              )}
+                              {job.company_careers_url && (
+                                <a
+                                  href={job.company_careers_url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100 transition-colors"
+                                >
+                                  Company Careers Portal ↗
+                                </a>
                               )}
                               {job.verified_live_label && (
                                 <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-50 text-teal-700 border border-teal-200">

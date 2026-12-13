@@ -524,6 +524,15 @@ class InstantMatchItem(BaseModel):
     outreach_subject: str
     outreach_preview: str
     why_fit: str
+    # Full vacancy details (preview-safe)
+    source_board: Optional[str] = None
+    posted_date: Optional[str] = None
+    work_mode: Optional[str] = None
+    salary_range: Optional[str] = None
+    description_snippet: Optional[str] = None
+    full_description: Optional[str] = None
+    company_careers_url: Optional[str] = None
+    apply_url_masked: bool = True
 
 
 class InstantMatchResponse(BaseModel):
@@ -724,6 +733,7 @@ class HunterJobItem(BaseModel):
     location: Optional[str] = "United Arab Emirates"
     is_unlocked: bool = False
     verified_live_at: Optional[str] = None
+    company_careers_url: Optional[str] = None
     verified_live_label: Optional[str] = None
     expat_eligibility_badge: Optional[str] = None
     visa_feasibility_note: Optional[str] = None

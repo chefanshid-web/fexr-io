@@ -15,7 +15,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
 from sqlalchemy.orm import Session
 
-from bots.hunter_bot import search_jobs
+from bots.hunter_bot import derive_company_careers_url, detect_work_mode, search_jobs
 from bots.network_bot import NetworkBot
 from bots.prep_bot import calculate_uae_gratuity, estimate_gcc_salary_and_script
 from bots.questionnaire_bot import QuestionnaireBot
@@ -166,6 +166,9 @@ def _build_instant_matches(
             + f" in {location}."
         )
 
+        description = (job.get("job_description") or "").strip()
+        careers_url = job.get("company_careers_url") or derive_company_careers_url(company)
+
         results.append(
             InstantMatchItem(
                 job_title=title,
@@ -178,6 +181,14 @@ def _build_instant_matches(
                 outreach_subject=subject,
                 outreach_preview=pitch,
                 why_fit=why,
+                source_board=job.get("source_board") or platform,
+                posted_date=job.get("posted_date"),
+                work_mode=detect_work_mode(title, description, location),
+                salary_range=job.get("salary_range"),
+                description_snippet=description[:240] + ("..." if len(description) > 240 else ""),
+                full_description=description or None,
+                company_careers_url=careers_url,
+                apply_url_masked=True,
             )
         )
 

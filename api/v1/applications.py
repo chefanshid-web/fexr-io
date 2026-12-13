@@ -25,7 +25,13 @@ from sqlalchemy.orm import Session
 from api.deps import get_current_user, get_current_user_profile
 from bots.head_bot import HeadBot
 from bots.matcher_bot import MatcherBot, compute_ats_breakdown, compute_truth_lock_diff
-from bots.hunter_bot import enrich_expat_job_listing, search_jobs, search_jobs_for_user, resolve_job_apply_url
+from bots.hunter_bot import (
+    derive_company_careers_url,
+    enrich_expat_job_listing,
+    search_jobs,
+    search_jobs_for_user,
+    resolve_job_apply_url,
+)
 from bots.prep_bot import PrepBot
 from bots.network_bot import NetworkBot, draft_manager_intro, find_line_manager
 from config import settings
@@ -304,7 +310,12 @@ def search_jobs_endpoint(
         mask_links=True,
         search_fn=search_jobs,
     )
-    return [HunterJobItem(**j) for j in jobs]
+    enriched_items: List[HunterJobItem] = []
+    for job in jobs:
+        if not job.get("company_careers_url"):
+            job["company_careers_url"] = derive_company_careers_url(job.get("company_name") or "")
+        enriched_items.append(HunterJobItem(**job))
+    return enriched_items
 
 
 @router.post("/pipeline", response_model=LinkedInPipelineResponse)
@@ -2399,6 +2410,7 @@ def _build_dynamic_vacancies_for_query(
             explicit_url=job.get("apply_url") or job.get("job_url"),
         )
         skill_seeds = [tok.capitalize() for tok in q_tokens[:4]] or ["Domain Expertise", "Stakeholder Delivery", "GCC Readiness"]
+        careers_url = job.get("company_careers_url") or derive_company_careers_url(company)
         dynamic_items.append({
             "id": job.get("external_job_id") or f"dyn-{abs(hash((title, company, idx))) % 1000000}",
             "job_title": title,
@@ -2409,7 +2421,7 @@ def _build_dynamic_vacancies_for_query(
             "ats_fit_score": max(86, 95 - idx),
             "salary_range": "Competitive GCC Compensation Package",
             "source_url": resolved_url,
-            "company_careers_url": resolved_url,
+            "company_careers_url": careers_url,
             "required_skills": skill_seeds,
             "transferable_strengths": [f"Direct {title} alignment", "Proven execution track record"],
             "description_snippet": desc[:260] + ("..." if len(desc) > 260 else ""),

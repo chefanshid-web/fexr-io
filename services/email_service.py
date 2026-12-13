@@ -306,6 +306,7 @@ def _build_package_html(
     has_unlocked_manager: bool,
     brief_excerpt: str,
     qa_list: List[Dict[str, str]],
+    application_id: str = "",
 ) -> str:
     """Builds an elegant HTML email covering all 6 core components."""
     # Source URL CTA
@@ -333,6 +334,13 @@ def _build_package_html(
     mgr_linkedin = manager_info.get("linkedin_url", "")
     mgr_whatsapp = manager_info.get("whatsapp", "+971 5* *** ****")
     mgr_email = manager_info.get("email", "")
+
+    # Section 2 deep link: one-click jump into the dashboard manager-unlock flow.
+    manager_unlock_url = (
+        f"{settings.FRONTEND_URL.rstrip('/')}/dashboard?unlock_manager={application_id}"
+        if application_id
+        else f"{settings.FRONTEND_URL.rstrip('/')}/dashboard"
+    )
 
     if has_unlocked_manager and mgr_linkedin:
         manager_html = f"""
@@ -362,6 +370,10 @@ def _build_package_html(
             </div>
             <div style="background: #ffffff; border: 1px dashed #c084fc; border-radius: 8px; padding: 10px 14px; margin-top: 12px; font-size: 12px; color: #6b21a8;">
                 🔒 <b>Direct Contact Details Locked</b> &mdash; To unmask verified WhatsApp, direct email, and generate a 1-click personalized cold outreach message, unlock this contact for <b>10 AED</b> (or 1 Contact Credit) in your FLEXIR.AI Dashboard.
+            </div>
+            <div style="margin-top: 12px;">
+                <a href="{manager_unlock_url}" target="_blank" style="display: inline-block; background: #7c3aed; color: #ffffff; text-decoration: none; padding: 11px 20px; border-radius: 8px; font-weight: 700; font-size: 13px;">🔓 Unlock Line Manager ID &amp; Contact in Dashboard &rarr;</a>
+                <div style="font-size: 11px; color: #7e22ce; margin-top: 6px;">Opens this exact role's manager card in your dashboard &mdash; one click to reveal once your ID is generated.</div>
             </div>
         </div>
         """
@@ -632,6 +644,7 @@ def send_package_email(
         has_unlocked_manager=has_unlocked_manager,
         brief_excerpt=brief_excerpt,
         qa_list=qa_list,
+        application_id=str(application_id or ""),
     )
 
     pkg_subject = f"Your Application Package for {job_title} at {company_name} is Ready"
