@@ -15,7 +15,7 @@ import json
 import logging
 import re
 import time
-from typing import Any
+from typing import Any, Optional
 
 from google import genai
 from sqlalchemy.orm import Session
@@ -151,7 +151,7 @@ Return STRICT JSON only matching this format:
 
     def _call_model(self, prompt: str) -> str:
         api_key = (getattr(settings, "GEMINI_API_KEY", "") or "").strip()
-        if not api_key or api_key.startswith("AIzaSy_mock") or api_key.startswith("test_"):
+        if not api_key or api_key.startswith(("AIzaSy_mock", "AIzaSyFake")) or api_key.startswith("test_"):
             return ""
         client = genai.Client(api_key=api_key)
         for model in MODELS_CASCADE:

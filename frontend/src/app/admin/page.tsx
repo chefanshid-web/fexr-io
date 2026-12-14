@@ -945,7 +945,7 @@ export default function AdminDashboardPage() {
                               </span>
                               <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300">
                                 {bundle.baseline_ats_score && bundle.tailored_ats_score
-                                  ? `ATS Score Jump: ${bundle.baseline_ats_score}% → ${bundle.tailored_ats_score}%`
+                                  ? `Estimated Keyword Alignment: ${bundle.baseline_ats_score}% → ${bundle.tailored_ats_score}%`
                                   : `${bundle.fit_score}% ATS Fit`}
                               </span>
                             </div>

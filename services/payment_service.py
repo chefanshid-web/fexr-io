@@ -324,8 +324,8 @@ class PaymentGateway:
             self.db.commit()
             return session.url or f"{frontend_base}/dashboard"
         except Exception as exc:
-            if (settings.STRIPE_SECRET_KEY or "").startswith("sk_test_mock"):
-                logger.warning("Stripe mock key active; returning sandbox checkout URL.")
+            if not (settings.STRIPE_SECRET_KEY or "").strip() or (settings.STRIPE_SECRET_KEY or "").startswith("sk_test_mock"):
+                logger.warning("Stripe mock/sandbox mode active (no live key configured); returning sandbox checkout URL.")
             else:
                 logger.exception(f"Stripe session creation failed: {exc}")
             # Mock fallback for development if live key is unconfigured
@@ -374,8 +374,8 @@ class PaymentGateway:
                 self.db.commit()
                 return data.get("transaction", {}).get("url") or f"{frontend_base}/dashboard"
         except Exception as exc:
-            if (settings.TAP_API_KEY or "").startswith("sk_test_mock"):
-                logger.warning("Tap mock key active; returning sandbox checkout URL.")
+            if not (settings.TAP_API_KEY or "").strip() or (settings.TAP_API_KEY or "").startswith("sk_test_mock"):
+                logger.warning("Tap mock/sandbox mode active (no live key configured); returning sandbox checkout URL.")
             else:
                 logger.exception(f"Tap API request failed: {exc}")
 

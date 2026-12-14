@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useId, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import {
   ApplicationDetail,
   DefaultCVDocument,
@@ -10,7 +10,9 @@ import {
   MatchedJobVacancy,
   UserResponse,
 } from "@/lib/api";
+import { api } from "@/lib/api";
 import PaymentModal from "@/components/PaymentModal";
+import AppNavbar from "@/components/AppNavbar";
 import Logo from "@/components/Logo";
 
 export const CV_DOWNLOAD_TIER = "tier_cv_download_10";
@@ -107,36 +109,13 @@ export default function ProfileView({
   const applyCostLabel = isAdmin || isFirstFree ? "Free" : credits >= 10 ? "10 credits" : "10 AED";
   const visaLabel = labelFor(cv?.visa_status, VISA_LABELS);
   const availabilityLabel = labelFor(cv?.availability, AVAILABILITY_LABELS);
+  const [activeTab, setActiveTab] = useState<"career" | "packs" | "account">("career");
 
   return (
     <main className="aurora-shell font-tech min-h-screen overflow-x-hidden selection:bg-cyan-400/30 selection:text-white">
-      <header className="sticky top-0 z-30 border-b hairline bg-[#05070d]/80 backdrop-blur-xl">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
-          <div className="flex items-center gap-3">
-            <Link href="/dashboard" className="shrink-0" aria-label="FLEXIR.AI dashboard">
-              <Logo size="sm" variant="light" />
-            </Link>
-            <span className="hidden items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-mist-300 md:inline-flex">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-aurora-pulse" />
-              Career vault
-            </span>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="hidden sm:inline-flex">
-              <Link href="/dashboard" className="aurora-ghost">
-                Dashboard
-              </Link>
-            </span>
-            <Link href="/profile/edit" className="aurora-ghost">
-              <PenIcon />
-              Edit profile
-            </Link>
-          </div>
-        </div>
-        <div className="h-px w-full bg-gradient-to-r from-transparent via-cyan-400/40 to-transparent" />
-      </header>
+      <AppNavbar />
 
-      <div className="relative mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8 lg:py-12">
+      <div className="relative mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:px-8 lg:py-10">
         {error && (
           <div
             role="alert"
@@ -210,6 +189,12 @@ export default function ProfileView({
                         <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-aurora-pulse" />
                         Lifelong career profile · free forever
                       </p>
+                      <span
+                        className="ms-2 inline-flex items-center gap-1 rounded-full border border-cyan-300/25 bg-cyan-300/10 px-2 py-0.5 align-middle text-[10px] font-bold uppercase tracking-wide text-cyan-200"
+                        title="Only you can see this profile. It is never public by default."
+                      >
+                        <LockIcon /> Private to You
+                      </span>
                       <h1 className="mt-1.5 break-words text-3xl font-extrabold leading-tight text-mist-100 sm:text-4xl">
                         {cv.full_name}
                       </h1>
@@ -247,7 +232,47 @@ export default function ProfileView({
               </div>
             </section>
 
+            {/* Primary action + progressive-disclosure tabs */}
+            <div className="mt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+              <Link href="/dashboard" className="aurora-cta sm:w-auto">
+                Find Matching Jobs →
+              </Link>
+              <Link href="/profile/edit" className="aurora-ghost sm:w-auto">
+                <PenIcon /> Edit Profile
+              </Link>
+            </div>
+
+            <div
+              role="tablist"
+              aria-label="Profile sections"
+              className="mt-6 flex gap-1.5 overflow-x-auto rounded-2xl border border-white/10 bg-white/5 p-1.5"
+            >
+              {(
+                [
+                  { id: "career", label: "Career & Skills" },
+                  { id: "packs", label: "Saved CVs & Packs" },
+                  { id: "account", label: "Account & Privacy" },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  role="tab"
+                  type="button"
+                  aria-selected={activeTab === tab.id}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`whitespace-nowrap rounded-xl px-3.5 py-2 text-xs font-bold transition-all ${
+                    activeTab === tab.id
+                      ? "bg-white/10 text-mist-100"
+                      : "text-mist-400 hover:text-mist-200"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
             {/* CV + sidebar */}
+            {activeTab === "career" && (
             <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
               <section
                 aria-label="Your CV"
@@ -505,8 +530,10 @@ export default function ProfileView({
                 </section>
               </aside>
             </div>
+            )}
 
-            {/* Matched vacancies */}
+            {/* Matched vacancies (career tab) */}
+            {activeTab === "career" && (
             <section className="mt-12" aria-label="Vacancies matched to your CV">
               <div className="flex flex-wrap items-end justify-between gap-3">
                 <div>
@@ -564,7 +591,10 @@ export default function ProfileView({
                 </p>
               )}
             </section>
+            )}
 
+            {/* Saved CVs & Packs tab */}
+            {activeTab === "packs" && (
             <section className="mt-12" aria-label="Your generated application packs">
               <div>
                 <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-cyan-300/90">
@@ -672,6 +702,58 @@ export default function ProfileView({
                 </div>
               )}
             </section>
+            )}
+
+            {/* Account & Privacy tab */}
+            {activeTab === "account" && (
+              <section className="mt-10 grid gap-4 sm:grid-cols-2" aria-label="Account and privacy">
+                <div className="glass rounded-2xl p-5">
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-mist-500">
+                    Credits & Wallet
+                  </p>
+                  <div className="mt-3 space-y-2 text-sm text-mist-300">
+                    <p>
+                      <span className="font-bold text-mist-100">
+                        {user?.subscription_tier === "pro_monthly"
+                          ? "Unlimited Pro"
+                          : `${credits} vacancy credit${credits === 1 ? "" : "s"}`}
+                      </span>{" "}
+                      {isFirstFree && user && !isAdmin ? "· 1st unlock still free" : ""}
+                    </p>
+                    {typeof user?.contact_credits === "number" && (
+                      <p>{user.contact_credits} contact credit{user.contact_credits === 1 ? "" : "s"} for Line Manager unlocks</p>
+                    )}
+                  </div>
+                  <Link href="/dashboard" className="aurora-ghost mt-4 text-xs">
+                    Buy credits in Find Jobs
+                  </Link>
+                </div>
+
+                <div className="glass rounded-2xl p-5">
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-mist-500">
+                    Privacy
+                  </p>
+                  <p className="mt-3 text-xs leading-relaxed text-mist-400">
+                    Your career vault is private to you. Profile cards are never public unless
+                    you explicitly enable a shareable link.
+                  </p>
+                  <div className="mt-4 flex flex-wrap gap-2">
+                    <Link href="/settings" className="aurora-ghost text-xs">
+                      Notification settings
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={() => api.logout().then(() => {
+                        window.location.href = "/login";
+                      })}
+                      className="rounded-full border border-rose-400/30 bg-rose-500/10 px-3.5 py-2 text-xs font-bold text-rose-300 transition-colors hover:bg-rose-500/20"
+                    >
+                      Sign Out
+                    </button>
+                  </div>
+                </div>
+              </section>
+            )}
           </>
         )}
       </div>

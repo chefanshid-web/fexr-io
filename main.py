@@ -14,7 +14,6 @@ from config import settings
 from database import engine
 from models import Base, RefreshToken
 from api.v1.router import api_router
-from api.v1.users import router as users_router
 
 # Setup logging
 logging.basicConfig(
@@ -119,15 +118,32 @@ async def global_exception_handler(request: Request, exc: Exception):
 
 @app.get("/health", tags=["System"])
 def health_check():
+    """Liveness probe plus boolean integration-readiness flags (zero secrets)."""
+    from services.enrichment_pipeline import get_connector_status
+
+    connectors = get_connector_status()
+    gemini_key = (settings.GEMINI_API_KEY or "").strip()
     return {
         "status": "healthy",
         "service": settings.PROJECT_NAME,
         "database": "connected",
         "otp_policy": "direct_recipient_only_v2",
+        "connectors": {
+            "gemini": bool(gemini_key) and not gemini_key.startswith(("AIzaSy_mock", "test_", "AIzaSyFake")),
+            "stripe": bool((settings.STRIPE_SECRET_KEY or "").strip()) and not (settings.STRIPE_SECRET_KEY or "").startswith("sk_test_mock"),
+            "tap": bool((settings.TAP_API_KEY or "").strip()) and not (settings.TAP_API_KEY or "").startswith("sk_test_mock"),
+            "paddle": bool((settings.PADDLE_API_KEY or "").strip()) and not (settings.PADDLE_API_KEY or "").startswith("pdl_mock"),
+            "dodo": bool((settings.DODO_API_KEY or "").strip()) and not (settings.DODO_API_KEY or "").startswith(("dodo_mock", "mock_")),
+            "gmail_smtp": connectors.get("gmail_smtp", False),
+            "jsearch_jobs": connectors.get("jsearch_jobs", False),
+            "apollo_people": connectors.get("apollo_people", False),
+            "hunter_email": connectors.get("hunter_email_finder_and_verifier", False),
+            "apify": connectors.get("apify_linkedin_and_jobs", False),
+            "resend_email": connectors.get("resend_email", False),
+        },
     }
 
 
-# Mount API v1
+# Mount API v1 (user endpoints live ONLY under /api/v1/users/...)
 app.include_router(api_router, prefix="/api/v1")
-app.include_router(users_router)
 

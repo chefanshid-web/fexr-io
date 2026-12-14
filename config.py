@@ -6,8 +6,20 @@ Centralized configuration using Pydantic Settings.
 Loads from environment variables or .env file.
 """
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Placeholder SECRET_KEY values that must never protect a production deployment.
+_INSECURE_SECRET_MARKERS = frozenset(
+    {
+        "",
+        "super_secret_jwt_key_for_fexr_co_pilot_2026",
+        "changeme",
+        "change_me",
+        "secret",
+        "test",
+    }
+)
 
 
 class Settings(BaseSettings):
@@ -29,6 +41,23 @@ class Settings(BaseSettings):
             if v.startswith("postgresql://") and not v.startswith("postgresql+"):
                 return v.replace("postgresql://", "postgresql+psycopg2://", 1)
         return v
+
+    @model_validator(mode="after")
+    def enforce_production_secret_key(self) -> "Settings":
+        """
+        Refuses to instantiate with an empty or placeholder SECRET_KEY when the
+        environment is explicitly production. JWTs signed with a known default
+        would be forgeable, so production must fail fast instead of booting.
+        """
+        env = (self.ENVIRONMENT or "").strip().lower()
+        if env in {"production", "prod"}:
+            secret_value = (self.SECRET_KEY or "").strip()
+            if not secret_value or secret_value.lower() in _INSECURE_SECRET_MARKERS:
+                raise ValueError(
+                    "SECRET_KEY must be set to a strong unique value in production. "
+                    "Configure the SECRET_KEY environment variable before deploying."
+                )
+        return self
 
     # Auth
     SECRET_KEY: str = Field(default="super_secret_jwt_key_for_fexr_co_pilot_2026", description="Cryptographic secret key for signing JWT tokens")
@@ -55,10 +84,12 @@ class Settings(BaseSettings):
     ENVIRONMENT: str = "development"
 
     # Payments
-    STRIPE_SECRET_KEY: str = "sk_test_mock_stripe_key"
-    STRIPE_WEBHOOK_SECRET: str = "whsec_mock_stripe_secret"
-    TAP_API_KEY: str = "sk_test_mock_tap_key"
-    TAP_WEBHOOK_SECRET: str = "mock_tap_webhook_secret"
+    # No mock keys are hardcoded: live vs sandbox mode is driven strictly by env vars.
+    # Empty values keep each gateway in explicit mock/sandbox mode.
+    STRIPE_SECRET_KEY: str = ""
+    STRIPE_WEBHOOK_SECRET: str = ""
+    TAP_API_KEY: str = ""
+    TAP_WEBHOOK_SECRET: str = ""
     PADDLE_API_KEY: str = ""
     PADDLE_WEBHOOK_SECRET: str = ""
     PADDLE_ENVIRONMENT: str = "sandbox"
@@ -79,7 +110,7 @@ class Settings(BaseSettings):
     DODO_PRODUCT_PRO_MONTHLY: str = ""
 
     # AI Models
-    GEMINI_API_KEY: str = "AIzaSy_mock_gemini_key_fexr"
+    GEMINI_API_KEY: str = ""
 
     # Line Manager, Scraper & Intelligence APIs
     APIFY_API_TOKEN: str = ""

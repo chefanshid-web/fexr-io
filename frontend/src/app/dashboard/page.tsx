@@ -1811,8 +1811,8 @@ export default function DashboardPage() {
                               {isCardUnlocked && (
                                 <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
                                   {cardBaselineScore && cardBaselineScore > 0
-                                    ? `Match Score: ${cardBaselineScore}% -> ${cardTailoredScore}%`
-                                    : `Unlocked • ${cardTailoredScore}% Match Score`}
+                                    ? `Estimated Keyword Alignment: ${cardBaselineScore}% -> ${cardTailoredScore}%`
+                                    : `Unlocked • ${cardTailoredScore}% Estimated Keyword Alignment`}
                                 </span>
                               )}
                             </div>
