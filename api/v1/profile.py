@@ -31,6 +31,7 @@ from schemas import (
     PublicProfileCardResponse,
 )
 from services.pdf_service import generate_asset_pdf
+from services.email_service import send_pdf_attachment_email
 
 logger = logging.getLogger(__name__)
 
@@ -492,6 +493,43 @@ def download_default_cv(
             "Content-Length": str(len(pdf_bytes)),
         },
     )
+
+
+@router.post("/me/cv/email")
+def email_default_cv(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Emails the purchased default CV PDF to the account email address."""
+    profile = db.query(Profile).filter(Profile.user_id == current_user.id).first()
+    if not profile:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Profile not found. Please complete onboarding first.",
+        )
+
+    is_admin = bool(getattr(current_user, "is_admin", False) or getattr(current_user, "is_superuser", False))
+    if not profile.cv_download_unlocked and not is_admin:
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            detail="Unlock CV download before requesting email delivery.",
+        )
+
+    cv = _build_default_cv(profile, current_user)
+    pdf_bytes = generate_asset_pdf(
+        asset_type="cv",
+        content_text=_default_cv_markdown(cv),
+        target_role=cv.target_job_title or "",
+        candidate_name=cv.full_name,
+    )
+    filename = f"{''.join(ch if ch.isalnum() else '_' for ch in cv.full_name).strip('_') or 'Candidate'}_CV.pdf"
+    if not send_pdf_attachment_email(current_user.email, filename, pdf_bytes):
+        logger.error("Unable to deliver purchased CV PDF to account email.")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Email delivery is currently unavailable. You can still download your CV.",
+        )
+    return {"status": "sent", "message": "Your CV PDF was emailed to your account address."}
 
 
 @router.patch("/me", response_model=ProfileResponse)

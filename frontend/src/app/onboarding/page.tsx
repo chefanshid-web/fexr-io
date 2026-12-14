@@ -6,7 +6,6 @@ import { useRouter } from "next/navigation";
 import { api, ProfileIntakePayload } from "@/lib/api";
 import Logo from "@/components/Logo";
 import JourneyStepper from "@/components/JourneyStepper";
-import { trackSignUpOnce } from "@/lib/redditPixel";
 
 /** Only same-origin, absolute paths are allowed as a post-onboarding destination. */
 function safeNextPath(value: string | null): string | null {
@@ -87,10 +86,7 @@ export default function OnboardingPage() {
   const eduRef = useRef<HTMLTextAreaElement>(null);
   const skillsRef = useRef<HTMLTextAreaElement>(null);
   const projRef = useRef<HTMLTextAreaElement>(null);
-  // True when the account already had a finished profile before this visit, so
-  // re-saving an existing profile must never be counted as a new sign-up.
-  const hadExistingProfile = useRef(false);
-
+  const photoInputRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (!api.isAuthenticated()) {
       router.replace("/login");
@@ -121,7 +117,6 @@ export default function OnboardingPage() {
     // Auto-load existing saved profile if available
     api.getProfile().then((existing) => {
       if (existing && existing.completion_percentage && existing.completion_percentage > 0) {
-        hadExistingProfile.current = true;
         setForm((prev) => ({
           ...prev,
           first_name: existing.first_name || prev.first_name,
@@ -134,6 +129,7 @@ export default function OnboardingPage() {
           skills_raw: Array.isArray(existing.skills) ? existing.skills.join(", ") : (existing.skills || prev.skills_raw),
           experience_raw: Array.isArray(existing.experience) ? existing.experience.map((e: any) => `${e.title || ""} at ${e.company || ""}: ${Array.isArray(e.highlights) ? e.highlights.join("; ") : e.description || ""}`).join("\n\n") : prev.experience_raw,
           education_raw: Array.isArray(existing.education) ? existing.education.map((e: any) => `${e.degree || ""} from ${e.institution || ""}`).join("\n") : prev.education_raw,
+          photo_data: existing.photo_data || prev.photo_data,
         }));
         setStep(2);
       }
@@ -148,6 +144,23 @@ export default function OnboardingPage() {
       ref.current.style.height = "auto";
       ref.current.style.height = `${ref.current.scrollHeight}px`;
     }
+  };
+
+  const handlePhotoUpload = (file?: File) => {
+    if (!file) return;
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > 2 * 1024 * 1024) {
+      setError("Choose a JPG, PNG, or WebP image under 2 MB.");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        updateField("photo_data", reader.result);
+        setError("");
+      }
+    };
+    reader.onerror = () => setError("Could not read the selected image. Please try again.");
+    reader.readAsDataURL(file);
   };
 
   const updateField = (field: keyof ProfileIntakePayload, value: any) => {
@@ -320,14 +333,11 @@ export default function OnboardingPage() {
       };
 
       await api.submitIntake(payloadToSend);
-      if (!hadExistingProfile.current) {
-        trackSignUpOnce();
-      }
       const requested =
         typeof window !== "undefined"
           ? safeNextPath(new URLSearchParams(window.location.search).get("next"))
           : null;
-      router.push(requested || "/dashboard");
+      router.replace(requested || "/profile");
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Could not save your profile. Please verify highlighted fields.";
       if (msg.toLowerCase().includes("linkedin")) {
@@ -509,6 +519,40 @@ export default function OnboardingPage() {
                 </div>
               </div>
             </div>
+
+            <section className="rounded-2xl border border-gray-200 bg-gray-50 p-4">
+              <div className="flex flex-wrap items-center gap-4">
+                <div className="h-14 w-14 overflow-hidden rounded-full border border-gray-200 bg-white flex items-center justify-center text-lg font-bold text-gray-400">
+                  {form.photo_data ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={form.photo_data} alt="Profile photo preview" className="h-full w-full object-cover" />
+                  ) : (
+                    "＋"
+                  )}
+                </div>
+                <div className="flex-1">
+                  <p className="text-xs font-semibold text-gray-800">Optional profile photo</p>
+                  <p className="mt-1 text-[11px] text-gray-500">Shown on your private career profile. Image only, up to 2 MB.</p>
+                </div>
+                <input
+                  ref={photoInputRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(event) => {
+                    handlePhotoUpload(event.target.files?.[0]);
+                    event.target.value = "";
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => photoInputRef.current?.click()}
+                  className="rounded-xl border border-gray-300 bg-white px-3 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-100"
+                >
+                  {form.photo_data ? "Change photo" : "Add photo"}
+                </button>
+              </div>
+            </section>
 
             {/* Identity & Location */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

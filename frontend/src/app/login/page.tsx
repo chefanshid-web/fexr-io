@@ -4,10 +4,11 @@
 import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
+import { GoogleLogin, type CredentialResponse } from "@react-oauth/google";
 import Logo from "@/components/Logo";
 import JourneyStepper from "@/components/JourneyStepper";
 import SamplePackModal from "@/components/SamplePackModal";
-import { api } from "@/lib/api";
+import { api, AuthResponse } from "@/lib/api";
 import { trackSignUpOnce } from "@/lib/redditPixel";
 
 /** Only same-origin, absolute paths are allowed as a post-login destination. */
@@ -64,7 +65,26 @@ function LoginContent() {
 
   useEffect(() => {
     if (api.isAuthenticated()) {
-      router.replace(nextPath || "/dashboard");
+      void api
+        .getMe()
+        .then(async (me) => {
+          if (me.is_admin || me.is_super_admin || me.role === "admin") {
+            router.replace("/admin");
+            return;
+          }
+          const profile = await api.getProfile().catch(() => null);
+          const isComplete = Boolean(
+            profile && profile.completion_percentage && profile.completion_percentage > 0
+          );
+          router.replace(
+            isComplete
+              ? nextPath || "/profile"
+              : nextPath
+                ? `/onboarding?next=${encodeURIComponent(nextPath)}`
+                : "/onboarding"
+          );
+        })
+        .catch(() => router.replace("/login"));
       return;
     }
     api.getPublicReviews(1)
@@ -83,6 +103,43 @@ function LoginContent() {
   }, [resendCooldown]);
 
   const isRtl = lang === "AR";
+
+  const routeAfterAuthentication = async (res: AuthResponse) => {
+    if (res?.role === "admin" || res?.is_admin || res?.is_super_admin) {
+      router.replace("/admin");
+      return;
+    }
+
+    const profile = await api.getProfile().catch(() => null);
+    const profileComplete = Boolean(
+      profile && profile.completion_percentage && profile.completion_percentage > 0
+    );
+    if (profileComplete) {
+      router.replace(nextPath || "/profile");
+    } else {
+      router.replace(
+        nextPath ? `/onboarding?next=${encodeURIComponent(nextPath)}` : "/onboarding"
+      );
+    }
+  };
+
+  const handleGoogleSuccess = async (credentialResponse: CredentialResponse) => {
+    if (!credentialResponse.credential || loading) {
+      if (!credentialResponse.credential) setError("Google sign-in did not return a credential.");
+      return;
+    }
+    setError("");
+    setLoading(true);
+    try {
+      const res = await api.loginWithGoogle(credentialResponse.credential, referralCode);
+      if (res.is_new_user) trackSignUpOnce(res.email);
+      setSuccess(true);
+      await routeAfterAuthentication(res);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Google sign-in failed. Please try again.");
+      setLoading(false);
+    }
+  };
 
   const handlePasswordSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -138,26 +195,7 @@ function LoginContent() {
         trackSignUpOnce(cleanEmail);
       }
 
-      if (!nextPath && (res?.role === "admin" || res?.is_admin)) {
-        router.push("/admin");
-        return;
-      }
-
-      const profile = await api.getProfile().catch(() => null);
-      const profileComplete = Boolean(
-        profile && profile.completion_percentage && profile.completion_percentage > 0
-      );
-      const isAdmin = res?.role === "admin" || res?.is_admin;
-
-      if (profileComplete) {
-        router.push(nextPath || "/dashboard");
-      } else if (isAdmin) {
-        router.push(nextPath || "/admin");
-      } else {
-        router.push(
-          nextPath ? `/onboarding?next=${encodeURIComponent(nextPath)}` : "/onboarding"
-        );
-      }
+      await routeAfterAuthentication(res);
     } catch (err) {
       setSuccess(false);
       setError(
@@ -191,13 +229,7 @@ function LoginContent() {
     try {
       const res = await api.verifyOtp(email.trim().toLowerCase(), cleanCode, password, referralCode);
       setSuccess(true);
-      if (nextPath) {
-        router.push(nextPath);
-      } else if (res?.role === "admin" || res?.is_admin) {
-        router.push("/admin");
-      } else {
-        router.push("/dashboard");
-      }
+      await routeAfterAuthentication(res);
     } catch (err) {
       setSuccess(false);
       setError(err instanceof Error ? err.message : "Invalid or expired OTP code.");
@@ -339,6 +371,7 @@ function LoginContent() {
         )}
 
         {!otpRequired ? (
+          <>
           <form onSubmit={handlePasswordSubmit} method="post" className="space-y-4">
             <div>
               <label
@@ -442,6 +475,22 @@ function LoginContent() {
               )}
             </button>
           </form>
+          <div className="flex items-center gap-3 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+            <span className="h-px flex-1 bg-slate-700" />
+            <span>{isRtl ? "أو" : "or"}</span>
+            <span className="h-px flex-1 bg-slate-700" />
+          </div>
+          <div className="flex justify-center">
+            <GoogleLogin
+              onSuccess={handleGoogleSuccess}
+              onError={() => setError("Google sign-in failed. Please try again.")}
+              text={isSignUp ? "signup_with" : "signin_with"}
+              shape="pill"
+              theme="outline"
+              size="large"
+            />
+          </div>
+          </>
         ) : (
           <form onSubmit={handleVerifyAdminOtp} className="space-y-4 animate-in fade-in duration-300">
             <div className="bg-blue-950/50 border border-blue-800/80 text-blue-200 px-3.5 py-2.5 rounded-xl text-xs leading-relaxed">

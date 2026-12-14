@@ -110,6 +110,10 @@ export default function DashboardPage() {
   const [unlockedHunterApps, setUnlockedHunterApps] = useState<Record<string, DiscoveryGenerateResponse>>({});
   const [docLanguage, setDocLanguage] = useState<"en" | "ar" | "bilingual">("en");
   const [copiedReferral, setCopiedReferral] = useState(false);
+  const refLink: string =
+    user?.referral_code && typeof window !== "undefined"
+      ? `${window.location.origin}/match?ref=${user.referral_code}`
+      : "/match";
   const [updatingStatusId, setUpdatingStatusId] = useState<string | null>(null);
   const [revisingAppId, setRevisingAppId] = useState<string | null>(null);
   const [genProgressIdx, setGenProgressIdx] = useState(0);
@@ -835,6 +839,7 @@ export default function DashboardPage() {
 
     // Admins bypass credit checks; standard users need 1 contact or vacancy credit
     if (!isAdmin && contactCredits < 1 && vacancyCredits < 1) {
+      setPaymentModalTier("tier_contact_1");
       setShowPaymentModal(true);
       return;
     }
@@ -867,6 +872,7 @@ export default function DashboardPage() {
       triggerWalletPulse();
     } catch (err: any) {
       if (err?.message?.includes("402") || err?.message?.toLowerCase().includes("credit")) {
+        setPaymentModalTier("tier_contact_1");
         setShowPaymentModal(true);
       } else {
         setRefundToast(true);
@@ -950,9 +956,18 @@ export default function DashboardPage() {
   };
 
   const copyToClipboard = (text: string) => {
-    navigator.clipboard.writeText(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    if (!navigator.clipboard) {
+      setError("Clipboard is not available in this browser.");
+      return;
+    }
+    navigator.clipboard.writeText(text)
+      .then(() => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2000);
+      })
+      .catch(() => {
+        setError("Copy failed. Your browser blocked clipboard access.");
+      });
   };
 
   const triggerWalletPulse = () => {
@@ -1325,7 +1340,7 @@ export default function DashboardPage() {
                 <strong className="text-emerald-300">+10 vacancy credits (1 free unlock)</strong>.
               </p>
               <div className="text-[11px] font-mono text-blue-200 bg-slate-950/70 border border-slate-800 rounded-xl px-3 py-1.5 block w-full max-w-full break-all">
-                {`https://frontend-opal-tau-20.vercel.app/match?ref=${user.referral_code}`}
+                {refLink}
               </div>
             </div>
 
@@ -1333,8 +1348,7 @@ export default function DashboardPage() {
               <button
                 type="button"
                 onClick={() => {
-                  const url = `https://frontend-opal-tau-20.vercel.app/match?ref=${user.referral_code}`;
-                  navigator.clipboard.writeText(url);
+                  navigator.clipboard.writeText(refLink);
                   setCopiedReferral(true);
                   setTimeout(() => setCopiedReferral(false), 2500);
                 }}
@@ -1344,7 +1358,7 @@ export default function DashboardPage() {
               </button>
               <a
                 href={`https://wa.me/?text=${encodeURIComponent(
-                  `Get your 1st tailored GCC CV, Cover Letter & Hiring Manager outreach FREE here: https://frontend-opal-tau-20.vercel.app/match?ref=${user.referral_code}`
+                  `Get your 1st tailored GCC CV, Cover Letter & Hiring Manager outreach FREE here: ${refLink}`
                 )}`}
                 target="_blank"
                 rel="noopener noreferrer"
@@ -1921,7 +1935,10 @@ export default function DashboardPage() {
                                       activeAppId,
                                       "cv",
                                       `${job.job_title.replace(/[^a-zA-Z0-9]/g, "_")}_CV.docx`
-                                    )
+                                    ).catch((err: unknown) => {
+                                      console.warn("DOCX download failed:", err);
+                                      setError(err instanceof Error ? err.message : "CV DOCX download failed. Please try again.");
+                                    })
                                   }
                                   className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-800 rounded-xl text-xs font-bold transition-all cursor-pointer"
                                 >
@@ -1947,8 +1964,17 @@ export default function DashboardPage() {
                               <button
                                 type="button"
                                 onClick={async () => {
-                                  await viewDetail(activeAppId);
-                                  setActiveAssetTab("direct_contact");
+                                  try {
+                                    await viewDetail(activeAppId);
+                                    setActiveAssetTab("direct_contact");
+                                  } catch (err: unknown) {
+                                    console.warn("Line manager view failed:", err);
+                                    setError(
+                                      err instanceof Error
+                                        ? err.message
+                                        : "Could not load line manager details. Please try again."
+                                    );
+                                  }
                                 }}
                                 className="px-3.5 py-1.5 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-bold transition-all cursor-pointer"
                               >
@@ -2963,7 +2989,7 @@ export default function DashboardPage() {
                   );
                 }
 
-                // If linkedin_url is null (free preview), show the blurred placeholder and the "Unlock Details ($1)" button
+                // If linkedin_url is null (free preview), show the blurred placeholder and the "Unlock Details (10 AED / 1 Contact Credit)" button
                 if (previewInfo) {
                   return (
                     <div className="bg-white border border-purple-100 rounded-3xl p-6 shadow-sm max-w-xl mx-auto space-y-5 animate-in fade-in duration-300">
@@ -3045,7 +3071,7 @@ export default function DashboardPage() {
                 const jobTitle = selectedApp.job_posting?.job_title || "Target Role";
                 const linkedinUrl = activeUnlocked?.linkedin_url || selectedApp.line_manager_info?.linkedin_url || "";
                 const email = activeUnlocked?.email || selectedApp.line_manager_info?.email || "";
-                const rawWhatsapp = (selectedApp.line_manager_info as any)?.whatsapp || "971501234567";
+                const rawWhatsapp = (selectedApp.line_manager_info as any)?.whatsapp || "";
                 const whatsappDigits = rawWhatsapp.replace(/[^0-9]/g, "");
 
                 // 1. WhatsApp Draft (< 50 words)
@@ -3184,14 +3210,20 @@ ${user?.email?.split("@")[0] || "Candidate"}`;
                             >
                               {copiedDraft === "whatsapp" ? "✓ Copied" : "Copy Draft"}
                             </button>
-                            <a
-                              href={`https://wa.me/${whatsappDigits}?text=${encodeURIComponent(whatsappDraft)}`}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-md hover:scale-105 active:scale-95 transition-all inline-flex items-center gap-1.5 cursor-pointer"
-                            >
-                              <span>💬</span> Send via WhatsApp
-                            </a>
+                            {whatsappDigits ? (
+                              <a
+                                href={`https://wa.me/${whatsappDigits}?text=${encodeURIComponent(whatsappDraft)}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-md hover:scale-105 active:scale-95 transition-all inline-flex items-center gap-1.5 cursor-pointer"
+                              >
+                                <span>💬</span> Send via WhatsApp
+                              </a>
+                            ) : (
+                              <span className="px-4 py-1.5 bg-gray-100 text-gray-400 rounded-xl text-xs font-semibold cursor-not-allowed inline-flex items-center gap-1.5">
+                                <span>💬</span> No WhatsApp on record
+                              </span>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -3436,7 +3468,7 @@ ${user?.email?.split("@")[0] || "Candidate"}`;
                 <button
                   type="button"
                   onClick={() => handleDownloadPdf(selectedApp.id, activeAssetTab)}
-                  disabled={Boolean(downloadingPdf) || isPreparingOrAnalyzing}
+                  disabled={Boolean(downloadingPdf) || isPreparingOrAnalyzing || activeAssetTab === "direct_contact" || activeAssetTab === "outreach"}
                   className="px-4 py-2.5 bg-white border border-gray-300 text-gray-700 hover:bg-gray-50 disabled:bg-gray-100 disabled:text-gray-400 rounded-xl text-xs font-semibold hover:scale-105 active:scale-95 transition-all flex items-center gap-1.5 cursor-pointer"
                 >
                   {downloadingPdf === activeAssetTab ? (
@@ -3701,10 +3733,14 @@ ${user?.email?.split("@")[0] || "Candidate"}`;
         defaultTier={paymentModalTier}
         title="Unlock Application or Add Funds"
         onSuccess={() => {
-          api.getMe().then((u) => {
-            setUser(u);
-            triggerWalletPulse();
-          });
+          api.getMe()
+            .then((u) => {
+              setUser(u);
+              triggerWalletPulse();
+            })
+            .catch(() => {
+              /* Non-fatal: wallet state refreshes on next mount */
+            });
         }}
       />
 

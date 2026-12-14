@@ -21,6 +21,24 @@ def test_admin_email_sets_admin_role_property(db_session):
     
     assert admin_user.is_admin is True
 
+def test_admin_prefix_email_does_not_escalate(db_session):
+    """Security regression: 'admin'-prefixed emails must NOT gain admin or credits."""
+    from api.deps import guarantee_superuser_if_admin_email
+
+    for email in ("admin@gmail.com", "admin@flexir.ai", "admin.x@example.com", "administrator@gmail.com"):
+        user = User(email=email, credits=0)
+        db_session.add(user)
+        db_session.commit()
+        db_session.refresh(user)
+
+        assert user.is_admin is False, f"{email} must not be treated as admin"
+        assert user.is_superuser is False, f"{email} must not be superuser"
+
+        # The per-request guarantee must not promote prefix-matching users either
+        promoted = guarantee_superuser_if_admin_email(user, db_session)
+        assert promoted.is_superuser is False
+        assert (promoted.vacancy_credits or 0) < 9999, f"{email} must not receive 9999 credits"
+
 def test_profile_photo_data_attribute(db_session):
     user = User(email="photo_test@gmail.com", credits=0)
     db_session.add(user)

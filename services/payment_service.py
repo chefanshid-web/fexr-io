@@ -70,7 +70,7 @@ PRICING_TIERS: dict[str, dict[str, Any]] = {
     "tier_contact_1": {
         "name": "1 Line Manager Contact Unlock",
         "plan_type": PlanType.STARTER,
-        "amount": Decimal("5.00"),
+        "amount": Decimal("10.00"),
         "currency": "AED",
         "vacancy_credits": 0,
         "contact_credits": 1,
@@ -714,7 +714,12 @@ class PaymentGateway:
     def _verify_tap_signature(self, data: dict[str, Any], raw_body: bytes, headers: dict[str, Any]) -> bool:
         """Verifies Tap webhook hashstring header via HMAC-SHA256 when non-mock TAP_WEBHOOK_SECRET is configured."""
         secret = (settings.TAP_WEBHOOK_SECRET or "").strip()
+        is_live = getattr(settings, "ENVIRONMENT", "development") != "development"
         if not secret or secret.startswith("mock_"):
+            # Mock/missing secrets must never be honored in a live deployment.
+            if is_live:
+                logger.error("Tap webhook rejected: TAP_WEBHOOK_SECRET is missing or mock in a live environment.")
+                return False
             return True
 
         lower_headers = {str(k).lower(): str(v) for k, v in (headers or {}).items()}

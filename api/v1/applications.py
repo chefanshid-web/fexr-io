@@ -980,7 +980,27 @@ def find_application_manager(
 
     is_unlocked = application.has_unlocked_manager or is_pro or is_admin
     is_fallback = bool(manager_info.get("is_fallback", False))
-    note = "(Fallback: Executive level)" if is_fallback else None
+    is_synthesized = bool(manager_info.get("is_synthesized", False))
+    if is_synthesized:
+        note = "(Synthesized candidate: verify before outreach)"
+    elif is_fallback:
+        note = "(Fallback: Executive level)"
+    else:
+        note = None
+
+    # Paywall: free users must not have unmasked (and possibly synthesized) contact
+    # channels persisted. The unlock flow re-runs the lookup and stores full data.
+    if not is_unlocked:
+        application.line_manager_info = {
+            "name": manager_info.get("name", "Hiring Manager"),
+            "title": manager_info.get("title", "Direct Manager"),
+            "is_fallback": is_fallback,
+            "is_synthesized": is_synthesized,
+            "verification_status": manager_info.get("verification_status"),
+            "note": note,
+        }
+        db.commit()
+        db.refresh(application)
 
     if is_unlocked:
         return {
@@ -993,6 +1013,7 @@ def find_application_manager(
             "email_pattern": manager_info.get("email_pattern"),
             "verification_status": manager_info.get("verification_status"),
             "is_fallback": is_fallback,
+            "is_synthesized": is_synthesized,
             "requires_payment": False,
             "price": 0.0,
             "note": note,
@@ -1005,6 +1026,7 @@ def find_application_manager(
             "linkedin_url": None,
             "email": None,
             "is_fallback": is_fallback,
+            "is_synthesized": is_synthesized,
             "requires_payment": True,
             "price": 1.00,
             "note": note,
@@ -1115,9 +1137,25 @@ def preview_line_manager_endpoint(
     manager_info = network_bot.find_line_manager(
         company_name=company_name,
         job_title=job_title,
-    )
+    ) or {}
 
-    application.line_manager_info = manager_info
+    is_admin_or_unlocked = (
+        application.has_unlocked_manager
+        or getattr(current_user, "is_admin", False)
+        or getattr(current_user, "is_superuser", False)
+    )
+    # Paywall: never persist unmasked (and possibly synthesized) contact channels
+    # for applications whose manager has not been unlocked.
+    if is_admin_or_unlocked:
+        application.line_manager_info = manager_info
+    else:
+        application.line_manager_info = {
+            "name": manager_info.get("name", "Hiring Manager"),
+            "title": manager_info.get("title", "Direct Manager"),
+            "is_fallback": bool(manager_info.get("is_fallback", False)),
+            "is_synthesized": bool(manager_info.get("is_synthesized", False)),
+            "verification_status": manager_info.get("verification_status"),
+        }
     db.commit()
     db.refresh(application)
 
@@ -1184,7 +1222,7 @@ def unlock_line_manager_endpoint(
         if not success:
             raise HTTPException(
                 status_code=status.HTTP_402_PAYMENT_REQUIRED,
-                detail="Insufficient credits to unlock manager contact details. 1 credit ($1) required. Please purchase contact credits (5 AED) or upgrade.",
+                detail="Insufficient credits to unlock manager contact details. 1 credit ($1) required. Please purchase contact credits (10 AED) or upgrade.",
             )
         has_deducted = True
     elif is_admin:
@@ -1657,6 +1695,22 @@ def download_asset_pdf_endpoint(
             status_code=status.HTTP_404_NOT_FOUND, detail="Application not found."
         )
 
+    # Paywall: asset downloads require an unlocked application or a purchased CV-download entitlement
+    if not is_admin:
+        owner_profile = db.query(Profile).filter(Profile.user_id == application.user_id).first()
+        if (
+            not application.is_unlocked
+            and not bool(getattr(owner_profile, "cv_download_unlocked", False))
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_402_PAYMENT_REQUIRED,
+                detail={
+                    "payment_required": True,
+                    "tier": "tier_cv_download_10",
+                    "message": "Unlock this application or purchase the CV download to export ATS documents.",
+                },
+            )
+
     asset_type_clean = asset_type.lower().strip()
     target_asset = None
     for a in application.assets:
@@ -1727,6 +1781,22 @@ def download_asset_docx_endpoint(
     application = app_query.first()
     if not application:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Application not found.")
+
+    # Paywall: asset downloads require an unlocked application or a purchased CV-download entitlement
+    if not is_admin:
+        owner_profile = db.query(Profile).filter(Profile.user_id == application.user_id).first()
+        if (
+            not application.is_unlocked
+            and not bool(getattr(owner_profile, "cv_download_unlocked", False))
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_402_PAYMENT_REQUIRED,
+                detail={
+                    "payment_required": True,
+                    "tier": "tier_cv_download_10",
+                    "message": "Unlock this application or purchase the CV download to export ATS documents.",
+                },
+            )
 
     asset_type_clean = asset_type.lower().strip()
     if asset_type_clean not in ("cv", "cover_letter"):
@@ -2020,8 +2090,17 @@ def email_application_package(
             mgr_info = network_bot.find_line_manager(
                 company_name=company_name,
                 job_title=job_title,
-            )
-            application.line_manager_info = mgr_info
+            ) or {}
+            # Paywall: do not persist unmasked contact channels for locked managers
+            if application.has_unlocked_manager or is_admin:
+                application.line_manager_info = mgr_info
+            else:
+                application.line_manager_info = {
+                    "name": mgr_info.get("name", "Hiring Manager"),
+                    "title": mgr_info.get("title", "Direct Manager"),
+                    "is_fallback": bool(mgr_info.get("is_fallback", False)),
+                    "is_synthesized": bool(mgr_info.get("is_synthesized", False)),
+                }
             db.commit()
             db.refresh(application)
         except Exception as e:

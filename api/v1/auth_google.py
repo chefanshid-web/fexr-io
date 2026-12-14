@@ -21,6 +21,7 @@ from database import get_db
 from models import User
 from schemas import GoogleAuthRequest, TokenResponse
 from services.auth_service import create_access_token, create_refresh_token
+from services.activity_service import record_activity_event
 from services.credit_service import grant_credits
 
 logger = logging.getLogger(__name__)
@@ -69,6 +70,7 @@ def verify_and_login_google(token: str, db: Session, referral_code: Optional[str
         .filter((User.google_subject == google_sub) | (func.lower(User.email) == func.lower(normalized_email)))
         .first()
     )
+    is_new_user = user is None
 
     if not user:
         # Create new user via Google OAuth
@@ -109,6 +111,11 @@ def verify_and_login_google(token: str, db: Session, referral_code: Optional[str
         )
 
     guarantee_superuser_if_admin_email(user, db)
+    record_activity_event(
+        db,
+        "sign_up" if is_new_user else "sign_in",
+        user_id=user.id,
+    )
     jwt_token = create_access_token(subject=str(user.id))
     refresh_tok = create_refresh_token(db=db, user_id=user.id)
     return TokenResponse(
@@ -119,6 +126,8 @@ def verify_and_login_google(token: str, db: Session, referral_code: Optional[str
         is_admin=user.is_admin,
         is_super_admin=user.is_super_admin,
         role=user.role,
+        email=user.email,
+        is_new_user=is_new_user,
     )
 
 

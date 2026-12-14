@@ -98,7 +98,7 @@ export default function CommunityPage() {
       }, 1500);
     } catch (err: any) {
       if (err?.message?.includes("402") || err?.message?.toLowerCase().includes("credit")) {
-        setError("Insufficient credits ($1 / 1 credit required to analyze). Please top up on the dashboard.");
+        setError("Insufficient credits (1 credit required to analyze). Please top up on the dashboard.");
       } else {
         setError(err instanceof Error ? err.message : "Failed to analyze community job.");
       }

@@ -44,7 +44,7 @@ def test_analyze_job_deducts_credit(client, test_user, test_profile, auth_header
     assert me_resp.json()["credits"] == initial_credits - 1
 
 
-def test_google_auth_new_and_existing_user(client):
+def test_google_auth_new_and_existing_user(client, db_session):
     """Verifies Google OAuth endpoint provisions new users and logs in existing users."""
     with patch("config.settings.GOOGLE_CLIENT_ID", "mock_client_id"):
         with patch(
@@ -54,6 +54,8 @@ def test_google_auth_new_and_existing_user(client):
             # 1. New Google user provisions with 1 credit
             resp = client.post("/api/v1/auth/google", json={"token": "mock_valid_token"})
             assert resp.status_code == 200
+            assert resp.json()["is_new_user"] is True
+            assert resp.json()["email"] == "oauth_user@flexir.ai"
             token = resp.json()["access_token"]
 
             me_resp = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"})
@@ -66,6 +68,11 @@ def test_google_auth_new_and_existing_user(client):
             resp2 = client.post("/api/v1/auth/google", json={"token": "mock_valid_token"})
             assert resp2.status_code == 200
             assert "access_token" in resp2.json()
+            assert resp2.json()["is_new_user"] is False
+
+            from models import ActivityEvent
+            assert db_session.query(ActivityEvent).filter_by(event_type="sign_up").count() == 1
+            assert db_session.query(ActivityEvent).filter_by(event_type="sign_in").count() == 1
 
 
 def test_google_auth_invalid_token(client):

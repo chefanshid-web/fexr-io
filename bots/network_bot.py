@@ -656,6 +656,7 @@ class NetworkBot:
             "email_pattern": str(manager_result.get("email_pattern", email_pattern)),
             "verification_status": str(manager_result.get("verification_status", verification_status)),
             "is_fallback": is_fallback,
+            "is_synthesized": bool(manager_result.get("is_synthesized", False)),
             "apollo_data": manager_result.get("apollo_data") or {},
             "hunter_data": manager_result.get("hunter_data") or {},
         }
@@ -700,6 +701,7 @@ class NetworkBot:
             "linkedin_url": search_url,
             "linkedin_search_url": search_url,
             "email": formatted_email,
+            "is_synthesized": True,
         }
 
     def draft_manager_intro(

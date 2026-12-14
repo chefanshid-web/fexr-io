@@ -13,6 +13,9 @@ from enums import PlanType
 from models import Profile, User
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
+optional_oauth2_scheme = OAuth2PasswordBearer(
+    tokenUrl="/api/v1/auth/login", auto_error=False
+)
 
 
 def guarantee_superuser_if_admin_email(user: Optional[User], db: Session) -> Optional[User]:
@@ -22,7 +25,7 @@ def guarantee_superuser_if_admin_email(user: Optional[User], db: Session) -> Opt
 
     email_lower = user.email.strip().lower()
     admin_target = getattr(settings, "ADMIN_EMAIL", "chefanshid@gmail.com").lower()
-    if email_lower == admin_target or email_lower.startswith("admin") or getattr(user, "role", "") == "admin":
+    if email_lower == admin_target or getattr(user, "role", "") == "admin":
         needs_commit = False
         if getattr(user, "role", "") != "admin":
             user.role = "admin"
@@ -89,6 +92,39 @@ def get_current_user(
     return user
 
 
+def get_optional_current_user(
+    db: Session = Depends(get_db),
+    token: Optional[str] = Depends(optional_oauth2_scheme),
+) -> Optional[User]:
+    """Returns the authenticated user for telemetry, or None for anonymous visitors."""
+    if not token:
+        return None
+
+    credentials_exception = HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Could not validate credentials or token expired",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+    try:
+        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
+        user_id_str = payload.get("sub")
+        if not user_id_str:
+            raise credentials_exception
+        user_id = UUID(user_id_str)
+    except (jwt.PyJWTError, ValueError):
+        raise credentials_exception
+
+    user = db.query(User).filter(User.id == user_id).first()
+    if user is None:
+        raise credentials_exception
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account is inactive or disabled",
+        )
+    return guarantee_superuser_if_admin_email(user, db)
+
+
 def get_current_user_profile(
     current_user: User = Depends(get_current_user),
 ) -> Profile:
@@ -109,7 +145,7 @@ def get_current_admin_user(
         getattr(current_user, "is_admin", False)
         or getattr(current_user, "is_superuser", False)
         or getattr(current_user, "role", "") == "admin"
-        or (current_user.email and (current_user.email.startswith("admin") or current_user.email.lower() == settings.ADMIN_EMAIL.lower()))
+        or (current_user.email and current_user.email.lower() == settings.ADMIN_EMAIL.lower())
     )
     if not is_admin:
         raise HTTPException(

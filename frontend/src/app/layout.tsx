@@ -2,6 +2,7 @@ import "./globals.css";
 import Script from "next/script";
 import GoogleAuthProvider from "@/components/GoogleAuthProvider";
 import GlobalUXWidgets from "@/components/GlobalUXWidgets";
+import PageViewTracker from "@/components/PageViewTracker";
 import { REDDIT_PIXEL_ID } from "@/lib/redditPixel";
 
 export const metadata = {
@@ -65,6 +66,7 @@ export default function RootLayout({
           }}
         />
         <GoogleAuthProvider>
+          <PageViewTracker />
           {children}
           <GlobalUXWidgets />
         </GoogleAuthProvider>

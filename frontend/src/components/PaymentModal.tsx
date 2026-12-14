@@ -129,6 +129,23 @@ export default function PaymentModal({
     }
   }, [isOpen, defaultTier]);
 
+  // Close on ESC + lock background scroll while open (never mid-checkout).
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && loadingProvider === null) {
+        onClose();
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [isOpen, loadingProvider, onClose]);
+
   if (!isOpen) return null;
 
   const currentTier = PRICING_TIERS_CLIENT[selectedTier] || PRICING_TIERS_CLIENT.tier_single_unlock_10;
@@ -164,8 +181,9 @@ export default function PaymentModal({
       if (res?.checkout_url) {
         window.location.href = res.checkout_url;
       } else {
-        if (onSuccess) onSuccess();
-        onClose();
+        setError(
+          "Payment link could not be generated. Please try again, or contact support if this persists."
+        );
       }
     } catch (err) {
       console.error("Checkout session failed:", err);
@@ -176,7 +194,7 @@ export default function PaymentModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-in fade-in duration-200" role="dialog" aria-modal="true" aria-label={title}>
       <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-gray-100 space-y-5 animate-in slide-in-from-bottom-4 duration-300 max-h-[90vh] overflow-y-auto">
         <div className="flex items-center justify-between border-b border-gray-100 pb-3">
           <div className="flex items-center gap-2.5">
@@ -188,6 +206,8 @@ export default function PaymentModal({
           </div>
           <button
             onClick={onClose}
+            aria-label="Close payment dialog"
+            autoFocus
             className="text-gray-400 hover:text-gray-700 font-bold p-1 hover:scale-105 active:scale-95 transition-transform"
           >
             ✕
@@ -215,7 +235,16 @@ export default function PaymentModal({
                 return (
                   <div
                     key={id}
+                    role="button"
+                    tabIndex={0}
+                    aria-pressed={isSelected}
                     onClick={() => setSelectedTier(id)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        setSelectedTier(id);
+                      }
+                    }}
                     className={`relative p-3.5 rounded-xl border-2 cursor-pointer transition-all ${
                       isSelected
                         ? "border-blue-600 bg-blue-50/60 shadow-sm"
@@ -240,7 +269,16 @@ export default function PaymentModal({
           {/* Quick Line Manager Add-On Option */}
           {!restrictToAllowed && (
           <div
+            role="button"
+            tabIndex={0}
+            aria-pressed={selectedTier === "tier_contact_1"}
             onClick={() => setSelectedTier("tier_contact_1")}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                setSelectedTier("tier_contact_1");
+              }
+            }}
             className={`p-3 rounded-xl border-2 cursor-pointer transition-all flex items-center justify-between ${
               selectedTier === "tier_contact_1"
                 ? "border-purple-600 bg-purple-50/60 shadow-sm"

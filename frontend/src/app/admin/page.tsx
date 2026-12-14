@@ -7,6 +7,8 @@ import { useRouter } from "next/navigation";
 import Logo from "@/components/Logo";
 import {
   api,
+  AdminActivityEvent,
+  AdminCandidateProfile,
   AdminUserItem,
   CandidateOverridePayload,
   DiscoveryGenerateResponse,
@@ -29,9 +31,13 @@ export default function AdminDashboardPage() {
   const [loadingTickets, setLoadingTickets] = useState(false);
   const [loadingUsers, setLoadingUsers] = useState(false);
   const [resolvedTickets, setResolvedTickets] = useState<Record<string, boolean>>({});
-  const [adminTab, setAdminTab] = useState<"proxy" | "system" | "reviews">("proxy");
+  const [adminTab, setAdminTab] = useState<"proxy" | "system" | "reviews" | "activity">("proxy");
   const [adminReviews, setAdminReviews] = useState<UserReviewItem[]>([]);
   const [moderatingReviewId, setModeratingReviewId] = useState<string | null>(null);
+  const [activityEvents, setActivityEvents] = useState<AdminActivityEvent[]>([]);
+  const [loadingActivity, setLoadingActivity] = useState(false);
+  const [selectedCandidateProfile, setSelectedCandidateProfile] = useState<AdminCandidateProfile | null>(null);
+  const [loadingCandidateId, setLoadingCandidateId] = useState<string | null>(null);
 
   // Candidate Proxy Mode state
   const cvFileInputRef = useRef<HTMLInputElement>(null);
@@ -99,6 +105,30 @@ export default function AdminDashboardPage() {
       setAdminError(err instanceof Error ? err.message : "Could not delete review.");
     } finally {
       setModeratingReviewId(null);
+    }
+  };
+
+  const loadActivity = async () => {
+    setLoadingActivity(true);
+    setAdminError(null);
+    try {
+      setActivityEvents(await api.adminGetActivity());
+    } catch (err) {
+      setAdminError(err instanceof Error ? err.message : "Could not load activity history.");
+    } finally {
+      setLoadingActivity(false);
+    }
+  };
+
+  const handleOpenCandidateProfile = async (userId: string) => {
+    setLoadingCandidateId(userId);
+    setAdminError(null);
+    try {
+      setSelectedCandidateProfile(await api.adminGetCandidateProfile(userId));
+    } catch (err) {
+      setAdminError(err instanceof Error ? err.message : "Could not load candidate profile.");
+    } finally {
+      setLoadingCandidateId(null);
     }
   };
 
@@ -476,8 +506,90 @@ export default function AdminDashboardPage() {
             >
               Reviews Moderation ({adminReviews.length})
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAdminTab("activity");
+                void loadActivity();
+              }}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                adminTab === "activity" ? "bg-indigo-700 text-white shadow-sm" : "text-gray-600 hover:text-gray-900"
+              }`}
+            >
+              Activity &amp; Profiles
+            </button>
           </div>
         </div>
+
+        {adminError && adminTab !== "activity" && (
+          <div role="alert" className="flex items-center justify-between rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700">
+            <span>{adminError}</span>
+            <button type="button" onClick={() => setAdminError(null)} className="font-bold">Dismiss</button>
+          </div>
+        )}
+
+        {adminTab === "activity" && (
+          <section className="space-y-5">
+            {adminError && (
+              <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700">
+                {adminError}
+              </div>
+            )}
+            <div className="overflow-hidden rounded-3xl border border-gray-200 bg-white shadow-sm">
+              <div className="flex items-center justify-between border-b border-gray-100 p-5">
+                <div>
+                  <h2 className="text-sm font-bold text-gray-900">Recent platform activity</h2>
+                  <p className="mt-1 text-xs text-gray-500">Signup, sign-in, and page visits. Raw IP addresses are not collected.</p>
+                </div>
+                <button type="button" onClick={() => void loadActivity()} className="rounded-xl border border-gray-200 px-3 py-2 text-xs font-semibold hover:bg-gray-50">
+                  Refresh
+                </button>
+              </div>
+              {loadingActivity ? (
+                <p className="p-6 text-sm text-gray-500">Loading activity…</p>
+              ) : activityEvents.length === 0 ? (
+                <p className="p-6 text-sm text-gray-500">No recent events found.</p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs text-gray-700">
+                    <thead className="bg-gray-50 text-[10px] uppercase tracking-wider text-gray-500">
+                      <tr>
+                        <th className="px-5 py-3">Event</th>
+                        <th className="px-4 py-3">Account / actor</th>
+                        <th className="px-4 py-3">Page</th>
+                        <th className="px-4 py-3">Coarse location</th>
+                        <th className="px-5 py-3">Date &amp; time</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-100">
+                      {activityEvents.map((event) => (
+                        <tr key={event.id}>
+                          <td className="px-5 py-3 font-semibold capitalize">{event.event_type.replace(/_/g, " ")}</td>
+                          <td className="px-4 py-3">
+                            <div>{event.user_email || "Anonymous visitor"}</div>
+                            {event.actor_email && <div className="mt-1 text-[10px] text-gray-500">Viewed by {event.actor_email}</div>}
+                            {event.user_id && (
+                              <button
+                                type="button"
+                                onClick={() => void handleOpenCandidateProfile(event.user_id!)}
+                                className="mt-1 text-[10px] font-semibold text-indigo-700 hover:underline"
+                              >
+                                View read-only profile
+                              </button>
+                            )}
+                          </td>
+                          <td className="px-4 py-3 font-mono text-[11px]">{event.page_path || "—"}</td>
+                          <td className="px-4 py-3">{[event.city, event.country].filter(Boolean).join(", ") || "Unknown"}</td>
+                          <td className="px-5 py-3 whitespace-nowrap">{new Date(event.created_at).toLocaleString()}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </section>
+        )}
 
         {/* Tab 1: Admin Candidate Proxy Mode */}
         {adminTab === "proxy" && (
@@ -1102,6 +1214,14 @@ export default function AdminDashboardPage() {
                         {u.credits} {u.flashedGreen && <span className="text-emerald-700 font-bold ml-1 animate-bounce">+100!</span>}
                       </td>
                       <td className="py-3.5 px-5 text-right space-x-2">
+                        <button
+                          type="button"
+                          disabled={loadingCandidateId === u.id}
+                          onClick={() => void handleOpenCandidateProfile(u.id)}
+                          className="px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-50 text-indigo-800 border border-indigo-200 rounded-lg text-xs font-bold cursor-pointer"
+                        >
+                          {loadingCandidateId === u.id ? "Loading…" : "View profile"}
+                        </button>
                         {(!rowIsSuper || isSuperAdmin) && (
                           <button
                             onClick={() => handleAddCredits(u.id)}
@@ -1182,14 +1302,14 @@ export default function AdminDashboardPage() {
                     <div className="shrink-0 flex items-center gap-2">
                       {isResolved ? (
                         <span className="text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-xl">
-                          ✓ $1 Refunded
+                          ✓ 1 Credit Refunded
                         </span>
                       ) : (
                         <button
                           onClick={() => handleRefundAndResolve(t.id)}
                           className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-sm hover:scale-105 active:scale-95 transition-all flex items-center gap-1.5 cursor-pointer"
                         >
-                          <span>✓</span> Refund & Resolve ($1)
+                          <span>✓</span> Refund & Resolve (1 Credit)
                         </button>
                       )}
                     </div>
@@ -1298,6 +1418,82 @@ export default function AdminDashboardPage() {
           </section>
         )}
       </main>
+      {selectedCandidateProfile && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-3 sm:p-6"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Read-only candidate profile"
+        >
+          <section className="max-h-[92vh] w-full max-w-4xl overflow-y-auto rounded-3xl bg-white shadow-2xl">
+            <header className="sticky top-0 z-10 flex items-center justify-between border-b border-gray-200 bg-white p-5">
+              <div>
+                <h2 className="text-lg font-bold text-gray-900">Read-only candidate profile</h2>
+                <p className="text-xs text-gray-500">{selectedCandidateProfile.email}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedCandidateProfile(null)}
+                className="rounded-xl border border-gray-200 px-3 py-2 text-xs font-semibold hover:bg-gray-50"
+              >
+                Close
+              </button>
+            </header>
+            <div className="space-y-6 p-5 sm:p-7">
+              {selectedCandidateProfile.profile ? (
+                <div className="flex flex-col gap-5 sm:flex-row">
+                  {selectedCandidateProfile.profile.photo_data && (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={selectedCandidateProfile.profile.photo_data}
+                      alt="Candidate profile"
+                      className="h-24 w-24 rounded-2xl border border-gray-200 object-cover"
+                    />
+                  )}
+                  <div className="grid flex-1 gap-3 text-xs sm:grid-cols-2">
+                    <p><strong>Name:</strong> {[selectedCandidateProfile.profile.first_name, selectedCandidateProfile.profile.last_name].filter(Boolean).join(" ") || "—"}</p>
+                    <p><strong>Phone:</strong> {selectedCandidateProfile.profile.phone || "—"}</p>
+                    <p><strong>Location:</strong> {selectedCandidateProfile.profile.current_location || "—"}</p>
+                    <p><strong>Target role:</strong> {selectedCandidateProfile.profile.target_job_title || "—"}</p>
+                    <p><strong>LinkedIn:</strong> {selectedCandidateProfile.profile.linkedin_url || "—"}</p>
+                    <p><strong>Profile strength:</strong> {selectedCandidateProfile.profile.completion_percentage}%</p>
+                    <p className="sm:col-span-2"><strong>Skills:</strong> {selectedCandidateProfile.profile.skills.join(", ") || "—"}</p>
+                  </div>
+                </div>
+              ) : (
+                <p className="text-sm text-gray-500">No completed profile has been submitted.</p>
+              )}
+              <section>
+                <h3 className="mb-3 text-sm font-bold text-gray-900">Generated application documents</h3>
+                {selectedCandidateProfile.applications.length === 0 ? (
+                  <p className="text-xs text-gray-500">No application packs found.</p>
+                ) : (
+                  <div className="space-y-3">
+                    {selectedCandidateProfile.applications.map((application) => (
+                      <details key={application.id} className="rounded-2xl border border-gray-200 p-4">
+                        <summary className="cursor-pointer text-xs font-semibold text-gray-800">
+                          {application.job_posting?.job_title || "Application"} at {application.job_posting?.company_name || "Employer"} · {application.status}
+                        </summary>
+                        <div className="mt-3 space-y-2">
+                          {application.assets.map((asset) => (
+                            <details key={`${asset.asset_type}-${asset.version}`} className="rounded-xl bg-gray-50 p-3">
+                              <summary className="cursor-pointer text-xs font-semibold capitalize">{asset.asset_type.replace(/_/g, " ")} · v{asset.version}</summary>
+                              <pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap break-words border-t border-gray-200 pt-2 text-[11px] text-gray-700">
+                                {asset.content_text || JSON.stringify(asset.content_json || {}, null, 2)}
+                              </pre>
+                            </details>
+                          ))}
+                        </div>
+                      </details>
+                    ))}
+                  </div>
+                )}
+              </section>
+              <p className="text-[11px] text-gray-500">Profile access is read-only and has been recorded in the platform activity ledger.</p>
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   );
 }

@@ -5,7 +5,7 @@ Unit tests for CV parsing, user notification preferences, and account soft-delet
 """
 
 import io
-from models import NotificationPreferences, User
+from models import ActivityEvent, NotificationPreferences, User
 
 
 def test_parse_cv_unauthenticated(client):
@@ -77,6 +77,15 @@ def test_get_and_update_notification_preferences(client, test_user, auth_headers
 
 def test_delete_user_account_soft_deletes_and_deactivates(client, test_user, auth_headers, db_session):
     """Verifies soft-deletion of account and subsequent 403 authorization lock."""
+    db_session.add(
+        ActivityEvent(
+            event_type="sign_in",
+            user_id=test_user.id,
+            actor_user_id=test_user.id,
+        )
+    )
+    db_session.commit()
+
     # 1. Delete account
     del_resp = client.delete("/api/v1/users/me", headers=auth_headers)
     assert del_resp.status_code == 200
@@ -85,6 +94,7 @@ def test_delete_user_account_soft_deletes_and_deactivates(client, test_user, aut
     # 2. Check user is marked inactive in database
     db_session.refresh(test_user)
     assert test_user.is_active is False
+    assert db_session.query(ActivityEvent).count() == 0
 
     # 3. Subsequent authenticated calls should fail with 403 Forbidden
     next_call = client.get("/api/v1/auth/me", headers=auth_headers)

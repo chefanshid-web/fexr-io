@@ -3,10 +3,19 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { api, DefaultCVDocument, MatchedJobVacancy, UserResponse } from "@/lib/api";
+import {
+  api,
+  ApplicationDetail,
+  DefaultCVDocument,
+  JobApplication,
+  ManagerUnlockResponse,
+  MatchedJobVacancy,
+  UserResponse,
+} from "@/lib/api";
 import ProfileView from "@/components/profile/ProfileView";
 
 const PENDING_APPLY_KEY = "flexir_pending_apply";
+const PENDING_MANAGER_KEY = "flexir_pending_manager";
 
 const readPendingApply = (): MatchedJobVacancy | null => {
   try {
@@ -29,6 +38,26 @@ const writePendingApply = (vacancy: MatchedJobVacancy | null) => {
   }
 };
 
+const readPendingManager = (): string | null => {
+  try {
+    return window.sessionStorage.getItem(PENDING_MANAGER_KEY);
+  } catch {
+    return null;
+  }
+};
+
+const writePendingManager = (applicationId: string | null) => {
+  try {
+    if (applicationId) {
+      window.sessionStorage.setItem(PENDING_MANAGER_KEY, applicationId);
+    } else {
+      window.sessionStorage.removeItem(PENDING_MANAGER_KEY);
+    }
+  } catch {
+    // Storage can be unavailable in private mode; the flow degrades gracefully.
+  }
+};
+
 export default function ProfileViewPage() {
   const router = useRouter();
 
@@ -36,6 +65,11 @@ export default function ProfileViewPage() {
   const [jobs, setJobs] = useState<MatchedJobVacancy[]>([]);
   const [jobsTotal, setJobsTotal] = useState(0);
   const [user, setUser] = useState<UserResponse | null>(null);
+  const [applications, setApplications] = useState<JobApplication[]>([]);
+  const [applicationDetails, setApplicationDetails] = useState<Record<string, ApplicationDetail>>({});
+  const [expandedApplicationId, setExpandedApplicationId] = useState<string | null>(null);
+  const [loadingApplicationId, setLoadingApplicationId] = useState<string | null>(null);
+  const [managerUnlocks, setManagerUnlocks] = useState<Record<string, ManagerUnlockResponse>>({});
 
   const [loading, setLoading] = useState(true);
   const [jobsLoading, setJobsLoading] = useState(true);
@@ -46,8 +80,9 @@ export default function ProfileViewPage() {
   const [downloading, setDownloading] = useState(false);
   const [generatingId, setGeneratingId] = useState<string | null>(null);
   const [showPayment, setShowPayment] = useState(false);
-  const [paymentMode, setPaymentMode] = useState<"cv" | "apply">("cv");
+  const [paymentMode, setPaymentMode] = useState<"cv" | "apply" | "manager">("cv");
   const [pendingApply, setPendingApply] = useState<MatchedJobVacancy | null>(null);
+  const [pendingManagerId, setPendingManagerId] = useState<string | null>(null);
 
   const returnHandled = useRef(false);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -101,6 +136,14 @@ export default function ProfileViewPage() {
     }
   }, []);
 
+  const loadApplications = useCallback(async () => {
+    try {
+      setApplications(await api.listApplications());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load your application history.");
+    }
+  }, []);
+
   useEffect(() => {
     if (!api.isAuthenticated()) {
       router.replace("/login?next=%2Fprofile");
@@ -108,13 +151,77 @@ export default function ProfileViewPage() {
     }
     let cancelled = false;
     (async () => {
-      await Promise.all([loadCv(), loadUser(), loadJobs()]);
+      await Promise.all([loadCv(), loadUser(), loadJobs(), loadApplications()]);
       if (!cancelled) setLoading(false);
     })();
     return () => {
       cancelled = true;
     };
-  }, [router, loadCv, loadUser, loadJobs]);
+  }, [router, loadCv, loadUser, loadJobs, loadApplications]);
+
+  const handleViewDocuments = useCallback(async (applicationId: string) => {
+    if (expandedApplicationId === applicationId) {
+      setExpandedApplicationId(null);
+      return;
+    }
+    setExpandedApplicationId(applicationId);
+    if (applicationDetails[applicationId]) return;
+
+    setLoadingApplicationId(applicationId);
+    try {
+      const detail = await api.getApplicationDetail(applicationId);
+      setApplicationDetails((previous) => ({ ...previous, [applicationId]: detail }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load application documents.");
+    } finally {
+      setLoadingApplicationId(null);
+    }
+  }, [applicationDetails, expandedApplicationId]);
+
+  const handleUnlockManager = useCallback(async (applicationId: string) => {
+    setError("");
+    try {
+      const result = await api.unlockLineManager(applicationId);
+      setManagerUnlocks((previous) => ({ ...previous, [applicationId]: result }));
+      await loadApplications();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Could not unlock hiring manager details.";
+      if (/insufficient credits|payment required|credit.*required/i.test(message)) {
+        setPendingManagerId(applicationId);
+        setPaymentMode("manager");
+        setShowPayment(true);
+      } else {
+        setError(message);
+      }
+    }
+  }, [loadApplications]);
+
+  const completeManagerUnlock = useCallback(
+    async (applicationId: string, attempts = 8) => {
+      for (let attempt = 0; attempt < attempts; attempt += 1) {
+        try {
+          const result = await api.unlockLineManager(applicationId);
+          setManagerUnlocks((previous) => ({ ...previous, [applicationId]: result }));
+          setPendingManagerId(null);
+          await loadApplications();
+          flashToast("Hiring manager contact unlocked. Review the draft and send it yourself.");
+          return true;
+        } catch (err) {
+          const message = err instanceof Error ? err.message : "Could not unlock manager details.";
+          if (!/insufficient credits|payment required|credit.*required/i.test(message)) {
+            setError(message);
+            return false;
+          }
+          if (attempt + 1 < attempts) {
+            await new Promise((resolve) => setTimeout(resolve, 1500));
+          }
+        }
+      }
+      flashToast("Payment is processing. Try the manager unlock again in a minute.");
+      return false;
+    },
+    [flashToast, loadApplications]
+  );
 
   // ---------------------------------------------------------------- generate
 
@@ -190,17 +297,41 @@ export default function ProfileViewPage() {
         return;
       }
 
+      const managerApplicationId = readPendingManager();
+      if (managerApplicationId) {
+        writePendingManager(null);
+        setPendingManagerId(managerApplicationId);
+        await completeManagerUnlock(managerApplicationId);
+        return;
+      }
+
       const unlocked = await confirmCvUnlock();
       if (unlocked) {
-        flashToast("CV download unlocked. You can download it any time.");
-        await api.downloadDefaultCv().catch(() => null);
+        await emailAndDownloadCv();
       } else {
         flashToast("Payment is still processing. Refresh in a minute to download your CV.");
       }
     })();
-    // generateFor is stable via useCallback.
+    // The payment return is handled once after the profile loads.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading]);
+
+  const emailAndDownloadCv = useCallback(async () => {
+    let deliveryMessage = "Your CV download has started.";
+    try {
+      const result = await api.emailDefaultCv();
+      deliveryMessage = `${result.message} Your download has started.`;
+    } catch (err) {
+      deliveryMessage = `Download started, but email delivery failed: ${
+        err instanceof Error ? err.message : "please try again later."
+      }`;
+    }
+    await api.downloadDefaultCv().catch((err) => {
+      setError(err instanceof Error ? err.message : "Could not download your CV.");
+      return null;
+    });
+    flashToast(deliveryMessage);
+  }, [flashToast]);
 
   // ---------------------------------------------------------------- actions
 
@@ -214,7 +345,16 @@ export default function ProfileViewPage() {
         setShowPayment(true);
         return;
       }
-      flashToast("Your CV download has started.");
+      let deliveryMessage = "Your CV download has started.";
+      try {
+        const emailResult = await api.emailDefaultCv();
+        deliveryMessage = `${emailResult.message} Your download has started.`;
+      } catch (err) {
+        deliveryMessage = `Download started, but email delivery failed: ${
+          err instanceof Error ? err.message : "please try again later."
+        }`;
+      }
+      flashToast(deliveryMessage);
     } catch (err) {
       setError(err instanceof Error ? err.message : "We could not prepare your CV download.");
     } finally {
@@ -244,13 +384,19 @@ export default function ProfileViewPage() {
     if (paymentMode === "cv") {
       const unlocked = await confirmCvUnlock(4);
       if (unlocked) {
-        flashToast("CV download unlocked.");
-        await api.downloadDefaultCv().catch(() => null);
+        await emailAndDownloadCv();
       }
       return;
     }
 
     await loadUser();
+    if (paymentMode === "manager" && pendingManagerId) {
+      const applicationId = pendingManagerId;
+      setPendingManagerId(null);
+      writePendingManager(null);
+      await completeManagerUnlock(applicationId, 4);
+      return;
+    }
     if (pendingApply) {
       const job = pendingApply;
       setPendingApply(null);
@@ -261,11 +407,14 @@ export default function ProfileViewPage() {
   const handleClosePayment = () => {
     setShowPayment(false);
     setPendingApply(null);
+    setPendingManagerId(null);
     writePendingApply(null);
+    writePendingManager(null);
   };
 
   const handlePaymentStart = () => {
     if (paymentMode === "apply") writePendingApply(pendingApply);
+    if (paymentMode === "manager") writePendingManager(pendingManagerId);
   };
 
   return (
@@ -274,6 +423,11 @@ export default function ProfileViewPage() {
       jobs={jobs}
       jobsTotal={jobsTotal}
       user={user}
+      applications={applications}
+      applicationDetails={applicationDetails}
+      expandedApplicationId={expandedApplicationId}
+      loadingApplicationId={loadingApplicationId}
+      managerUnlocks={managerUnlocks}
       loading={loading}
       jobsLoading={jobsLoading}
       profileMissing={profileMissing}
@@ -286,6 +440,8 @@ export default function ProfileViewPage() {
       onDismissError={() => setError("")}
       onDownload={handleDownload}
       onApply={handleApply}
+      onViewDocuments={handleViewDocuments}
+      onUnlockManager={handleUnlockManager}
       onClosePayment={handleClosePayment}
       onPaymentSuccess={handlePaymentSuccess}
       onPaymentStart={handlePaymentStart}

@@ -706,6 +706,42 @@ def send_package_email(
     return True
 
 
+def send_pdf_attachment_email(email: str, filename: str, pdf_bytes: bytes) -> bool:
+    """Delivers one purchased PDF through a configured transactional email provider."""
+    subject = "Your FLEXIR.AI CV PDF"
+    html_content = (
+        "<p>Your requested CV PDF is attached.</p>"
+        "<p>FLEXIR.AI Career Vault</p>"
+    )
+    attachments = [{"filename": filename, "content": list(pdf_bytes)}]
+
+    if is_resend_configured():
+        try:
+            resend.api_key = settings.RESEND_API_KEY.strip()
+            resend.Emails.send(
+                {
+                    "from": _resend_from_address(),
+                    "to": [email],
+                    "subject": subject,
+                    "html": html_content,
+                    "attachments": attachments,
+                }
+            )
+            logger.info("CV PDF email sent via Resend.")
+            return True
+        except Exception as exc:
+            logger.error("CV PDF email delivery via Resend failed: %s", exc)
+
+    if is_smtp_configured():
+        return send_smtp_email(
+            to_email=email,
+            subject=subject,
+            html_content=html_content,
+            attachments=attachments,
+        )
+    return False
+
+
 def send_proxy_application_bundle(
     email: str,
     application_id: str,

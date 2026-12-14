@@ -49,6 +49,7 @@ from services.auth_service import (
     verify_password,
 )
 from services.email_service import send_otp_email
+from services.activity_service import record_activity_event
 
 logger = logging.getLogger(__name__)
 
@@ -163,6 +164,7 @@ def _authenticate_password_user(normalized_email: str, password: str, db: Sessio
     if is_admin_target:
         return _dispatch_admin_login_otp(user, db)
 
+    record_activity_event(db, "sign_in", user_id=user.id)
     return _issue_token_response(user, db)
 
 
@@ -208,6 +210,7 @@ def register(user_in: UserCreate, db: Session = Depends(get_db)) -> TokenRespons
     db.add(new_user)
     db.commit()
     db.refresh(new_user)
+    record_activity_event(db, "sign_up", user_id=new_user.id)
     attach_referrer_if_valid(db, new_user, getattr(user_in, "referral_code", None))
 
     # 2. Grant 1 welcome credit via ledger service (updates user.credits to 1)
@@ -477,13 +480,11 @@ def verify_otp(
 
     # Find or provision user
     admin_target = getattr(settings, "ADMIN_EMAIL", "chefanshid@gmail.com").lower()
-    is_admin_user = bool(
-        normalized_email == admin_target
-        or normalized_email.startswith("admin")
-    )
+    is_admin_user = normalized_email == admin_target
     user_role = "admin" if is_admin_user else "user"
 
     user = db.query(User).filter(func.lower(User.email) == func.lower(normalized_email)).first()
+    is_new_user = user is None
     if not user:
         user = User(
             email=normalized_email,
@@ -526,6 +527,11 @@ def verify_otp(
         )
 
     user = guarantee_superuser_if_admin_email(user, db)
+    record_activity_event(
+        db,
+        "sign_up" if is_new_user else "sign_in",
+        user_id=user.id,
+    )
     token = create_access_token(subject=str(user.id))
     refresh_tok = create_refresh_token(db=db, user_id=user.id)
     return TokenResponse(

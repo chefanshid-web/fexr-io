@@ -461,6 +461,28 @@ export interface AdminUserItem {
   flashedGreen?: boolean;
 }
 
+export interface AdminActivityEvent {
+  id: string;
+  event_type: string;
+  user_id?: string | null;
+  user_email?: string | null;
+  actor_user_id?: string | null;
+  actor_email?: string | null;
+  page_path?: string | null;
+  country?: string | null;
+  city?: string | null;
+  created_at: string;
+  expires_at?: string | null;
+}
+
+export interface AdminCandidateProfile {
+  id: string;
+  email: string;
+  created_at: string;
+  profile: ProfileResponse | null;
+  applications: ApplicationDetail[];
+}
+
 export interface AdminUserUpdatePayload {
   credits_to_add?: number;
   is_admin?: boolean;
@@ -517,6 +539,7 @@ export interface AuthResponse {
   is_admin?: boolean;
   is_super_admin?: boolean;
   role?: string;
+  is_new_user?: boolean;
   requires_otp?: boolean;
   email?: string;
   message?: string;
@@ -1098,6 +1121,13 @@ class ApiClient {
     return this.request<UserResponse>("/auth/me");
   }
 
+  async recordPageView(pagePath: string): Promise<void> {
+    await this.request("/analytics/page-view", {
+      method: "POST",
+      body: JSON.stringify({ page_path: pagePath }),
+    });
+  }
+
   async getIntakeQuestions(): Promise<QuestionItem[]> {
     return this.request<QuestionItem[]>("/intake/questions");
   }
@@ -1257,6 +1287,14 @@ class ApiClient {
 
   async adminGetUsers(): Promise<AdminUserItem[]> {
     return this.request<AdminUserItem[]>("/admin/users");
+  }
+
+  async adminGetActivity(limit = 200): Promise<AdminActivityEvent[]> {
+    return this.request<AdminActivityEvent[]>(`/admin/activity?limit=${limit}`);
+  }
+
+  async adminGetCandidateProfile(userId: string): Promise<AdminCandidateProfile> {
+    return this.request<AdminCandidateProfile>(`/admin/users/${userId}/profile`);
   }
 
   async adminUpdateUser(
@@ -1657,6 +1695,12 @@ async startVoiceSimulator(payload: {
   /** GET /profile/me/cv — free read-only default CV composed from the profile. */
   async getDefaultCv(): Promise<DefaultCVDocument> {
     return this.request<DefaultCVDocument>("/profile/me/cv");
+  }
+
+  async emailDefaultCv(): Promise<{ status: string; message: string }> {
+    return this.request<{ status: string; message: string }>("/profile/me/cv/email", {
+      method: "POST",
+    });
   }
 
   /**

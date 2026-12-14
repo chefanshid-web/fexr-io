@@ -63,6 +63,7 @@ class TokenResponse(BaseModel):
     is_admin: bool = False
     is_super_admin: bool = False
     role: str = "user"
+    is_new_user: bool = False
     requires_otp: bool = False
     email: Optional[EmailStr] = None
     message: Optional[str] = None
@@ -457,6 +458,46 @@ class ApplicationStatusUpdateRequest(BaseModel):
 class ApplicationDetailResponse(JobApplicationResponse):
     """Full detail view including current generated assets."""
     assets: List[PreparedAssetResponse] = []
+
+
+class PageVisitRequest(BaseModel):
+    page_path: str = Field(..., min_length=1, max_length=512)
+
+    @field_validator("page_path")
+    @classmethod
+    def validate_page_path(cls, value: str) -> str:
+        cleaned = value.strip()
+        if (
+            not cleaned.startswith("/")
+            or cleaned.startswith("//")
+            or "?" in cleaned
+            or "#" in cleaned
+            or any(ord(char) < 32 for char in cleaned)
+        ):
+            raise ValueError("page_path must be a same-site path without query or fragment")
+        return cleaned
+
+
+class AdminActivityEventResponse(BaseModel):
+    id: uuid.UUID
+    event_type: str
+    user_id: Optional[uuid.UUID] = None
+    user_email: Optional[EmailStr] = None
+    actor_user_id: Optional[uuid.UUID] = None
+    actor_email: Optional[EmailStr] = None
+    page_path: Optional[str] = None
+    country: Optional[str] = None
+    city: Optional[str] = None
+    created_at: datetime
+    expires_at: Optional[datetime] = None
+
+
+class AdminCandidateProfileResponse(BaseModel):
+    id: uuid.UUID
+    email: EmailStr
+    created_at: datetime
+    profile: Optional[ProfileResponse] = None
+    applications: List[ApplicationDetailResponse] = Field(default_factory=list)
 
 
 class ManagerPreviewResponse(BaseModel):

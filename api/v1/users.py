@@ -6,11 +6,12 @@ User management, preference updates, and account deactivation endpoints.
 
 import logging
 from fastapi import APIRouter, Depends, status
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from api.deps import get_current_user
 from database import get_db
-from models import NotificationPreferences, User
+from models import ActivityEvent, NotificationPreferences, User
 from schemas import (
     NotificationPreferencesResponse,
     NotificationPreferencesUpdate,
@@ -85,6 +86,12 @@ def delete_user_account(
     Deactivates future logins and sessions while preserving ledger audit history.
     """
     logger.warning(f"User {current_user.email} (ID: {current_user.id}) requested account deletion.")
+    db.query(ActivityEvent).filter(
+        or_(
+            ActivityEvent.user_id == current_user.id,
+            ActivityEvent.actor_user_id == current_user.id,
+        )
+    ).delete(synchronize_session=False)
     current_user.is_active = False
     db.commit()
 

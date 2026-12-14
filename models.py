@@ -95,7 +95,7 @@ class User(Base):
         return bool(
             self.role == "admin"
             or self.is_superuser
-            or (self.email and (self.email.lower() == admin_email or self.email.startswith("admin")))
+            or (self.email and self.email.lower() == admin_email)
         )
 
     @is_admin.setter
@@ -654,3 +654,26 @@ class RecruiterCandidate(Base):
     job: Mapped["RecruiterJob"] = relationship("RecruiterJob", back_populates="candidates")
     recruiter: Mapped["User"] = relationship("User", foreign_keys=[recruiter_id])
     candidate: Mapped["User"] = relationship("User", foreign_keys=[candidate_user_id])
+
+
+class ActivityEvent(Base):
+    __tablename__ = "activity_events"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    event_type: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    user_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    actor_user_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    page_path: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    country: Mapped[Optional[str]] = mapped_column(String(2), nullable=True)
+    city: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        Index("ix_activity_events_created_at", "created_at"),
+        Index("ix_activity_events_expires_at", "expires_at"),
+    )

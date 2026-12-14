@@ -3,20 +3,42 @@
 import Link from "next/link";
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
+import { api } from "@/lib/api";
 
 export default function HomePage() {
   const router = useRouter();
 
   useEffect(() => {
-    const token =
-      typeof window !== "undefined"
-        ? localStorage.getItem("flexir_token") || localStorage.getItem("fexr_token") || localStorage.getItem("token")
-        : null;
-    if (token) {
-      router.replace("/dashboard");
-    } else {
+    if (!api.isAuthenticated()) {
       router.replace("/match");
+      return;
     }
+
+    let active = true;
+    void (async () => {
+      try {
+        const user = await api.getMe();
+        if (!active) return;
+        if (user.is_admin || user.is_super_admin || user.role === "admin") {
+          router.replace("/admin");
+          return;
+        }
+        const profile = await api.getProfile().catch(() => null);
+        if (active) {
+          router.replace(
+            profile?.completion_percentage
+              ? "/profile"
+              : "/onboarding"
+          );
+        }
+      } catch {
+        if (active) router.replace("/match");
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
   }, [router]);
 
   return (

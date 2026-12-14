@@ -99,7 +99,7 @@ export default function SupportModal({
               rows={4}
               value={message}
               onChange={(e) => setMessage(e.target.value)}
-              placeholder="Describe the issue in detail. If this is a line manager dispute, our admin team will review and refund your $1 credit upon verification."
+              placeholder="Describe the issue in detail. If this is a line manager dispute, our admin team will review and refund your credit upon verification."
               required
               className="w-full px-3.5 py-2.5 border border-gray-300 rounded-xl text-xs focus:ring-2 focus:ring-blue-600 outline-none resize-none font-sans transition-all"
             />

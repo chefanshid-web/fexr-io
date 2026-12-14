@@ -12,7 +12,7 @@ import uuid
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from fastapi import Body
 from sqlalchemy import func
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, aliased, selectinload
 
 from api.deps import get_current_admin_user, get_super_admin_user, guarantee_superuser_if_admin_email
 from bots.hunter_bot import search_jobs, search_jobs_for_user
@@ -20,8 +20,10 @@ from bots.network_bot import find_line_manager
 from bots.questionnaire_bot import QuestionnaireBot
 from database import get_db
 from enums import PlanType
-from models import SupportTicket, User, UserReview
+from models import ActivityEvent, JobApplication, SupportTicket, User, UserReview
 from schemas import (
+    AdminActivityEventResponse,
+    AdminCandidateProfileResponse,
     AdminFeatureReviewRequest,
     AdminProxyGenerateRequest,
     AdminProxyParseResponse,
@@ -36,13 +38,59 @@ from schemas import (
     HunterJobItem,
     SupportTicketResponse,
     UserReviewResponse,
+    ApplicationDetailResponse,
+    ProfileResponse,
 )
 from services import credit_service
+from services.activity_service import (
+    purge_expired_anonymous_page_views,
+    record_activity_event,
+)
 from services.hierarchy_service import get_department_hierarchy_map, get_target_manager_titles
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/admin", tags=["Admin Intelligence & Deep Research"])
+
+
+@router.get("/activity", response_model=List[AdminActivityEventResponse])
+def admin_get_activity(
+    limit: int = Query(default=100, ge=1, le=500),
+    admin_user: User = Depends(get_current_admin_user),
+    db: Session = Depends(get_db),
+) -> List[AdminActivityEventResponse]:
+    """Returns recent account and page activity without raw IP addresses."""
+    purge_expired_anonymous_page_views(db)
+    db.commit()
+    actor = aliased(User)
+    rows = (
+        db.query(ActivityEvent, User.email, actor.email)
+        .outerjoin(User, ActivityEvent.user_id == User.id)
+        .outerjoin(actor, ActivityEvent.actor_user_id == actor.id)
+        .filter(
+            (ActivityEvent.expires_at.is_(None))
+            | (ActivityEvent.expires_at > func.now())
+        )
+        .order_by(ActivityEvent.created_at.desc())
+        .limit(limit)
+        .all()
+    )
+    return [
+        AdminActivityEventResponse(
+            id=event.id,
+            event_type=event.event_type,
+            user_id=event.user_id,
+            user_email=user_email,
+            actor_user_id=event.actor_user_id,
+            actor_email=actor_email,
+            page_path=event.page_path,
+            country=event.country,
+            city=event.city,
+            created_at=event.created_at,
+            expires_at=event.expires_at,
+        )
+        for event, user_email, actor_email in rows
+    ]
 
 
 @router.get("/users", response_model=List[AdminUserItem])
@@ -56,6 +104,53 @@ def admin_get_users(
     """
     users = db.query(User).order_by(User.created_at.desc()).all()
     return users
+
+
+@router.get(
+    "/users/{user_id}/profile",
+    response_model=AdminCandidateProfileResponse,
+)
+def admin_get_candidate_profile(
+    user_id: uuid.UUID,
+    admin_user: User = Depends(get_current_admin_user),
+    db: Session = Depends(get_db),
+) -> AdminCandidateProfileResponse:
+    """Reads one candidate's private career data; this endpoint never impersonates them."""
+    target_user = (
+        db.query(User)
+        .options(
+            selectinload(User.profile),
+            selectinload(User.job_applications).selectinload(JobApplication.job_posting),
+            selectinload(User.job_applications).selectinload(JobApplication.assets),
+        )
+        .filter(User.id == user_id)
+        .first()
+    )
+    if not target_user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+
+    record_activity_event(
+        db,
+        "admin_profile_view",
+        user_id=target_user.id,
+        actor_user_id=admin_user.id,
+    )
+    db.commit()
+
+    return AdminCandidateProfileResponse(
+        id=target_user.id,
+        email=target_user.email,
+        created_at=target_user.created_at,
+        profile=(
+            ProfileResponse.model_validate(target_user.profile)
+            if target_user.profile
+            else None
+        ),
+        applications=[
+            ApplicationDetailResponse.model_validate(application)
+            for application in target_user.job_applications
+        ],
+    )
 
 
 @router.patch("/users/{user_id}", response_model=AdminUserItem)

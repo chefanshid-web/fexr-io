@@ -3,7 +3,10 @@
 import Link from "next/link";
 import { useId, type ReactNode } from "react";
 import {
+  ApplicationDetail,
   DefaultCVDocument,
+  JobApplication,
+  ManagerUnlockResponse,
   MatchedJobVacancy,
   UserResponse,
 } from "@/lib/api";
@@ -46,6 +49,11 @@ export interface ProfileViewProps {
   jobs: MatchedJobVacancy[];
   jobsTotal: number;
   user: UserResponse | null;
+  applications: JobApplication[];
+  applicationDetails: Record<string, ApplicationDetail>;
+  expandedApplicationId: string | null;
+  loadingApplicationId: string | null;
+  managerUnlocks: Record<string, ManagerUnlockResponse>;
   loading: boolean;
   jobsLoading: boolean;
   profileMissing: boolean;
@@ -54,10 +62,12 @@ export interface ProfileViewProps {
   downloading: boolean;
   generatingId: string | null;
   showPayment: boolean;
-  paymentMode: "cv" | "apply";
+  paymentMode: "cv" | "apply" | "manager";
   onDismissError: () => void;
   onDownload: () => void;
   onApply: (vacancy: MatchedJobVacancy) => void;
+  onViewDocuments: (applicationId: string) => void;
+  onUnlockManager: (applicationId: string) => void;
   onClosePayment: () => void;
   onPaymentSuccess: () => void;
   onPaymentStart: () => void;
@@ -68,6 +78,11 @@ export default function ProfileView({
   jobs,
   jobsTotal,
   user,
+  applications,
+  applicationDetails,
+  expandedApplicationId,
+  loadingApplicationId,
+  managerUnlocks,
   loading,
   jobsLoading,
   profileMissing,
@@ -80,6 +95,8 @@ export default function ProfileView({
   onDismissError,
   onDownload,
   onApply,
+  onViewDocuments,
+  onUnlockManager,
   onClosePayment,
   onPaymentSuccess,
   onPaymentStart,
@@ -547,6 +564,114 @@ export default function ProfileView({
                 </p>
               )}
             </section>
+
+            <section className="mt-12" aria-label="Your generated application packs">
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-cyan-300/90">
+                  Private document library
+                </p>
+                <h2 className="mt-1.5 text-2xl font-extrabold text-mist-100 sm:text-3xl">
+                  Your application packs
+                </h2>
+                <p className="mt-1 text-sm text-mist-500">
+                  Review your generated documents and unlock hiring-manager details when you are ready.
+                </p>
+              </div>
+
+              {applications.length === 0 ? (
+                <div className="glass mt-5 rounded-2xl p-6 text-sm text-mist-300">
+                  Your generated CVs, cover letters, and interview packs will appear here.
+                </div>
+              ) : (
+                <div className="mt-5 space-y-3">
+                  {applications.map((application) => {
+                    const title = application.job_posting?.job_title || "Application pack";
+                    const company = application.job_posting?.company_name || "Employer";
+                    const manager = managerUnlocks[application.id];
+                    const details = applicationDetails[application.id];
+                    return (
+                      <article key={application.id} className="glass rounded-2xl p-4 sm:p-5">
+                        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                          <div>
+                            <h3 className="font-bold text-mist-100">{title}</h3>
+                            <p className="mt-1 text-xs text-mist-400">
+                              {company} · {application.status.replace(/_/g, " ")} ·{" "}
+                              {new Date(application.created_at).toLocaleDateString()}
+                            </p>
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              onClick={() => onViewDocuments(application.id)}
+                              className="aurora-ghost text-xs"
+                            >
+                              {loadingApplicationId === application.id
+                                ? "Loading documents…"
+                                : expandedApplicationId === application.id
+                                  ? "Hide documents"
+                                  : "Preview documents"}
+                            </button>
+                            {manager?.email ? (
+                              <a
+                                className="aurora-cta text-xs"
+                                href={`mailto:${encodeURIComponent(manager.email)}?subject=${encodeURIComponent(`Application for ${title} at ${company}`)}&body=${encodeURIComponent(manager.drafted_message)}`}
+                              >
+                                Open email draft
+                              </a>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => onUnlockManager(application.id)}
+                                className="aurora-ghost text-xs"
+                              >
+                                {application.has_unlocked_manager ? "Load manager draft" : "Unlock manager · 10 AED"}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {manager && (
+                          <div className="mt-3 rounded-xl border border-emerald-400/20 bg-emerald-400/5 p-3 text-xs text-mist-200">
+                            <strong>{manager.name}</strong> · {manager.title} · {manager.email}
+                            <p className="mt-1 text-mist-400">
+                              The email opens as a draft. Review and send it yourself.
+                            </p>
+                          </div>
+                        )}
+
+                        {expandedApplicationId === application.id && (
+                          <div className="mt-4 border-t border-white/10 pt-4">
+                            {!details ? (
+                              <p className="text-xs text-mist-400">Loading read-only document previews…</p>
+                            ) : details.assets.length === 0 ? (
+                              <p className="text-xs text-mist-400">No generated documents are available yet.</p>
+                            ) : (
+                              <div className="space-y-2">
+                                {details.assets.map((asset) => {
+                                  const content =
+                                    asset.content_text ||
+                                    (asset.content_json ? JSON.stringify(asset.content_json, null, 2) : "");
+                                  return (
+                                    <details key={`${asset.asset_type}-${asset.version}`} className="rounded-xl border border-white/10 bg-black/10">
+                                      <summary className="cursor-pointer px-3 py-2 text-xs font-semibold text-cyan-200">
+                                        {asset.asset_type.replace(/_/g, " ")} · version {asset.version}
+                                      </summary>
+                                      <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words border-t border-white/10 p-3 text-[11px] leading-relaxed text-mist-300">
+                                        {content || "No text preview available for this document."}
+                                      </pre>
+                                    </details>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
           </>
         )}
       </div>
@@ -567,9 +692,29 @@ export default function ProfileView({
       <PaymentModal
         isOpen={showPayment}
         onClose={onClosePayment}
-        defaultTier={paymentMode === "cv" ? CV_DOWNLOAD_TIER : "tier_single_unlock_10"}
-        allowedTiers={paymentMode === "cv" ? [CV_DOWNLOAD_TIER] : null}
-        title={paymentMode === "cv" ? "Unlock CV Download" : "Unlock Your Application Package"}
+        defaultTier={
+          paymentMode === "cv"
+            ? CV_DOWNLOAD_TIER
+            : paymentMode === "manager"
+              ? "tier_contact_1"
+              : "tier_single_unlock_10"
+        }
+        allowedTiers={
+          paymentMode === "cv"
+            ? [CV_DOWNLOAD_TIER]
+            : paymentMode === "manager"
+              ? ["tier_contact_1"]
+              : null
+        }
+        applicationId={null}
+        addManager={paymentMode === "manager"}
+        title={
+          paymentMode === "cv"
+            ? "Unlock CV Download"
+            : paymentMode === "manager"
+              ? "Unlock Hiring Manager Contact"
+              : "Unlock Your Application Package"
+        }
         returnPath="/profile"
         onSuccess={onPaymentSuccess}
         onPaymentStart={onPaymentStart}

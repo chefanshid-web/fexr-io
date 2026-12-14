@@ -81,3 +81,9 @@ Thumbs.db
 *.swp
 *.swo
 .neon
+
+# Local agent instructions, configuration, and investigation journals
+GEMINI.md
+**/GEMINI.md
+.roo/
+investigation.cany/

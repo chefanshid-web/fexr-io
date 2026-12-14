@@ -48,8 +48,9 @@ export default function PrivacyPage() {
           </p>
           <ul className="list-disc pl-5 space-y-1.5 text-sm text-slate-300">
             <li>Account identity (Gmail address for OTP or Google OAuth sign-in) and notification preferences.</li>
-            <li>Candidate career data you voluntarily submit: uploaded resumes (PDF/DOCX/TXT), LinkedIn profile URLs, skills, target role, location, and optional cover-letter headshot photo.</li>
+            <li>Candidate career data you voluntarily submit: resume content parsed into your profile, LinkedIn profile URLs, skills, target role, location, and optional profile photo. The uploaded resume file itself is not retained.</li>
             <li>Application workflow records, interview simulation transcripts, and support dispute tickets.</li>
+            <li>Signup, sign-in, and page-visit events used for account operations and product measurement.</li>
           </ul>
         </section>
 
@@ -65,6 +66,15 @@ export default function PrivacyPage() {
             <li>
               <strong>No Data Selling:</strong> We never sell or rent candidate resumes, contact details, or personal profiles to third-party advertisers or data brokers.
             </li>
+            <li>
+              <strong>Activity Measurement:</strong> We record successful signup/sign-in events and page paths. Anonymous page-view records expire after 90 days; account-linked activity is retained until you request account deletion. We do not store raw IP addresses or persistent anonymous visitor identifiers. Location is recorded only when available from a trusted coarse-location source; otherwise it is shown as unknown.
+            </li>
+            <li>
+              <strong>Advertising Measurement:</strong> Reddit Pixel may receive PageVisit, SignUp, and Lead events to measure Reddit Ads. These events do not include your resume, profile fields, or photo.
+            </li>
+            <li>
+              <strong>Administrator Access:</strong> Authorized administrators may view candidate profiles and generated application documents for support and platform operations. Access is read-only, does not impersonate the candidate, and each profile view is recorded in the activity ledger.
+            </li>
           </ul>
         </section>
 
@@ -78,7 +88,7 @@ export default function PrivacyPage() {
         <section className="space-y-3 bg-slate-900/70 border border-slate-800 rounded-2xl p-6">
           <h2 className="text-lg font-bold text-white">4. Your Rights Under UAE PDPL &amp; GCC Standards</h2>
           <p className="text-sm text-slate-300 leading-relaxed">
-            You may access, update, or permanently deactivate and delete your account data at any time. To request data export or deletion, use the{" "}
+            You may access or update your profile, and request account deactivation and deletion of linked activity records at any time. To request data export or deletion, use the{" "}
             <Link href="/settings" className="text-emerald-400 hover:underline">
               Account Settings
             </Link>{" "}
