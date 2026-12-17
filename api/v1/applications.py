@@ -66,6 +66,7 @@ from schemas import (
     SimulationReplyResponse,
 )
 from services import credit_service
+from services.activity_service import record_activity_event
 from services.email_service import EmailService
 from services.pdf_service import generate_asset_pdf
 from services.docx_service import generate_cover_letter_docx, generate_cv_docx
@@ -420,7 +421,7 @@ def run_linkedin_automated_pipeline(
     dispatch_res = {
         "sent": False,
         "provider": "user_gmail_handoff",
-        "note": "Send from your personal Gmail using the Open in Gmail handoff to protect platform SMTP reputation.",
+        "note": "Send from your personal Gmail using the Review & Send in Gmail handoff to protect platform SMTP reputation.",
     }
     if payload.send_outreach and show_full_contact and mgr.get("email"):
         dispatch_res = email_service.send_outreach_email(
@@ -728,6 +729,12 @@ def generate_discovery_application(
     elif is_first_free:
         current_user.free_unlocks_used = 1
         is_free_unlock = True
+        record_activity_event(
+            db,
+            "first_pack_generated",
+            user_id=current_user.id,
+            page_path="/dashboard",
+        )
     elif not has_sub:
         credit_service.deduct_vacancy_credits(
             db=db,
@@ -1010,6 +1017,7 @@ def find_application_manager(
             "linkedin_search_url": manager_info.get("linkedin_search_url"),
             "email": manager_info.get("email", ""),
             "mx_valid": manager_info.get("mx_valid"),
+            "mx_status_label": manager_info.get("mx_status_label"),
             "email_pattern": manager_info.get("email_pattern"),
             "verification_status": manager_info.get("verification_status"),
             "is_fallback": is_fallback,
@@ -1323,6 +1331,7 @@ def unlock_line_manager_endpoint(
         linkedin_search_url=manager.get("linkedin_search_url"),
         email=manager.get("email", ""),
         mx_valid=manager.get("mx_valid"),
+        mx_status_label=manager.get("mx_status_label"),
         email_pattern=manager.get("email_pattern"),
         verification_status=manager.get("verification_status"),
         drafted_message=drafted_message,
@@ -1457,6 +1466,12 @@ def unlock_application_bundle(
                     message="First application bundle unlocked for free! Checkout created for UAE Line Manager add-on.",
                 )
 
+        record_activity_event(
+            db,
+            "first_pack_generated",
+            user_id=current_user.id,
+            page_path="/dashboard",
+        )
         db.commit()
         db.refresh(application)
         db.refresh(current_user)
@@ -1755,6 +1770,13 @@ def download_asset_pdf_endpoint(
     clean_role = "".join(c if c.isalnum() else "_" for c in job_title).strip("_")
     clean_company = "".join(c if c.isalnum() else "_" for c in company_name).strip("_")
     filename = f"{candidate_name.replace(' ', '_')}_{asset_type_clean}_{clean_role}_{clean_company}.pdf"
+    record_activity_event(
+        db,
+        "pack_downloaded",
+        user_id=current_user.id,
+        page_path=f"/applications/{application.id}",
+    )
+    db.commit()
 
     return Response(
         content=pdf_bytes,
@@ -1846,6 +1868,13 @@ def download_asset_docx_endpoint(
     clean_role = "".join(c if c.isalnum() else "_" for c in job_title).strip("_")
     clean_company = "".join(c if c.isalnum() else "_" for c in company_name).strip("_")
     filename = f"{candidate_name.replace(' ', '_')}_{asset_type_clean}_{clean_role}_{clean_company}.docx"
+    record_activity_event(
+        db,
+        "pack_downloaded",
+        user_id=current_user.id,
+        page_path=f"/applications/{application.id}",
+    )
+    db.commit()
     return Response(
         content=docx_bytes,
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",

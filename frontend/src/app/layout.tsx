@@ -1,14 +1,38 @@
 import "./globals.css";
 import Script from "next/script";
+import { Instrument_Serif, JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
 import GoogleAuthProvider from "@/components/GoogleAuthProvider";
 import GlobalUXWidgets from "@/components/GlobalUXWidgets";
 import PageViewTracker from "@/components/PageViewTracker";
+import { MotionSystemProvider } from "@/components/motion/MotionSystem";
 import { REDDIT_PIXEL_ID } from "@/lib/redditPixel";
 
+const plusJakartaSans = Plus_Jakarta_Sans({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700", "800"],
+  variable: "--font-sans",
+  display: "swap",
+});
+
+const instrumentSerif = Instrument_Serif({
+  subsets: ["latin"],
+  weight: ["400"],
+  style: ["normal", "italic"],
+  variable: "--font-display",
+  display: "swap",
+});
+
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-mono",
+  display: "swap",
+});
+
 export const metadata = {
-  title: "FLEXIR.AI - AI Career Co-Pilot for GCC Candidates",
+  title: "FLEXIR.AI — GCC Career Intelligence & Direct Outreach Workbench",
   description:
-    "ATS optimization, hiring manager intelligence, and tough interview simulation for the GCC market.",
+    "Candidate-controlled ATS alignment, hiring manager identification, and structured interview preparation for the UAE and GCC.",
   manifest: "/manifest.json",
   icons: {
     icon: [
@@ -24,7 +48,7 @@ export const viewport = {
   width: "device-width",
   initialScale: 1,
   maximumScale: 5,
-  themeColor: "#0B1120",
+  themeColor: "#0c1118",
 };
 
 export default function RootLayout({
@@ -33,17 +57,11 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" className="overflow-x-hidden max-w-full">
-      <head>
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
-        {/* eslint-disable-next-line @next/next/no-page-custom-font -- the App Router root layout applies to every route */}
-        <link
-          href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Newsreader:opsz,wght@6..72,400;6..72,500;6..72,600&family=Sora:wght@400;500;600;700;800&display=swap"
-          rel="stylesheet"
-        />
-      </head>
-      <body className="bg-gray-50 min-h-screen text-gray-900 antialiased font-sans overflow-x-hidden max-w-full">
+    <html
+      lang="en"
+      className={`${plusJakartaSans.variable} ${instrumentSerif.variable} ${jetbrainsMono.variable} overflow-x-clip max-w-full`}
+    >
+      <body className="min-h-screen bg-[var(--surface-base)] text-[var(--ink-primary)] antialiased font-sans overflow-x-clip max-w-full">
         <Script
           id="reddit-pixel"
           strategy="afterInteractive"
@@ -66,9 +84,11 @@ export default function RootLayout({
           }}
         />
         <GoogleAuthProvider>
-          <PageViewTracker />
-          {children}
-          <GlobalUXWidgets />
+          <MotionSystemProvider>
+            <PageViewTracker />
+            {children}
+            <GlobalUXWidgets />
+          </MotionSystemProvider>
         </GoogleAuthProvider>
       </body>
     </html>

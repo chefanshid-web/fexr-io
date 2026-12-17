@@ -6,6 +6,7 @@ Provides manual company and department organizational hierarchy mapping.
 """
 
 import logging
+from datetime import datetime, timedelta, timezone
 from typing import Any, List, Optional
 import uuid
 
@@ -25,6 +26,7 @@ from schemas import (
     AdminActivityEventResponse,
     AdminCandidateProfileResponse,
     AdminFeatureReviewRequest,
+    AdminFunnelSummaryResponse,
     AdminProxyGenerateRequest,
     AdminProxyParseResponse,
     AdminProxySearchRequest,
@@ -35,6 +37,7 @@ from schemas import (
     DeepResearchResponse,
     DiscoveryGenerateRequest,
     DiscoveryGenerateResponse,
+    FUNNEL_EVENT_TYPES,
     HunterJobItem,
     SupportTicketResponse,
     UserReviewResponse,
@@ -91,6 +94,47 @@ def admin_get_activity(
         )
         for event, user_email, actor_email in rows
     ]
+
+
+@router.get("/funnel-summary", response_model=AdminFunnelSummaryResponse)
+def admin_get_funnel_summary(
+    window_days: int = Query(default=30, ge=1, le=365),
+    admin_user: User = Depends(get_current_admin_user),
+    db: Session = Depends(get_db),
+) -> AdminFunnelSummaryResponse:
+    """Returns 30-day (or custom window) conversion funnel counts and step rates."""
+    since = datetime.now(timezone.utc) - timedelta(days=window_days)
+    rows = (
+        db.query(ActivityEvent.event_type, func.count(ActivityEvent.id))
+        .filter(
+            ActivityEvent.event_type.in_(FUNNEL_EVENT_TYPES),
+            ActivityEvent.created_at >= since,
+        )
+        .group_by(ActivityEvent.event_type)
+        .all()
+    )
+    counts = {etype: 0 for etype in FUNNEL_EVENT_TYPES}
+    for etype, total in rows:
+        if etype in counts:
+            counts[etype] = int(total or 0)
+
+    def _pct(num: int, den: int) -> float:
+        if den <= 0:
+            return 0.0
+        return round((num / den) * 100.0, 1)
+
+    return AdminFunnelSummaryResponse(
+        window_days=window_days,
+        match_completed=counts["match_completed"],
+        signup_completed=counts["signup_completed"],
+        first_pack_generated=counts["first_pack_generated"],
+        checkout_started=counts["checkout_started"],
+        payment_succeeded=counts["payment_succeeded"],
+        pack_downloaded=counts["pack_downloaded"],
+        match_to_signup_pct=_pct(counts["signup_completed"], counts["match_completed"]),
+        signup_to_first_pack_pct=_pct(counts["first_pack_generated"], counts["signup_completed"]),
+        checkout_to_payment_pct=_pct(counts["payment_succeeded"], counts["checkout_started"]),
+    )
 
 
 @router.get("/users", response_model=List[AdminUserItem])

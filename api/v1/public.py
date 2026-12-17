@@ -23,6 +23,7 @@ from sqlalchemy.orm import selectinload
 
 from database import get_db
 from models import UserReview
+from services.activity_service import record_activity_event
 from schemas import (
     GratuitySalaryEstimateRequest,
     GratuitySalaryEstimateResponse,
@@ -240,6 +241,14 @@ def public_instant_match(
         work_mode=payload.work_mode or "either",
         candidate_name=candidate_hint,
     )
+    iso_country = (payload.country or "AE").strip().upper()
+    record_activity_event(
+        db,
+        "match_completed",
+        page_path="/match",
+        country=iso_country if len(iso_country) == 2 and iso_country.isalpha() else None,
+    )
+    db.commit()
     return InstantMatchResponse(
         source="linkedin" if normalized_linkedin else "quiz",
         candidate_name=candidate_hint,
@@ -307,6 +316,14 @@ async def public_instant_match_from_resume(
         work_mode=work_mode,
         candidate_name=candidate_name,
     )
+    iso_country = (country or "AE").strip().upper()
+    record_activity_event(
+        db,
+        "match_completed",
+        page_path="/match",
+        country=iso_country if len(iso_country) == 2 and iso_country.isalpha() else None,
+    )
+    db.commit()
 
     return InstantMatchResponse(
         source="resume",

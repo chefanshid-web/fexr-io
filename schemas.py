@@ -460,6 +460,18 @@ class ApplicationDetailResponse(JobApplicationResponse):
     assets: List[PreparedAssetResponse] = []
 
 
+FUNNEL_EVENT_TYPES = frozenset(
+    {
+        "match_completed",
+        "signup_completed",
+        "first_pack_generated",
+        "checkout_started",
+        "payment_succeeded",
+        "pack_downloaded",
+    }
+)
+
+
 class PageVisitRequest(BaseModel):
     page_path: str = Field(..., min_length=1, max_length=512)
 
@@ -476,6 +488,59 @@ class PageVisitRequest(BaseModel):
         ):
             raise ValueError("page_path must be a same-site path without query or fragment")
         return cleaned
+
+
+class FunnelEventRequest(BaseModel):
+    event_type: str = Field(..., min_length=3, max_length=40)
+    page_path: Optional[str] = Field(None, min_length=1, max_length=512)
+    country: Optional[str] = Field(None, min_length=2, max_length=2)
+
+    @field_validator("event_type")
+    @classmethod
+    def validate_event_type(cls, value: str) -> str:
+        cleaned = value.strip().lower()
+        if cleaned not in FUNNEL_EVENT_TYPES:
+            raise ValueError(f"Unsupported funnel event_type: {cleaned}")
+        return cleaned
+
+    @field_validator("page_path")
+    @classmethod
+    def validate_optional_page_path(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if (
+            not cleaned.startswith("/")
+            or cleaned.startswith("//")
+            or "?" in cleaned
+            or "#" in cleaned
+            or any(ord(char) < 32 for char in cleaned)
+        ):
+            raise ValueError("page_path must be a same-site path without query or fragment")
+        return cleaned
+
+    @field_validator("country")
+    @classmethod
+    def validate_country(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        cleaned = value.strip().upper()
+        if len(cleaned) != 2 or not cleaned.isalpha():
+            raise ValueError("country must be a 2-letter ISO code")
+        return cleaned
+
+
+class AdminFunnelSummaryResponse(BaseModel):
+    window_days: int = 30
+    match_completed: int = 0
+    signup_completed: int = 0
+    first_pack_generated: int = 0
+    checkout_started: int = 0
+    payment_succeeded: int = 0
+    pack_downloaded: int = 0
+    match_to_signup_pct: float = 0.0
+    signup_to_first_pack_pct: float = 0.0
+    checkout_to_payment_pct: float = 0.0
 
 
 class AdminActivityEventResponse(BaseModel):
@@ -515,6 +580,7 @@ class ManagerUnlockResponse(BaseModel):
     linkedin_search_url: Optional[str] = None
     email: str
     mx_valid: Optional[bool] = None
+    mx_status_label: Optional[str] = None
     email_pattern: Optional[str] = None
     verification_status: Optional[str] = None
     drafted_message: str
@@ -750,6 +816,11 @@ class MatchedJobVacancy(BaseModel):
     description_snippet: str
     full_description: str
     hiring_manager_teaser: Optional[str] = None
+    eligibility_tier: Optional[str] = None
+    expat_eligibility_badge: Optional[str] = None
+    visa_feasibility_note: Optional[str] = None
+    verified_live_label: Optional[str] = None
+    match_rationale: Optional[str] = None
 
 
 class MatchedJobsResponse(BaseModel):
@@ -776,6 +847,7 @@ class HunterJobItem(BaseModel):
     verified_live_at: Optional[str] = None
     company_careers_url: Optional[str] = None
     verified_live_label: Optional[str] = None
+    eligibility_tier: Optional[str] = None
     expat_eligibility_badge: Optional[str] = None
     visa_feasibility_note: Optional[str] = None
     warning_flags: List[str] = Field(default_factory=list)

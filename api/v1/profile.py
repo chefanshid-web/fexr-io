@@ -31,6 +31,7 @@ from schemas import (
     PublicProfileCardResponse,
 )
 from services.pdf_service import generate_asset_pdf
+from services.activity_service import record_activity_event
 from services.email_service import send_pdf_attachment_email
 
 logger = logging.getLogger(__name__)
@@ -483,6 +484,13 @@ def download_default_cv(
         target_role=cv.target_job_title or "",
         candidate_name=cv.full_name,
     )
+    record_activity_event(
+        db,
+        "pack_downloaded",
+        user_id=current_user.id,
+        page_path="/profile",
+    )
+    db.commit()
 
     filename = f"{''.join(ch if ch.isalnum() else '_' for ch in cv.full_name).strip('_') or 'Candidate'}_CV.pdf"
     return Response(

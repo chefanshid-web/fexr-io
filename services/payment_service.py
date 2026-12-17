@@ -28,6 +28,7 @@ from config import settings
 from enums import ApplicationStatus, PaymentProvider, PaymentStatus, PlanType
 from models import JobApplication, PaymentTransaction, Profile, User
 from services import credit_service
+from services.activity_service import record_activity_event
 
 logger = logging.getLogger(__name__)
 
@@ -138,6 +139,14 @@ PRICING_TIERS: dict[str, dict[str, Any]] = {
         "currency": "AED",
         "vacancy_credits": 0,
         "contact_credits": 1,
+    },
+    "tier_visa_sprint_3_25": {
+        "name": "3-Pack Visa Sprint",
+        "plan_type": PlanType.STARTER,
+        "amount": Decimal("25.00"),
+        "currency": "AED",
+        "vacancy_credits": 30,
+        "contact_credits": 0,
     },
 }
 
@@ -396,6 +405,7 @@ class PaymentGateway:
             "tier_contact_1": settings.PADDLE_PRICE_ADDON_MANAGER,
             "topup_25": settings.PADDLE_PRICE_TOPUP_25,
             "tier_wallet_topup_25": settings.PADDLE_PRICE_TOPUP_25,
+            "tier_visa_sprint_3_25": settings.PADDLE_PRICE_TOPUP_25,
             "tier_vacancy_5": settings.PADDLE_PRICE_TOPUP_25,
             "topup_50": settings.PADDLE_PRICE_TOPUP_50,
             "tier_wallet_topup_50": settings.PADDLE_PRICE_TOPUP_50,
@@ -464,6 +474,7 @@ class PaymentGateway:
             "tier_contact_1": settings.DODO_PRODUCT_ADDON_MANAGER,
             "topup_25": settings.DODO_PRODUCT_TOPUP_25,
             "tier_wallet_topup_25": settings.DODO_PRODUCT_TOPUP_25,
+            "tier_visa_sprint_3_25": settings.DODO_PRODUCT_TOPUP_25,
             "tier_vacancy_5": settings.DODO_PRODUCT_TOPUP_25,
             "topup_50": settings.DODO_PRODUCT_TOPUP_50,
             "tier_wallet_topup_50": settings.DODO_PRODUCT_TOPUP_50,
@@ -902,6 +913,7 @@ class PaymentGateway:
         tx.status = PaymentStatus.COMPLETED
         tx.completed_at = datetime.now(timezone.utc)
         tx.raw_payload = payload
+        record_activity_event(self.db, "payment_succeeded", user_id=user.id)
         self.db.commit()
 
         # Dispatch 5-file email bundle via HeadBot immediately after unlocking target application

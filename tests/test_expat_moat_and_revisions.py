@@ -169,9 +169,10 @@ def test_expat_filtering_and_enrichment_badges(client, db_session, test_user, te
     assert backend_card["verified_live_label"].startswith("Verified Live")
     assert "UAE Driving License Required" in backend_card["warning_flags"]
     assert backend_card["expat_eligibility_badge"] in {
-        "Expat Eligible \u2022 Sponsorship Likely",
-        "Inside UAE Visa Preferred",
+        "Likely eligible",
+        "Needs verification",
     }
+    assert backend_card["eligibility_tier"] in {"likely_eligible", "needs_verification"}
     assert backend_card["visa_feasibility_note"]
     assert backend_card["match_rationale"]
 

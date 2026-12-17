@@ -222,30 +222,29 @@ export default function SimulationChat({
   };
 
   return (
-    <div className="bg-white rounded-2xl border border-indigo-100 shadow-md overflow-hidden flex flex-col">
+    <div className="ledger-panel rounded-panel overflow-hidden flex flex-col">
       {/* Simulation Header */}
-      <div className="bg-gradient-to-r from-indigo-900 via-indigo-800 to-purple-900 text-white px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="bg-[var(--surface-recessed)] border-b hairline px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <div className="flex items-center gap-2 mb-1">
-            <span className="text-xs bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 px-2 py-0.5 rounded font-bold uppercase tracking-wider">
+          <div className="flex items-center gap-2 mb-1 font-mono text-[10px]">
+            <span className="bg-[var(--status-verified)]/10 text-[var(--status-verified)] border border-[var(--status-verified)]/30 px-2 py-0.5 rounded-control font-semibold uppercase tracking-wider">
               FREE Mode
             </span>
-            <span className="text-xs bg-indigo-500/30 text-indigo-200 px-2 py-0.5 rounded font-medium">
+            <span className="border hairline bg-[var(--surface-elevated)] text-[var(--ink-muted)] px-2 py-0.5 rounded-control">
               Simulation Mode
             </span>
           </div>
-          <h3 className="text-sm font-bold text-white tracking-tight">
-            Live AI Interview Simulator: {jobTitle}
+          <h3 className="text-sm font-bold text-[var(--ink-primary)] tracking-tight">
+            AI Interview Simulator: {jobTitle}
           </h3>
-          <p className="text-[11px] text-indigo-200">
-            Target Company: {companyName} • AI outputs text questions, you speak your answers
+          <p className="text-[11px] text-[var(--ink-muted)]">
+            Target Company: {companyName} · AI outputs text questions, you speak or type your answers
           </p>
         </div>
 
         <div className="flex items-center gap-3">
-          {/* Language Selector */}
-          <div className="flex items-center gap-1.5 bg-indigo-950/60 px-2.5 py-1 rounded-lg border border-indigo-700/50">
-            <span className="text-[11px] text-indigo-300 font-medium">Lang:</span>
+          <div className="flex items-center gap-1.5 ledger-recessed px-2.5 py-1 rounded-control">
+            <span className="font-mono text-[11px] text-[var(--ink-muted)]">Lang:</span>
             <select
               value={selectedLang}
               onChange={(e) => {
@@ -255,47 +254,45 @@ export default function SimulationChat({
                   stopListening();
                 }
               }}
-              className="bg-transparent text-white text-xs font-semibold outline-none cursor-pointer"
+              className="bg-transparent text-[var(--ink-primary)] text-xs font-semibold outline-none cursor-pointer"
             >
-              <option value="en-US" className="text-gray-900">English (en-US)</option>
-              <option value="ar-SA" className="text-gray-900">Arabic (ar-SA)</option>
+              <option value="en-US" className="bg-ink-900">English (en-US)</option>
+              <option value="ar-SA" className="bg-ink-900">Arabic (ar-SA)</option>
             </select>
           </div>
 
           {onClose && (
             <button
+              type="button"
               onClick={() => {
                 stopListening();
                 onClose();
               }}
-              className="text-indigo-300 hover:text-white font-bold text-sm px-2 py-1 rounded hover:bg-white/10 transition-colors"
+              className="slate-ghost !px-2.5 !py-1"
             >
-              ✕
+              Close
             </button>
           )}
         </div>
       </div>
 
       {/* Accuracy & Browser Notice */}
-      <div className="bg-indigo-50/70 border-b border-indigo-100 px-5 py-2 text-[11px] text-indigo-800 flex items-center justify-between gap-2">
-        <span className="flex items-center gap-1.5">
-          <span>🎙️</span>
-          <span>Voice recognition works best in Chrome and Edge. For Arabic, accuracy may vary.</span>
-        </span>
+      <div className="bg-[var(--surface-base)] border-b hairline px-5 py-2 text-[11px] text-[var(--ink-muted)] flex items-center justify-between gap-2">
+        <span>Voice recognition works best in Chrome and Edge. For Arabic, accuracy may vary.</span>
         {!speechSupported && (
-          <span className="text-amber-800 font-bold bg-amber-100 px-2 py-0.5 rounded">
+          <span className="text-[var(--accent-brass)] font-mono font-semibold border border-[var(--accent-brass)]/35 bg-[var(--accent-brass)]/10 px-2 py-0.5 rounded-control">
             Keyboard typing enabled
           </span>
         )}
       </div>
 
       {/* Main Body */}
-      <div className="p-5 flex-1 flex flex-col justify-between min-h-[380px]">
+      <div className="p-5 flex-1 flex flex-col justify-between min-h-[360px] bg-[var(--surface-elevated)]">
         {errorMsg && (
-          <div className="mb-3 bg-red-50 border border-red-200 text-red-700 text-xs px-3.5 py-2 rounded-lg flex items-center justify-between">
+          <div className="mb-3 bg-[var(--status-critical)]/10 border border-[var(--status-critical)]/40 text-[var(--ink-primary)] text-xs px-3.5 py-2 rounded-control flex items-center justify-between">
             <span>{errorMsg}</span>
-            <button onClick={() => setErrorMsg("")} className="font-bold text-red-600 hover:text-red-800 ml-2">
-              ✕
+            <button type="button" onClick={() => setErrorMsg("")} className="font-mono font-semibold text-[var(--status-critical)] ml-2">
+              Dismiss
             </button>
           </div>
         )}
@@ -303,52 +300,55 @@ export default function SimulationChat({
         {/* Not started view */}
         {!simulationStarted ? (
           <div className="flex-1 flex flex-col items-center justify-center text-center p-6 space-y-4 my-auto">
-            <div className="w-16 h-16 rounded-2xl bg-indigo-50 border border-indigo-100 text-indigo-600 flex items-center justify-center text-3xl shadow-xs">
-              🎙️
-            </div>
             <div className="max-w-md space-y-1.5">
-              <h4 className="text-base font-bold text-gray-900">
-                Ready to practice your behavioral & technical interview?
+              <p className="font-mono text-[10px] uppercase tracking-wider text-[var(--accent-brass)]">
+                Voice &amp; Text Practice
+              </p>
+              <h4 className="text-base font-bold text-[var(--ink-primary)]">
+                Ready to practice your behavioral &amp; technical interview?
               </h4>
-              <p className="text-xs text-gray-600 leading-relaxed">
-                The AI will roleplay as a tough industry hiring expert. Read the questions, speak your responses via microphone, and get instant follow-ups challenging your reasoning.
+              <p className="text-xs text-[var(--ink-muted)] leading-relaxed">
+                The AI roleplays as a hiring panelist. Read the questions, speak your responses via microphone or keyboard, and get follow-up challenges.
               </p>
             </div>
-            <div className="pt-2">
+            <div className="pt-1">
               <button
+                type="button"
                 onClick={startSimulation}
-                className="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs shadow-md transition-all flex items-center gap-2 cursor-pointer"
+                className="brass-cta px-6 py-2.5"
               >
-                <span>⚡</span> Start Simulation (Free)
+                Start Simulation (Free)
               </button>
             </div>
-            <p className="text-[11px] text-gray-400">
-              No credits deducted • 100% Free unlimited practice
+            <p className="font-mono text-[11px] text-[var(--ink-muted)]">
+              No credits deducted · Unlimited practice
             </p>
           </div>
         ) : simulationEnded ? (
           /* Ended view */
           <div className="flex-1 flex flex-col items-center justify-center text-center p-6 space-y-4 my-auto">
-            <div className="w-14 h-14 rounded-2xl bg-emerald-50 border border-emerald-100 text-emerald-600 flex items-center justify-center text-2xl">
-              ✓
-            </div>
             <div className="max-w-md space-y-1">
-              <h4 className="text-sm font-bold text-gray-900">Simulation Complete!</h4>
-              <p className="text-xs text-gray-600">
-                You completed {Math.floor(messages.length / 2)} question-and-answer exchange{Math.floor(messages.length / 2) !== 1 ? "s" : ""}. Review the conversation log below or start a new round.
+              <p className="font-mono text-[10px] uppercase tracking-wider text-[var(--status-verified)]">
+                Session Complete
+              </p>
+              <h4 className="text-sm font-bold text-[var(--ink-primary)]">Simulation Complete</h4>
+              <p className="text-xs text-[var(--ink-muted)] tabular-nums">
+                You completed {Math.floor(messages.length / 2)} question-and-answer exchange{Math.floor(messages.length / 2) !== 1 ? "s" : ""}.
               </p>
             </div>
             <div className="flex items-center gap-2 pt-2">
               <button
+                type="button"
                 onClick={startSimulation}
-                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-lg text-xs transition-colors"
+                className="brass-cta"
               >
                 Restart Simulation
               </button>
               {onClose && (
                 <button
+                  type="button"
                   onClick={onClose}
-                  className="px-4 py-2 border border-gray-300 text-gray-700 hover:bg-gray-50 rounded-lg text-xs font-semibold transition-colors"
+                  className="slate-ghost"
                 >
                   Close
                 </button>
@@ -370,18 +370,18 @@ export default function SimulationChat({
                   }`}
                 >
                   <div className="flex items-center gap-1.5 mb-1 px-1">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400">
-                      {m.role === "candidate" ? "You (Candidate)" : "AI Tough Interviewer"}
+                    <span className="font-mono text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">
+                      {m.role === "candidate" ? "You (Candidate)" : "AI Interviewer"}
                     </span>
                     {m.timestamp && (
-                      <span className="text-[10px] text-gray-400">{m.timestamp}</span>
+                      <span className="font-mono text-[10px] tabular-nums text-[var(--ink-muted)]">{m.timestamp}</span>
                     )}
                   </div>
                   <div
-                    className={`max-w-[85%] rounded-2xl p-4 text-xs leading-relaxed shadow-2xs ${
+                    className={`max-w-[85%] rounded-control p-3.5 text-xs leading-relaxed ${
                       m.role === "candidate"
-                        ? "bg-indigo-600 text-white rounded-tr-xs"
-                        : "bg-gray-50 border border-gray-200 text-gray-900 rounded-tl-xs font-medium"
+                        ? "bg-[var(--accent-brass)] text-ink-950 font-medium"
+                        : "ledger-recessed text-[var(--ink-primary)]"
                     }`}
                   >
                     {m.content}
@@ -391,19 +391,19 @@ export default function SimulationChat({
 
               {isSubmitting && (
                 <div className="flex flex-col items-start">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-600 mb-1 px-1">
-                    AI Tough Interviewer
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-[var(--accent-brass)] mb-1 px-1">
+                    AI Interviewer
                   </span>
-                  <div className="bg-indigo-50/60 border border-indigo-100 rounded-2xl rounded-tl-xs p-3.5 text-xs text-indigo-700 flex items-center gap-2">
-                    <span className="w-2 h-2 rounded-full bg-indigo-600 animate-ping" />
-                    <span>Evaluating answer & formulating follow-up challenge...</span>
+                  <div className="ledger-recessed rounded-control p-3.5 text-xs text-[var(--accent-brass)] flex items-center gap-2">
+                    <span className="w-2 h-2 rounded-full bg-[var(--accent-brass)] animate-ping" />
+                    <span>Evaluating answer &amp; formulating follow-up...</span>
                   </div>
                 </div>
               )}
             </div>
 
             {/* Answer Input Area: Voice-to-Text & Textarea */}
-            <div className="border-t border-gray-100 pt-3 space-y-2">
+            <div className="border-t hairline pt-3 space-y-2">
               <div className="relative">
                 <textarea
                   rows={3}
@@ -412,44 +412,40 @@ export default function SimulationChat({
                   placeholder={
                     isListening
                       ? "Listening... Speak your answer into the microphone now..."
-                      : "Click the mic to speak, or type your answer here..."
+                      : "Click Speak to dictate, or type your answer here..."
                   }
-                  className={`w-full p-3 pr-24 rounded-xl border text-xs focus:ring-2 outline-none resize-none font-sans transition-all ${
-                    isListening
-                      ? "border-red-400 ring-2 ring-red-100 bg-red-50/20"
-                      : "border-gray-200 focus:ring-indigo-500 bg-white"
+                  className={`ledger-input pr-24 resize-none ${
+                    isListening ? "border-[var(--status-critical)]" : ""
                   }`}
                 />
 
-                {/* Floating Microphone Control inside Textarea */}
                 <div className="absolute right-2.5 top-2.5 flex items-center gap-1.5">
                   <button
                     type="button"
                     onClick={toggleListening}
                     title={isListening ? "Stop listening" : "Start speaking"}
-                    className={`p-2 rounded-lg text-xs font-semibold transition-all flex items-center gap-1 cursor-pointer ${
+                    className={`px-2.5 py-1.5 rounded-control text-xs font-semibold transition-colors duration-150 cursor-pointer ${
                       isListening
-                        ? "bg-red-600 text-white animate-pulse shadow-md"
-                        : "bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200"
+                        ? "bg-[var(--status-critical)] text-white animate-pulse"
+                        : "slate-ghost"
                     }`}
                   >
-                    <span>{isListening ? "⏹️ Stop" : "🎤 Speak"}</span>
+                    <span>{isListening ? "Stop" : "Speak"}</span>
                   </button>
                 </div>
               </div>
 
-              {/* Action Buttons */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1">
                 <div className="flex items-center gap-2">
                   {isListening && (
-                    <span className="text-[11px] text-red-600 font-semibold flex items-center gap-1 animate-pulse">
-                      <span className="w-2 h-2 rounded-full bg-red-600" />
+                    <span className="font-mono text-[11px] text-[var(--status-critical)] font-semibold flex items-center gap-1.5">
+                      <span className="w-2 h-2 rounded-full bg-[var(--status-critical)] animate-pulse" />
                       Listening in {selectedLang === "en-US" ? "English" : "Arabic"}...
                     </span>
                   )}
                   {!isListening && currentTranscript && (
-                    <span className="text-[11px] text-gray-500">
-                      {currentTranscript.split(/\s+/).filter(Boolean).length} words transcribed
+                    <span className="font-mono text-[11px] tabular-nums text-[var(--ink-muted)]">
+                      {currentTranscript.split(/\s+/).filter(Boolean).length} words
                     </span>
                   )}
                 </div>
@@ -458,7 +454,7 @@ export default function SimulationChat({
                   <button
                     type="button"
                     onClick={handleEndSimulation}
-                    className="px-3 py-1.5 border border-gray-200 text-gray-600 hover:bg-gray-50 rounded-lg text-xs font-medium transition-colors"
+                    className="slate-ghost"
                   >
                     End Simulation
                   </button>
@@ -466,9 +462,9 @@ export default function SimulationChat({
                     type="button"
                     onClick={() => handleSendAnswer()}
                     disabled={!currentTranscript.trim() || isSubmitting}
-                    className="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-300 text-white font-bold rounded-lg text-xs shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer"
+                    className="brass-cta"
                   >
-                    <span>➤</span> Send Answer
+                    Send Answer
                   </button>
                 </div>
               </div>

@@ -211,6 +211,7 @@ def register(user_in: UserCreate, db: Session = Depends(get_db)) -> TokenRespons
     db.commit()
     db.refresh(new_user)
     record_activity_event(db, "sign_up", user_id=new_user.id)
+    record_activity_event(db, "signup_completed", user_id=new_user.id)
     attach_referrer_if_valid(db, new_user, getattr(user_in, "referral_code", None))
 
     # 2. Grant 1 welcome credit via ledger service (updates user.credits to 1)
@@ -532,6 +533,9 @@ def verify_otp(
         "sign_up" if is_new_user else "sign_in",
         user_id=user.id,
     )
+    if is_new_user:
+        record_activity_event(db, "signup_completed", user_id=user.id)
+        db.commit()
     token = create_access_token(subject=str(user.id))
     refresh_tok = create_refresh_token(db=db, user_id=user.id)
     return TokenResponse(

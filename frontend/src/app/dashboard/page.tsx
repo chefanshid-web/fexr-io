@@ -4,11 +4,13 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { motion } from "motion/react";
 import SimulationChat from "@/components/SimulationChat";
 import PaymentModal from "@/components/PaymentModal";
 import SupportModal from "@/components/SupportModal";
-import Logo from "@/components/Logo";
+import AppNavbar from "@/components/AppNavbar";
 import JourneyStepper from "@/components/JourneyStepper";
+import { TACTILE_SPRING } from "@/components/motion/MotionSystem";
 import {
   api,
   ApplicationDetail,
@@ -442,7 +444,7 @@ export default function DashboardPage() {
       }
 
       setAppliedJobToast(
-        `⚡ Application package initiated for ${v.job_title} at ${v.company_name}! Bot 3 analyzed match (${v.ats_fit_score}%) and Bot 4 is synthesizing your tailored ATS CV, STAR cover letter & interview pack.`
+        `Application package initiated for ${v.job_title} at ${v.company_name}. Bot 3 analyzed match (${v.ats_fit_score}%) and Bot 4 is synthesizing your tailored CV, STAR cover letter, and interview pack.`
       );
       setTimeout(() => setAppliedJobToast(null), 8000);
 
@@ -987,164 +989,66 @@ export default function DashboardPage() {
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50 text-xs text-gray-500">
+      <div className="ledger-shell min-h-screen flex items-center justify-center font-mono text-xs text-[var(--ink-muted)]">
         Initializing FLEXIR.AI workspace...
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 text-gray-900 pb-24 sm:pb-12 overflow-x-hidden max-w-full">
-      {/* Top Header */}
-      <header className="bg-white border-b border-gray-200 sticky top-0 z-20 shadow-2xs">
-        <div className="max-w-6xl mx-auto px-3 sm:px-4 py-2.5 sm:py-3 flex flex-col gap-2 md:flex-row md:items-center md:justify-between min-w-0">
-          {/* Row 1: Brand + Primary Actions */}
-          <div className="flex items-center justify-between gap-2 min-w-0 w-full md:w-auto">
-            <div className="flex items-center gap-2 min-w-0 shrink-0">
-              <Logo size="md" />
-              <span className="hidden sm:inline-block text-xs bg-blue-50 text-blue-700 px-2 py-0.5 rounded-full font-mono font-semibold border border-blue-100">
-                GCC Co-Pilot
-              </span>
-            </div>
+    <div className="ledger-shell min-h-screen pb-24 sm:pb-12 overflow-x-clip max-w-full">
+      <AppNavbar />
 
-            <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap justify-end md:hidden">
-              <button
-                type="button"
-                onClick={() => setShowPaymentModal(true)}
-                className="px-2.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-[11px] font-bold shadow-2xs transition-all cursor-pointer whitespace-nowrap"
-              >
-                + Credits
-              </button>
+      {/* High-Density Workspace Telemetry & Wallet Bar */}
+      <div className="border-b hairline bg-[var(--surface-recessed)]">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-6 lg:px-8">
+          <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] tabular-nums">
+            <span
+              className={`rounded-control border px-2.5 py-1 font-semibold transition-colors duration-150 ${
+                walletPulsing
+                  ? "border-[var(--accent-brass)] bg-[var(--accent-brass)]/20 text-[var(--accent-brass)]"
+                  : "hairline bg-[var(--surface-elevated)] text-[var(--ink-primary)]"
+              }`}
+              title="Credits used to run Bot 3 & Bot 4 for job applications"
+            >
+              {hasSub ? "Vacancies: Unlimited" : `Vacancies: ${vacancyCreditsLeft}`}
+            </span>
 
-              {isAdmin && (
-                <Link
-                  href="/admin"
-                  className="text-[11px] font-bold text-red-700 bg-red-50 hover:bg-red-100 px-2 py-1.5 rounded-lg border border-red-200 transition-colors whitespace-nowrap"
-                >
-                  Admin
-                </Link>
-              )}
-
-              <button
-                type="button"
-                onClick={() => api.logout()}
-                className="px-2 py-1.5 text-[11px] text-gray-600 hover:text-gray-900 font-semibold border border-gray-200 rounded-lg bg-gray-50 transition-colors whitespace-nowrap cursor-pointer"
-              >
-                Sign Out
-              </button>
-            </div>
+            <span
+              className="rounded-control border hairline bg-[var(--surface-elevated)] px-2.5 py-1 font-semibold text-[var(--ink-muted)]"
+              title="Credits used to unlock Line Manager Email & LinkedIn"
+            >
+              Contacts: {contactCreditsLeft}
+            </span>
           </div>
 
-          {/* Row 2 on mobile / Right cluster on desktop */}
-          <div className="flex flex-wrap items-center justify-between md:justify-end gap-1.5 sm:gap-2 min-w-0 pt-1.5 border-t border-gray-100 md:pt-0 md:border-t-0">
-            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
-              <div
-                className={`flex items-center gap-1 px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-full border text-[11px] sm:text-xs font-bold transition-all duration-300 ${
-                  walletPulsing
-                    ? "bg-blue-100 border-blue-400 text-blue-900 scale-105 shadow-md"
-                    : "bg-blue-50/80 border-blue-100 text-blue-700"
-                }`}
-                title="Credits used to run Bot 3 & Bot 4 for job applications"
-              >
-                <span>{hasSub ? "Vacancies: Unlimited" : `Vacancies: ${vacancyCreditsLeft}`}</span>
-              </div>
-
-              <div
-                className="flex items-center gap-1 px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-full border border-purple-100 bg-purple-50/80 text-purple-700 text-[11px] sm:text-xs font-bold"
-                title="Credits used to unlock Line Manager WhatsApp, Email & LinkedIn"
-              >
-                <span>Contacts: {contactCreditsLeft}</span>
-              </div>
-            </div>
-
-            <div className="flex md:hidden items-center gap-1.5 text-[11px] font-semibold">
-              <Link
-                href="/profile"
-                className="px-2 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200"
-              >
-                My CV
-              </Link>
-              <Link
-                href="/tools"
-                className="px-2 py-1 rounded-lg bg-blue-50 text-blue-700 border border-blue-200"
-              >
-                Tools
-              </Link>
-              <Link
-                href="/simulator"
-                className="px-2 py-1 rounded-lg bg-gray-100 text-gray-700"
-              >
-                Voice
-              </Link>
-              <Link
-                href="/settings"
-                className="px-2 py-1 rounded-lg bg-gray-100 text-gray-700"
-              >
-                Settings
-              </Link>
-            </div>
-
-            {/* Desktop-only action buttons */}
-            <div className="hidden md:flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setShowPaymentModal(true)}
-                className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-2xs hover:scale-105 active:scale-95 transition-all cursor-pointer whitespace-nowrap"
-              >
-                + Buy Credits
-              </button>
-
-              <Link
-                href="/profile"
-                className="text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-2.5 py-1.5 rounded-lg transition-colors inline-flex items-center gap-1"
-              >
-                My CV
-              </Link>
-
-              <Link
-                href="/tools"
-                className="text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 px-2.5 py-1.5 rounded-lg transition-colors inline-flex items-center gap-1"
-              >
-                UAE Tools
-              </Link>
-
-              <Link
-                href="/simulator"
-                className="text-xs font-semibold text-gray-600 hover:text-blue-600 hover:bg-gray-100 px-2.5 py-1.5 rounded-lg transition-colors inline-flex items-center gap-1"
-              >
-                Simulator
-              </Link>
-
-              <Link
-                href="/settings"
-                className="text-xs font-semibold text-gray-600 hover:text-blue-600 hover:bg-gray-100 px-2.5 py-1.5 rounded-lg transition-colors inline-flex items-center gap-1"
-              >
-                Settings
-              </Link>
-
-              {isAdmin && (
-                <Link
-                  href="/admin"
-                  className="text-xs font-bold text-red-700 bg-red-50 hover:bg-red-100 px-2.5 py-1.5 rounded-lg border border-red-200 transition-colors flex items-center gap-1"
-                >
-                  Admin
-                </Link>
-              )}
-
-              <button
-                type="button"
-                onClick={() => api.logout()}
-                className="text-xs text-gray-500 hover:text-gray-900 font-medium transition-colors cursor-pointer"
-              >
-                Sign Out
-              </button>
-            </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowPaymentModal(true)}
+              className="brass-cta !px-3 !py-1.5"
+            >
+              + Buy Credits
+            </button>
+            <Link href="/tools" className="slate-ghost !px-2.5 !py-1.5">
+              UAE Tools
+            </Link>
+            <Link href="/settings" className="slate-ghost !px-2.5 !py-1.5">
+              Settings
+            </Link>
+            <button
+              type="button"
+              onClick={() => api.logout()}
+              className="slate-ghost !px-2.5 !py-1.5 text-[var(--ink-muted)]"
+            >
+              Sign Out
+            </button>
           </div>
         </div>
-      </header>
+      </div>
 
       {/* Main Container */}
-      <main className="max-w-6xl mx-auto px-3 sm:px-4 py-5 sm:py-8 space-y-6 sm:space-y-8 min-w-0 animate-in fade-in duration-300">
+      <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:px-8 space-y-6 min-w-0">
         <JourneyStepper
           currentStep={
             applications.some((a) => a.is_unlocked) ||
@@ -1152,7 +1056,7 @@ export default function DashboardPage() {
               ? 3
               : 2
           }
-          variant="light"
+          variant="dark"
         />
 
         {/* Weekly Co-Pilot Action Checklist */}
@@ -1176,44 +1080,44 @@ export default function DashboardPage() {
           if (dueFollowups.length === 0 && priorityRoles.length === 0) return null;
 
           return (
-            <section className="bg-white rounded-3xl border border-blue-200 shadow-xs p-5 space-y-3">
+            <section className="ledger-panel rounded-panel p-5 space-y-3">
               <div className="flex items-center justify-between gap-3">
                 <div>
-                  <span className="text-[10px] font-black uppercase tracking-wider text-blue-700 bg-blue-50 border border-blue-200 px-2.5 py-0.5 rounded-full">
+                  <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--accent-brass)]">
                     Weekly Co-Pilot
                   </span>
-                  <h2 className="text-sm font-extrabold text-gray-900 mt-1">
-                    This Week&apos;s AI Job-Hunt Plan
+                  <h2 className="text-sm font-bold text-[var(--ink-primary)] mt-0.5">
+                    This Week&apos;s Job-Hunt Queue
                   </h2>
                 </div>
                 <button
                   type="button"
                   onClick={() => setShowWeeklyPlan((prev) => !prev)}
-                  className="text-xs font-semibold text-gray-600 hover:text-gray-900 border border-gray-200 px-3 py-1 rounded-xl cursor-pointer"
+                  className="slate-ghost"
                 >
-                  {showWeeklyPlan ? "Collapse" : "Expand Plan"}
+                  {showWeeklyPlan ? "Collapse" : "Expand Queue"}
                 </button>
               </div>
 
               {showWeeklyPlan && (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
-                  <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-2 min-w-0">
-                    <div className="text-xs font-bold text-slate-900">
-                      Top High-Match UAE Roles to Unlock ({priorityRoles.length})
+                  <div className="ledger-recessed rounded-control p-3.5 space-y-2 min-w-0">
+                    <div className="font-mono text-[11px] font-semibold text-[var(--ink-primary)] tabular-nums">
+                      Top Matched UAE Roles ({priorityRoles.length})
                     </div>
                     {priorityRoles.length === 0 ? (
-                      <p className="text-xs text-slate-500">All visible roles are already unlocked or queued.</p>
+                      <p className="text-xs text-[var(--ink-muted)]">All visible roles are already unlocked or queued.</p>
                     ) : (
                       <div className="space-y-2">
                         {priorityRoles.map(({ job, idx }) => (
                           <div
                             key={`${job.company_name}-${job.job_title}-${idx}`}
-                            className="flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl px-3 py-2"
+                            className="flex items-center justify-between gap-2 ledger-panel rounded-control px-3 py-2"
                           >
                             <div className="min-w-0">
-                              <div className="text-xs font-bold text-gray-900 truncate">{job.job_title}</div>
-                              <div className="text-[11px] text-gray-500 truncate">
-                                {job.company_name} {job.external_job_id ? `• ${job.external_job_id}` : ""}
+                              <div className="text-xs font-semibold text-[var(--ink-primary)] truncate">{job.job_title}</div>
+                              <div className="font-mono text-[11px] text-[var(--ink-muted)] truncate">
+                                {job.company_name} {job.external_job_id ? `· ${job.external_job_id}` : ""}
                               </div>
                             </div>
                             <button
@@ -1222,7 +1126,7 @@ export default function DashboardPage() {
                                 setConfirmedGapSkills([]);
                                 setPackPreviewTarget({ job, cardIndex: idx });
                               }}
-                              className="shrink-0 px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-[11px] font-bold cursor-pointer"
+                              className="brass-cta !px-2.5 !py-1 shrink-0"
                             >
                               Preview Pack
                             </button>
@@ -1232,12 +1136,12 @@ export default function DashboardPage() {
                     )}
                   </div>
 
-                  <div className="bg-amber-50/60 border border-amber-200 rounded-2xl p-3.5 space-y-2 min-w-0">
-                    <div className="text-xs font-bold text-amber-950">
+                  <div className="ledger-recessed rounded-control border-[var(--accent-brass)]/30 p-3.5 space-y-2 min-w-0">
+                    <div className="font-mono text-[11px] font-semibold text-[var(--accent-brass)] tabular-nums">
                       Day-3 Follow-Up Reminders Due ({dueFollowups.length})
                     </div>
                     {dueFollowups.length === 0 ? (
-                      <p className="text-xs text-amber-800/80">
+                      <p className="text-xs text-[var(--ink-muted)]">
                         No overdue Day-3 follow-ups yet. Mark unlocked packs as &ldquo;Applied&rdquo; to trigger Day-3 alerts.
                       </p>
                     ) : (
@@ -1245,13 +1149,13 @@ export default function DashboardPage() {
                         {dueFollowups.slice(0, 3).map((app) => (
                           <div
                             key={app.id}
-                            className="flex items-center justify-between gap-2 bg-white border border-amber-200 rounded-xl px-3 py-2"
+                            className="flex items-center justify-between gap-2 ledger-panel rounded-control px-3 py-2"
                           >
                             <div className="min-w-0">
-                              <div className="text-xs font-bold text-gray-900 truncate">
+                              <div className="text-xs font-semibold text-[var(--ink-primary)] truncate">
                                 {app.job_posting?.job_title}
                               </div>
-                              <div className="text-[11px] text-gray-500 truncate">
+                              <div className="text-[11px] text-[var(--ink-muted)] truncate">
                                 {app.job_posting?.company_name}
                               </div>
                             </div>
@@ -1260,7 +1164,7 @@ export default function DashboardPage() {
                                 href={buildDay3FollowUpGmailUrl(app)}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="px-2.5 py-1 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-[11px] font-bold"
+                                className="brass-cta !px-2.5 !py-1"
                               >
                                 Send Gmail
                               </a>
@@ -1268,7 +1172,7 @@ export default function DashboardPage() {
                                 type="button"
                                 disabled={updatingStatusId === app.id}
                                 onClick={() => handleUpdatePipelineStatus(app.id, "followup_sent")}
-                                className="px-2 py-1 bg-white border border-gray-300 hover:border-blue-400 text-gray-700 rounded-lg text-[11px] font-semibold cursor-pointer"
+                                className="slate-ghost !px-2 !py-1"
                               >
                                 Done
                               </button>
@@ -1286,11 +1190,11 @@ export default function DashboardPage() {
 
         {/* Admin Proxy Mode Active Banner */}
         {isAdmin && proxyCandidate && (
-          <div className="bg-amber-50 border border-amber-300 rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-amber-950">
+          <div className="ledger-panel border-[var(--accent-brass)]/45 rounded-panel px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-[var(--ink-primary)]">
             <div>
-              <strong>Candidate Proxy Mode Active:</strong> Searching &amp; generating 100% white-label packages on behalf of{" "}
+              <strong className="text-[var(--accent-brass)]">Candidate Proxy Mode Active:</strong> Searching &amp; generating white-label packages on behalf of{" "}
               <strong>{proxyCandidate.candidate_override.full_name}</strong> ({proxyCandidate.candidate_override.target_job_title}) at 0 AED.
-              Delivery: <strong>{proxyCandidate.delivery_email || user?.email}</strong>.
+              Delivery: <strong className="font-mono">{proxyCandidate.delivery_email || user?.email}</strong>.
             </div>
             <button
               type="button"
@@ -1300,7 +1204,7 @@ export default function DashboardPage() {
                 }
                 setProxyCandidate(null);
               }}
-              className="px-3 py-1.5 rounded-xl bg-amber-200 hover:bg-amber-300 text-amber-950 font-bold cursor-pointer shrink-0"
+              className="slate-ghost shrink-0"
             >
               Exit Proxy Mode
             </button>
@@ -1309,37 +1213,36 @@ export default function DashboardPage() {
 
         {/* Refund Toast Alert */}
         {refundToast && (
-          <div className="fixed top-16 right-4 z-50 bg-red-600 text-white px-4 py-3 rounded-2xl shadow-xl text-xs font-bold flex items-center gap-2 animate-in slide-in-from-top-4 duration-300">
-            <span>⚠️</span>
-            <span>Search failed. Credit refunded.</span>
+          <div className="fixed top-16 right-4 z-50 rounded-panel border border-[var(--status-critical)]/50 bg-[var(--surface-elevated)] px-4 py-3 shadow-ledger text-xs font-semibold text-[var(--status-critical)]">
+            Search failed. Credit refunded.
           </div>
         )}
 
         {error && (
-          <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-xl text-xs flex justify-between items-center animate-in fade-in">
+          <div role="alert" className="rounded-panel border border-[var(--status-critical)]/45 bg-[var(--status-critical)]/10 text-[var(--ink-primary)] px-4 py-3 text-xs flex justify-between items-center">
             <span>{typeof error === "string" ? error : JSON.stringify(error)}</span>
-            <button onClick={() => setError("")} className="font-bold ml-4">✕</button>
+            <button type="button" onClick={() => setError("")} className="font-mono font-semibold text-[var(--status-critical)] ml-4">Dismiss</button>
           </div>
         )}
 
-        {/* Viral "Give 1, Get 1 Free" Referral Wallet Card */}
+        {/* Referral Wallet Ledger */}
         {user?.referral_code && (
-          <section className="bg-gradient-to-r from-slate-900 via-blue-950 to-slate-900 text-white rounded-3xl border border-blue-800/60 p-4 sm:p-5 shadow-md flex flex-col md:flex-row md:items-center justify-between gap-4 min-w-0">
-            <div className="space-y-1 min-w-0 flex-1">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-[10px] font-black uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 px-2.5 py-0.5 rounded-full">
+          <section className="ledger-panel rounded-panel p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 min-w-0">
+            <div className="space-y-1.5 min-w-0 flex-1">
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--status-verified)]">
                   Give 1, Get 1 Free
                 </span>
-                <h3 className="text-sm font-extrabold">Share &amp; Earn Free Unlocks</h3>
-                <span className="text-[11px] font-bold bg-blue-900/70 text-blue-200 px-2.5 py-0.5 rounded-full">
+                <h3 className="text-sm font-bold text-[var(--ink-primary)]">Share &amp; Earn Free Unlocks</h3>
+                <span className="rounded-control border hairline bg-[var(--surface-recessed)] px-2 py-0.5 font-mono text-[11px] tabular-nums text-[var(--ink-muted)]">
                   {user.referral_count || 0} Referrals
                 </span>
               </div>
-              <p className="text-xs text-slate-300">
-                Share your invite link. When a friend completes their first paid unlock (10 AED+) or wallet top-up, you automatically earn{" "}
-                <strong className="text-emerald-300">+10 vacancy credits (1 free unlock)</strong>.
+              <p className="text-xs text-[var(--ink-muted)]">
+                When a friend completes their first paid unlock (10 AED+) or wallet top-up, you earn{" "}
+                <strong className="text-[var(--status-verified)]">+10 vacancy credits (1 free unlock)</strong>.
               </p>
-              <div className="text-[11px] font-mono text-blue-200 bg-slate-950/70 border border-slate-800 rounded-xl px-3 py-1.5 block w-full max-w-full break-all">
+              <div className="ledger-recessed font-mono text-[11px] text-[var(--ink-primary)] rounded-control px-3 py-1.5 block w-full max-w-full break-all">
                 {refLink}
               </div>
             </div>
@@ -1352,7 +1255,7 @@ export default function DashboardPage() {
                   setCopiedReferral(true);
                   setTimeout(() => setCopiedReferral(false), 2500);
                 }}
-                className="px-4 py-2 bg-white hover:bg-gray-100 text-slate-900 rounded-xl text-xs font-bold cursor-pointer transition-all"
+                className="slate-ghost"
               >
                 {copiedReferral ? "Copied Link" : "Copy Link"}
               </button>
@@ -1362,7 +1265,7 @@ export default function DashboardPage() {
                 )}`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition-all"
+                className="brass-cta"
               >
                 Share on WhatsApp
               </a>
@@ -1370,70 +1273,67 @@ export default function DashboardPage() {
           </section>
         )}
 
-        {/* Top Tabs: Analyze Job / Community / Analytics with Fade Transition */}
-        <div className="flex flex-wrap gap-x-4 gap-y-1 sm:gap-x-6 border-b border-gray-200 min-w-0">
-          <button
-            onClick={() => setMainTab("analyze")}
-            className={`pb-2.5 text-xs font-bold transition-all border-b-2 flex items-center gap-1.5 cursor-pointer ${
-              mainTab === "analyze"
-                ? "border-blue-600 text-blue-600"
-                : "border-transparent text-gray-500 hover:text-gray-800"
-            }`}
-          >
-            <span>GCC Job Vacancies (Bot 3)</span>
-          </button>
-
-          <button
-            onClick={() => setMainTab("community")}
-            className={`pb-2.5 text-xs font-bold transition-all border-b-2 flex items-center gap-1.5 cursor-pointer ${
-              mainTab === "community"
-                ? "border-blue-600 text-blue-600"
-                : "border-transparent text-gray-500 hover:text-gray-800"
-            }`}
-          >
-            <span>Community Board</span>
-          </button>
-
-          <button
-            onClick={() => setMainTab("analytics")}
-            className={`pb-2.5 text-xs font-bold transition-all border-b-2 flex items-center gap-1.5 cursor-pointer ${
-              mainTab === "analytics"
-                ? "border-blue-600 text-blue-600"
-                : "border-transparent text-gray-500 hover:text-gray-800"
-            }`}
-          >
-            <span>Analytics &amp; Match Rates</span>
-          </button>
+        {/* Top Tabs: Analyze Job / Community / Analytics */}
+        <div className="flex flex-wrap gap-1 rounded-panel border hairline bg-[var(--surface-recessed)] p-1 min-w-0">
+          {(
+            [
+              { id: "analyze", label: "GCC Job Vacancies" },
+              { id: "community", label: "Community Board" },
+              { id: "analytics", label: "Pipeline Telemetry" },
+            ] as const
+          ).map((tab) => {
+            const active = mainTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setMainTab(tab.id)}
+                className={`relative z-10 rounded-control px-4 py-2 text-xs font-semibold transition-colors duration-150 ${
+                  active
+                    ? "text-[var(--ink-primary)]"
+                    : "text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+                }`}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="dashboard-main-tab"
+                    transition={TACTILE_SPRING}
+                    className="absolute inset-0 -z-10 rounded-control border hairline bg-[var(--surface-elevated)]"
+                  />
+                )}
+                {tab.label}
+              </button>
+            );
+          })}
         </div>
 
         {/* Tab 1: Analyze Job View */}
         {mainTab === "analyze" && (
-          <div className="space-y-6 animate-in fade-in duration-300">
+          <div className="space-y-6">
             {/* Hunter Bot (Bot 6) Job Search Header */}
-            <div className="bg-white p-4 sm:p-6 rounded-3xl border border-gray-200 shadow-sm space-y-5 min-w-0">
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="ledger-panel p-4 sm:p-6 rounded-panel space-y-5 min-w-0">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b hairline pb-4">
                 <div className="space-y-1">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-xl">🎯</span>
-                    <h2 className="text-base font-extrabold text-gray-900 tracking-tight">
+                  <div className="flex items-center gap-2.5 flex-wrap">
+                    <h2 className="font-display text-2xl text-[var(--ink-primary)]">
                       Verified GCC Job Search
                     </h2>
-                    <span className="bg-blue-100 text-blue-800 text-[10px] px-2.5 py-0.5 rounded-full font-black tracking-wide">
+                    <span className="rounded-control border border-[var(--status-verified)]/30 bg-[var(--status-verified)]/10 px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--status-verified)]">
                       LIVE VACANCY FEED
                     </span>
                   </div>
-                  <p className="text-xs text-gray-500 max-w-2xl leading-relaxed">
-                    Browse real-time vacancies with verified company names and source IDs. Pick a match and create your watermark-free CV, Cover Letter &amp; Prep Pack in one click.
+                  <p className="text-xs text-[var(--ink-muted)] max-w-2xl leading-relaxed">
+                    Browse real-time vacancies with verified company names and source IDs. Pick a match and generate your watermark-free CV, cover letter, and prep pack.
                   </p>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0 bg-gray-50 border border-gray-200 px-3 py-2 rounded-2xl">
-                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
+                <div className="ledger-recessed flex items-center gap-2.5 shrink-0 px-3 py-2 rounded-control">
+                  <span className="w-2 h-2 rounded-full bg-[var(--status-verified)]" />
                   <div className="text-right">
-                    <div className="text-[11px] font-bold text-gray-900">
-                      {candidateName || user?.full_name || "Muhammed Ansheed"}
+                    <div className="text-xs font-semibold text-[var(--ink-primary)]">
+                      {candidateName || user?.full_name || "Candidate"}
                     </div>
-                    <div className="text-[9px] font-bold text-emerald-700 uppercase tracking-tight">
+                    <div className="font-mono text-[10px] tabular-nums text-[var(--status-verified)] uppercase">
                       {hasSub ? "Unlimited Pro Member" : `${vacancyCreditsLeft} Vacancy Credits`}
                     </div>
                   </div>
@@ -1443,23 +1343,20 @@ export default function DashboardPage() {
               {/* Search Form */}
               <form onSubmit={handleSearchJobs} className="grid grid-cols-1 md:grid-cols-12 gap-3 pt-1">
                 <div className="md:col-span-4 space-y-1">
-                  <label className="text-[11px] font-bold text-gray-700 uppercase tracking-wider block">
+                  <label className="font-mono text-[11px] font-semibold text-[var(--ink-muted)] uppercase tracking-wider block">
                     Target Job Title
                   </label>
-                  <div className="relative">
-                    <input
-                      type="text"
-                      placeholder="e.g. Software Engineer, Accountant, Nurse..."
-                      value={targetJobTitle}
-                      onChange={(e) => setTargetJobTitle(e.target.value)}
-                      className="w-full pl-9 pr-4 py-2.5 bg-gray-50/80 border border-gray-200 rounded-2xl text-xs font-medium focus:bg-white focus:ring-2 focus:ring-blue-600 focus:border-blue-600 outline-none transition-all placeholder:text-gray-400"
-                    />
-                    <span className="absolute left-3 top-2.5 text-gray-400 text-sm">💼</span>
-                  </div>
+                  <input
+                    type="text"
+                    placeholder="e.g. Software Engineer, Accountant, Nurse..."
+                    value={targetJobTitle}
+                    onChange={(e) => setTargetJobTitle(e.target.value)}
+                    className="ledger-input"
+                  />
                 </div>
 
                 <div className="md:col-span-3 space-y-1">
-                  <label className="text-[11px] font-bold text-gray-700 uppercase tracking-wider block">
+                  <label className="font-mono text-[11px] font-semibold text-[var(--ink-muted)] uppercase tracking-wider block">
                     LinkedIn ID / URL
                   </label>
                   <input
@@ -1467,12 +1364,12 @@ export default function DashboardPage() {
                     placeholder="linkedin.com/in/your-id"
                     value={linkedInSearchId}
                     onChange={(e) => setLinkedInSearchId(e.target.value)}
-                    className="w-full px-3.5 py-2.5 bg-gray-50/80 border border-gray-200 rounded-2xl text-xs font-medium focus:bg-white focus:ring-2 focus:ring-blue-600 focus:border-blue-600 outline-none transition-all placeholder:text-gray-400"
+                    className="ledger-input"
                   />
                 </div>
 
                 <div className="md:col-span-2 space-y-1">
-                  <label className="text-[11px] font-bold text-gray-700 uppercase tracking-wider block">
+                  <label className="font-mono text-[11px] font-semibold text-[var(--ink-muted)] uppercase tracking-wider block">
                     Company (Optional)
                   </label>
                   <input
@@ -1480,40 +1377,39 @@ export default function DashboardPage() {
                     placeholder="e.g. Shipa, Careem"
                     value={targetCompanyFilter}
                     onChange={(e) => setTargetCompanyFilter(e.target.value)}
-                    className="w-full px-3.5 py-2.5 bg-gray-50/80 border border-gray-200 rounded-2xl text-xs font-medium focus:bg-white focus:ring-2 focus:ring-blue-600 focus:border-blue-600 outline-none transition-all placeholder:text-gray-400"
+                    className="ledger-input"
                   />
                 </div>
 
                 <div className="md:col-span-3 space-y-1">
-                  <label className="text-[11px] font-bold text-gray-700 uppercase tracking-wider block">
+                  <label className="font-mono text-[11px] font-semibold text-[var(--ink-muted)] uppercase tracking-wider block">
                     Target Country
                   </label>
                   <div className="relative">
                     <select
                       value={targetCountry}
                       onChange={(e) => setTargetCountry(e.target.value)}
-                      className="w-full pl-9 pr-8 py-2.5 bg-gray-50/80 border border-gray-200 rounded-2xl text-xs font-medium focus:bg-white focus:ring-2 focus:ring-blue-600 focus:border-blue-600 outline-none transition-all cursor-pointer appearance-none text-gray-800"
+                      className="ledger-input pr-8 cursor-pointer appearance-none"
                     >
-                      <option value="ae">United Arab Emirates (UAE)</option>
-                      <option value="sa">Saudi Arabia (KSA)</option>
-                      <option value="qa">Qatar</option>
-                      <option value="kw">Kuwait</option>
-                      <option value="bh">Bahrain</option>
-                      <option value="om">Oman</option>
-                      <option value="gb">United Kingdom (UK)</option>
-                      <option value="us">United States (US)</option>
+                      <option value="ae" className="bg-ink-900">United Arab Emirates (UAE)</option>
+                      <option value="sa" className="bg-ink-900">Saudi Arabia (KSA)</option>
+                      <option value="qa" className="bg-ink-900">Qatar</option>
+                      <option value="kw" className="bg-ink-900">Kuwait</option>
+                      <option value="bh" className="bg-ink-900">Bahrain</option>
+                      <option value="om" className="bg-ink-900">Oman</option>
+                      <option value="gb" className="bg-ink-900">United Kingdom (UK)</option>
+                      <option value="us" className="bg-ink-900">United States (US)</option>
                     </select>
-                    <span className="absolute left-3 top-2.5 text-gray-400 text-sm">🌍</span>
-                    <span className="absolute right-3 top-3 text-gray-400 text-[10px] pointer-events-none">▼</span>
+                    <span className="absolute right-3 top-3 text-[var(--ink-muted)] text-[10px] pointer-events-none">▼</span>
                   </div>
                 </div>
 
                 <div className="md:col-span-12 flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-[11px] font-bold text-gray-600 uppercase tracking-wider">
+                    <span className="font-mono text-[11px] font-semibold text-[var(--ink-muted)] uppercase tracking-wider">
                       Document Language:
                     </span>
-                    <div className="inline-flex flex-wrap gap-1 rounded-xl border border-gray-200 bg-gray-50 p-1 text-xs font-bold max-w-full">
+                    <div className="inline-flex flex-wrap gap-1 rounded-control border hairline bg-[var(--surface-recessed)] p-1 text-xs font-semibold max-w-full">
                       {(
                         [
                           { id: "en", label: "English" },
@@ -1525,10 +1421,10 @@ export default function DashboardPage() {
                           key={opt.id}
                           type="button"
                           onClick={() => setDocLanguage(opt.id)}
-                          className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
+                          className={`px-3 py-1 rounded-[7px] transition-colors duration-150 cursor-pointer ${
                             docLanguage === opt.id
-                              ? "bg-blue-600 text-white shadow-2xs"
-                              : "text-gray-600 hover:text-gray-900"
+                              ? "bg-[var(--accent-brass)] text-ink-950 font-bold"
+                              : "text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
                           }`}
                         >
                           {opt.label}
@@ -1540,27 +1436,27 @@ export default function DashboardPage() {
                   <button
                     type="submit"
                     disabled={searchingJobs}
-                    className="w-full md:w-auto px-6 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:bg-blue-300 text-white font-bold rounded-2xl text-xs shadow-sm hover:scale-[1.02] active:scale-95 transition-all flex items-center justify-center gap-2 cursor-pointer h-[42px]"
+                    className="brass-cta w-full md:w-auto px-6 h-[40px]"
                   >
                     {searchingJobs ? (
                       <>
-                        <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                        <span className="w-3.5 h-3.5 border-2 border-ink-950 border-t-transparent rounded-full animate-spin" />
                         <span>Searching...</span>
                       </>
                     ) : (
-                      <span>🔍 Find Jobs (Free)</span>
+                      <span>Find Jobs (Free)</span>
                     )}
                   </button>
                 </div>
               </form>
 
               {/* Feed Source & Work Mode Discovery Tabs */}
-              <div className="pt-3 border-t border-gray-100 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="pt-3 border-t hairline flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-[11px] font-bold text-gray-600 uppercase tracking-wider">
+                  <span className="font-mono text-[11px] font-semibold text-[var(--ink-muted)] uppercase tracking-wider">
                     Feed Source:
                   </span>
-                  <div className="inline-flex flex-wrap rounded-xl border border-gray-200 bg-gray-50 p-1 text-xs font-bold gap-1 max-w-full">
+                  <div className="inline-flex flex-wrap rounded-control border hairline bg-[var(--surface-recessed)] p-1 text-xs font-semibold gap-1 max-w-full">
                     {(
                       [
                         { id: "all", label: "All Verified Jobs" },
@@ -1576,10 +1472,10 @@ export default function DashboardPage() {
                           setSourceTypeFilter(src.id);
                           executeJobSearch(undefined, src.id, workModeFilter);
                         }}
-                        className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
+                        className={`px-3 py-1 rounded-[7px] transition-colors duration-150 cursor-pointer ${
                           sourceTypeFilter === src.id
-                            ? "bg-slate-900 text-white shadow-2xs"
-                            : "text-gray-600 hover:text-gray-900"
+                            ? "bg-[var(--surface-elevated)] border hairline text-[var(--ink-primary)] font-bold"
+                            : "text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
                         }`}
                       >
                         {src.label}
@@ -1589,10 +1485,10 @@ export default function DashboardPage() {
                 </div>
 
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-[11px] font-bold text-gray-600 uppercase tracking-wider">
+                  <span className="font-mono text-[11px] font-semibold text-[var(--ink-muted)] uppercase tracking-wider">
                     Work Mode:
                   </span>
-                  <div className="inline-flex flex-wrap rounded-xl border border-gray-200 bg-gray-50 p-1 text-xs font-bold gap-1">
+                  <div className="inline-flex flex-wrap rounded-control border hairline bg-[var(--surface-recessed)] p-1 text-xs font-semibold gap-1">
                     {(
                       [
                         { id: "all", label: "All Modes" },
@@ -1607,10 +1503,10 @@ export default function DashboardPage() {
                           setWorkModeFilter(wm.id);
                           executeJobSearch(undefined, sourceTypeFilter, wm.id);
                         }}
-                        className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
+                        className={`px-3 py-1 rounded-[7px] transition-colors duration-150 cursor-pointer ${
                           workModeFilter === wm.id
-                            ? "bg-emerald-600 text-white shadow-2xs"
-                            : "text-gray-600 hover:text-gray-900"
+                            ? "bg-[var(--status-verified)] text-ink-950 font-bold"
+                            : "text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
                         }`}
                       >
                         {wm.label}
@@ -1623,29 +1519,26 @@ export default function DashboardPage() {
 
             {/* 1-Click Launch Toast Notification */}
             {appliedJobToast && (
-              <div className="bg-blue-50 border border-blue-200 text-blue-900 px-4 py-3 rounded-2xl text-xs flex items-center justify-between shadow-sm animate-in slide-in-from-top-2 duration-300">
-                <div className="flex items-center gap-2.5">
-                  <span className="text-base">🚀</span>
-                  <span className="font-medium">{appliedJobToast}</span>
-                </div>
+              <div className="ledger-panel border-[var(--status-verified)]/40 text-[var(--ink-primary)] px-4 py-3 rounded-panel text-xs flex items-center justify-between">
+                <span className="font-medium">{appliedJobToast}</span>
                 <button
+                  type="button"
                   onClick={() => setAppliedJobToast(null)}
-                  className="text-blue-700 hover:text-blue-900 font-bold ml-4 cursor-pointer"
+                  className="font-mono text-[var(--ink-muted)] hover:text-[var(--ink-primary)] font-semibold ml-4 cursor-pointer"
                 >
-                  ✕
+                  Dismiss
                 </button>
               </div>
             )}
 
             {/* Hunter Job Results List */}
             <section className="space-y-4">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-extrabold text-gray-900 flex items-center gap-2">
-                  <span>📋</span>
-                  <span>Discovered Vacancies ({hunterJobs.length})</span>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-[var(--ink-primary)] font-mono tabular-nums">
+                  Discovered Vacancies ({hunterJobs.length})
                 </h3>
-                <span className="text-xs text-gray-500 font-medium">
-                  Aggregated from LinkedIn, Bayt, Indeed & Portals
+                <span className="font-mono text-[11px] text-[var(--ink-muted)]">
+                  Aggregated from LinkedIn, Bayt, Indeed &amp; Company Portals
                 </span>
               </div>
 
@@ -1653,22 +1546,22 @@ export default function DashboardPage() {
                 <div
                   role="status"
                   aria-live="polite"
-                  className="bg-blue-50 border border-blue-200 rounded-2xl px-4 py-3 flex items-center gap-3 text-xs font-bold text-blue-900 shadow-2xs"
+                  className="ledger-panel border-[var(--accent-brass)]/40 rounded-panel px-4 py-3 flex items-center gap-3 text-xs font-semibold text-[var(--accent-brass)]"
                 >
-                  <span className="w-4 h-4 border-2 border-blue-600 border-t-transparent rounded-full animate-spin shrink-0" />
+                  <span className="w-4 h-4 border-2 border-[var(--accent-brass)] border-t-transparent rounded-full animate-spin shrink-0" />
                   <span>{GENERATION_PROGRESS_STEPS[genProgressIdx]}</span>
                 </div>
               )}
 
               {searchingJobs ? (
-                <div className="text-center py-12 bg-white rounded-3xl border border-gray-200 space-y-3">
-                  <div className="w-8 h-8 border-3 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto" />
-                  <p className="text-gray-700 text-xs font-semibold">Scanning verified UAE &amp; GCC openings...</p>
+                <div className="text-center py-12 ledger-panel rounded-panel space-y-3">
+                  <div className="w-7 h-7 border-2 border-[var(--accent-brass)] border-t-transparent rounded-full animate-spin mx-auto" />
+                  <p className="text-[var(--ink-muted)] text-xs font-mono">Scanning verified UAE &amp; GCC openings...</p>
                 </div>
               ) : hunterJobs.length === 0 ? (
-                <div className="text-center py-10 px-4 bg-white rounded-3xl border border-gray-200 space-y-4">
-                  <p className="text-gray-800 text-xs font-bold">
-                    No live vacancies found right now — try broadening your job title or pick a popular UAE role:
+                <div className="text-center py-10 px-4 ledger-panel rounded-panel space-y-4">
+                  <p className="text-[var(--ink-primary)] text-xs font-semibold">
+                    No live vacancies found right now — broaden your job title or select a GCC role preset:
                   </p>
                   <div className="flex flex-wrap items-center justify-center gap-2">
                     {POPULAR_UAE_ROLES.map((rolePreset) => (
@@ -1676,7 +1569,7 @@ export default function DashboardPage() {
                         key={rolePreset}
                         type="button"
                         onClick={() => runQuickJobSearch(rolePreset)}
-                        className="px-3.5 py-1.5 rounded-full bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 text-xs font-bold cursor-pointer transition-colors"
+                        className="slate-ghost"
                       >
                         {rolePreset}
                       </button>
@@ -1721,62 +1614,48 @@ export default function DashboardPage() {
                       sessionUnlocked?.has_manager_addon || existingUnlockedApp?.has_unlocked_manager
                     );
 
-                    const publisherLower = (job.publisher || "").toLowerCase();
-                    const publisherBadge =
-                      publisherLower.includes("linkedin")
-                        ? "bg-sky-50 text-sky-700 border-sky-200"
-                        : publisherLower.includes("bayt")
-                        ? "bg-rose-50 text-rose-700 border-rose-200"
-                        : publisherLower.includes("indeed")
-                        ? "bg-indigo-50 text-indigo-700 border-indigo-200"
-                        : "bg-emerald-50 text-emerald-700 border-emerald-200";
+                    const publisherBadge = "border hairline bg-[var(--surface-recessed)] text-[var(--ink-muted)]";
 
                     return (
-                      <div
+                      <article
                         key={jobKey}
-                        className={`bg-white p-6 rounded-3xl border shadow-xs hover:shadow-md transition-all space-y-4 ${
+                        className={`ledger-panel p-5 rounded-panel space-y-4 transition-colors duration-150 ${
                           isCardUnlocked
-                            ? "border-emerald-300 ring-1 ring-emerald-100"
-                            : "border-gray-200 hover:border-blue-400"
+                            ? "border-[var(--status-verified)]/45"
+                            : "hover:border-[var(--border-hairline-strong)]"
                         }`}
                       >
                         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                          <div className="space-y-1">
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${publisherBadge}`}>
+                          <div className="space-y-1.5">
+                            <div className="flex items-center gap-2 flex-wrap font-mono text-[10px]">
+                              <span className={`px-2 py-0.5 rounded-control border ${publisherBadge}`}>
                                 via {job.source_board || job.publisher || "Web"}
                               </span>
-                              <span className="text-xs font-extrabold text-gray-900">
+                              <span className="font-sans text-xs font-bold text-[var(--ink-primary)]">
                                 {job.company_name}
                               </span>
                               {job.location && (
-                                <span className="text-[11px] text-gray-500 font-medium">
-                                  • {job.location}
+                                <span className="text-[11px] text-[var(--ink-muted)]">
+                                  · {job.location}
                                 </span>
                               )}
                               {job.external_job_id && (
-                                <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-800 border border-slate-300">
-                                  ID: {job.external_job_id} ({job.source_board || job.publisher || "Board"})
+                                <span className="px-2 py-0.5 rounded-control bg-[var(--surface-recessed)] text-[var(--ink-muted)] border hairline tabular-nums">
+                                  ID: {job.external_job_id}
                                 </span>
                               )}
                               {job.posted_date && (
-                                <span className="text-[11px] text-gray-400 font-medium">
-                                  • {job.posted_date}
+                                <span className="text-[11px] text-[var(--ink-muted)] tabular-nums">
+                                  · {job.posted_date}
                                 </span>
                               )}
                               {job.source_badge && (
-                                <span
-                                  className={`text-[10px] font-extrabold px-2.5 py-0.5 rounded-full border ${
-                                    job.source_badge.includes("Warm")
-                                      ? "bg-purple-50 text-purple-800 border-purple-200"
-                                      : "bg-indigo-50 text-indigo-800 border-indigo-200"
-                                  }`}
-                                >
+                                <span className="px-2 py-0.5 rounded-control border border-[var(--accent-brass)]/35 bg-[var(--accent-brass)]/10 text-[var(--accent-brass)] font-semibold">
                                   {job.source_badge}
                                 </span>
                               )}
                               {job.work_mode && (
-                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-gray-100 text-gray-700 border border-gray-200 capitalize">
+                                <span className="px-2 py-0.5 rounded-control bg-[var(--surface-recessed)] text-[var(--ink-muted)] border hairline capitalize">
                                   {job.work_mode}
                                 </span>
                               )}
@@ -1785,38 +1664,47 @@ export default function DashboardPage() {
                                   href={job.company_careers_url}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100 transition-colors"
+                                  className="px-2 py-0.5 rounded-control border border-[var(--status-verified)]/30 bg-[var(--status-verified)]/10 text-[var(--status-verified)] hover:bg-[var(--status-verified)]/20 transition-colors"
                                 >
                                   Company Careers Portal ↗
                                 </a>
                               )}
                               {job.verified_live_label && (
-                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-50 text-teal-700 border border-teal-200">
+                                <span className="px-2 py-0.5 rounded-control border border-[var(--status-verified)]/30 bg-[var(--status-verified)]/10 text-[var(--status-verified)]">
                                   {job.verified_live_label}
                                 </span>
                               )}
-                              {job.expat_eligibility_badge && (
-                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
-                                  {job.expat_eligibility_badge}
-                                </span>
-                              )}
+                              {job.expat_eligibility_badge && (() => {
+                                const tier = job.eligibility_tier || (job.expat_eligibility_badge.toLowerCase().includes("restricted") ? "restricted" : job.expat_eligibility_badge.toLowerCase().includes("likely") ? "likely_eligible" : "needs_verification");
+                                const badgeClass =
+                                  tier === "likely_eligible"
+                                    ? "border-[var(--status-verified)]/40 bg-[var(--status-verified)]/12 text-[var(--status-verified)] font-semibold"
+                                    : tier === "restricted"
+                                      ? "border-[var(--status-critical)]/45 bg-[var(--status-critical)]/12 text-[var(--status-critical)] font-semibold"
+                                      : "border-[var(--accent-brass)]/45 bg-[var(--accent-brass)]/12 text-[var(--accent-brass)] font-semibold";
+                                return (
+                                  <span className={`px-2 py-0.5 rounded-control border ${badgeClass}`}>
+                                    {job.expat_eligibility_badge}
+                                  </span>
+                                );
+                              })()}
                               {job.warning_flags?.map((flag) => (
                                 <span
                                   key={flag}
-                                  className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200"
+                                  className="px-2 py-0.5 rounded-control border border-[var(--accent-brass)]/35 bg-[var(--accent-brass)]/10 text-[var(--accent-brass)]"
                                 >
                                   {flag}
                                 </span>
                               ))}
                               {isCardUnlocked && (
-                                <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                <span className="px-2 py-0.5 rounded-control border border-[var(--status-verified)]/35 bg-[var(--status-verified)]/15 text-[var(--status-verified)] font-semibold tabular-nums">
                                   {cardBaselineScore && cardBaselineScore > 0
                                     ? `Estimated Keyword Alignment: ${cardBaselineScore}% -> ${cardTailoredScore}%`
-                                    : `Unlocked • ${cardTailoredScore}% Estimated Keyword Alignment`}
+                                    : `Unlocked · ${cardTailoredScore}% Estimated Keyword Alignment`}
                                 </span>
                               )}
                             </div>
-                            <h4 className="text-base font-extrabold text-gray-900 tracking-tight">
+                            <h4 className="text-base font-bold text-[var(--ink-primary)] tracking-tight">
                               {job.job_title}
                             </h4>
                           </div>
@@ -1826,31 +1714,30 @@ export default function DashboardPage() {
                               href={resolvedApplyUrl}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="text-xs bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 rounded-xl font-bold inline-flex items-center gap-1.5 shadow-xs shrink-0 transition-all"
+                              className="brass-cta shrink-0"
                             >
-                              <span>Apply on Company Portal</span>
-                              <span>↗</span>
+                              <span>Apply on Company Portal ↗</span>
                             </a>
                           )}
                         </div>
 
                         {job.job_description && (
-                          <p className="text-xs text-gray-600 leading-relaxed font-sans line-clamp-3">
+                          <p className="text-xs text-[var(--ink-muted)] leading-relaxed line-clamp-3">
                             {job.job_description}
                           </p>
                         )}
 
                         {(job.visa_feasibility_note || job.match_rationale) && (
-                          <div className="rounded-2xl bg-slate-50 border border-slate-200/80 px-3.5 py-2.5 space-y-1 text-[11px] text-slate-700">
+                          <div className="ledger-recessed rounded-control px-3.5 py-2.5 space-y-1 text-[11px] text-[var(--ink-muted)]">
                             {job.match_rationale && (
                               <p>
-                                <span className="font-bold text-slate-900">Why it fits: </span>
+                                <span className="font-semibold text-[var(--ink-primary)]">Why this matches you: </span>
                                 {job.match_rationale}
                               </p>
                             )}
                             {job.visa_feasibility_note && (
-                              <p className="text-slate-600">
-                                <span className="font-semibold text-slate-800">Visa Guidance: </span>
+                              <p>
+                                <span className="font-semibold text-[var(--ink-primary)]">Visa Guidance: </span>
                                 {job.visa_feasibility_note}
                               </p>
                             )}
@@ -1858,16 +1745,16 @@ export default function DashboardPage() {
                         )}
 
                         {isCardUnlocked && activeAppId ? (
-                          <div className="pt-3 border-t border-emerald-100 space-y-3">
+                          <div className="pt-3 border-t hairline space-y-3">
                             {((sessionUnlocked?.added_keywords && sessionUnlocked.added_keywords.length > 0) ||
                               (sessionUnlocked?.diff_highlights && sessionUnlocked.diff_highlights.length > 0)) && (
-                              <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3 space-y-1.5">
+                              <div className="ledger-recessed rounded-control p-3 space-y-1.5">
                                 <div className="flex items-center justify-between gap-2 flex-wrap">
-                                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-700">
-                                    Truth-Lock Diff (Fact-Checked Against Your Profile)
+                                  <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--ink-primary)]">
+                                    Truth-Lock Diff (Verified Against Profile)
                                   </span>
                                   {typeof sessionUnlocked.revisions_remaining === "number" && (
-                                    <span className="text-[10px] font-semibold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-full">
+                                    <span className="font-mono text-[10px] text-[var(--accent-brass)]">
                                       {sessionUnlocked.revisions_remaining > 0
                                         ? `${sessionUnlocked.revisions_remaining} Free Revision (30d)`
                                         : "Free 30d revision used"}
@@ -1879,7 +1766,7 @@ export default function DashboardPage() {
                                     {sessionUnlocked.added_keywords.map((kw) => (
                                       <span
                                         key={kw}
-                                        className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200"
+                                        className="font-mono text-[10px] px-2 py-0.5 rounded-control bg-[var(--status-verified)]/10 text-[var(--status-verified)] border border-[var(--status-verified)]/30"
                                       >
                                         + {kw}
                                       </span>
@@ -1887,7 +1774,7 @@ export default function DashboardPage() {
                                   </div>
                                 )}
                                 {sessionUnlocked.diff_highlights && sessionUnlocked.diff_highlights.length > 0 && (
-                                  <ul className="space-y-0.5 text-[11px] text-slate-600 list-disc pl-4">
+                                  <ul className="space-y-0.5 text-[11px] text-[var(--ink-muted)] list-disc pl-4">
                                     {sessionUnlocked.diff_highlights.map((item, dIdx) => (
                                       <li key={dIdx}>{item}</li>
                                     ))}
@@ -1896,14 +1783,14 @@ export default function DashboardPage() {
                               </div>
                             )}
                             {cardKeywords.length > 0 && (
-                              <div className="flex flex-wrap items-center gap-1.5 bg-emerald-50/70 border border-emerald-200/80 rounded-xl px-3 py-2">
-                                <span className="text-[10px] font-bold uppercase tracking-wide text-emerald-800 mr-1">
-                                  Top Added Keywords:
+                              <div className="flex flex-wrap items-center gap-1.5 ledger-recessed rounded-control px-3 py-2">
+                                <span className="font-mono text-[10px] font-semibold uppercase tracking-wide text-[var(--status-verified)] mr-1">
+                                  Added Keywords:
                                 </span>
                                 {cardKeywords.map((kw) => (
                                   <span
                                     key={kw}
-                                    className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white text-emerald-800 border border-emerald-200"
+                                    className="font-mono text-[10px] px-2 py-0.5 rounded-control bg-[var(--surface-elevated)] text-[var(--ink-primary)] border hairline"
                                   >
                                     + {kw}
                                   </span>
@@ -1916,17 +1803,17 @@ export default function DashboardPage() {
                                   type="button"
                                   onClick={() => handleDownloadPdf(activeAppId, "cv")}
                                   disabled={Boolean(downloadingPdf)}
-                                  className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-800 rounded-xl text-xs font-bold transition-all cursor-pointer"
+                                  className="slate-ghost"
                                 >
-                                  {downloadingPdf === "cv" ? "Downloading CV..." : "Download ATS CV (PDF)"}
+                                  {downloadingPdf === "cv" ? "Downloading CV..." : "Download CV (PDF)"}
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => handleDownloadPdf(activeAppId, "cover_letter")}
                                   disabled={Boolean(downloadingPdf)}
-                                  className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-800 rounded-xl text-xs font-bold transition-all cursor-pointer"
+                                  className="slate-ghost"
                                 >
-                                  {downloadingPdf === "cover_letter" ? "Downloading..." : "Download Cover Letter (PDF)"}
+                                  {downloadingPdf === "cover_letter" ? "Downloading..." : "Cover Letter (PDF)"}
                                 </button>
                                 <button
                                   type="button"
@@ -1940,21 +1827,21 @@ export default function DashboardPage() {
                                       setError(err instanceof Error ? err.message : "CV DOCX download failed. Please try again.");
                                     })
                                   }
-                                  className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-800 rounded-xl text-xs font-bold transition-all cursor-pointer"
+                                  className="slate-ghost"
                                 >
                                   CV (DOCX)
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => viewDetail(activeAppId)}
-                                  className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all cursor-pointer"
+                                  className="brass-cta"
                                 >
                                   View Full Package
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => router.push(`/simulator?application_id=${activeAppId}&autostart=1`)}
-                                  className="px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold inline-flex items-center gap-1.5 shadow-xs transition-all cursor-pointer"
+                                  className="slate-ghost"
                                 >
                                   <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><line x1="12" x2="12" y1="19" y2="22" /></svg>
                                   <span>Voice Mock Interview</span>
@@ -1976,20 +1863,20 @@ export default function DashboardPage() {
                                     );
                                   }
                                 }}
-                                className="px-3.5 py-1.5 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-bold transition-all cursor-pointer"
+                                className="slate-ghost border-[var(--accent-brass)]/40 text-[var(--accent-brass)]"
                               >
                                 {hasMgrUnlocked
                                   ? "View Line Manager"
                                   : isAdmin
-                                  ? "Unlock Line Manager (Free for Admin)"
+                                  ? "Unlock Line Manager (Free)"
                                   : "Unlock Line Manager (10 AED)"}
                               </button>
                             </div>
 
                             {existingUnlockedApp && (
-                              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-emerald-100">
+                              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t hairline">
                                 <div className="flex flex-wrap items-center gap-1.5">
-                                  <span className="text-[10px] font-bold uppercase tracking-wider text-gray-500 mr-1">
+                                  <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--ink-muted)] mr-1">
                                     Tracker:
                                   </span>
                                   {(
@@ -2013,12 +1900,12 @@ export default function DashboardPage() {
                                         type="button"
                                         disabled={updatingStatusId === activeAppId}
                                         onClick={() => handleUpdatePipelineStatus(activeAppId, st.id)}
-                                        className={`px-2.5 py-1 rounded-full text-[10px] font-bold border cursor-pointer transition-all ${
+                                        className={`px-2.5 py-1 rounded-control font-mono text-[10px] font-semibold border cursor-pointer transition-colors duration-150 ${
                                           active
-                                            ? "bg-blue-600 text-white border-blue-600"
+                                            ? "bg-[var(--accent-brass)] text-ink-950 border-[var(--accent-brass)]"
                                             : st.id === "followup_sent" && cardFollowupDue
-                                            ? "bg-amber-50 text-amber-800 border-amber-300 hover:border-amber-500"
-                                            : "bg-white text-gray-600 border-gray-200 hover:border-blue-400"
+                                            ? "border-[var(--accent-brass)]/50 text-[var(--accent-brass)]"
+                                            : "hairline bg-[var(--surface-recessed)] text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
                                         }`}
                                       >
                                         {pillText}
@@ -2031,7 +1918,7 @@ export default function DashboardPage() {
                                     href={buildDay3FollowUpGmailUrl(existingUnlockedApp)}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    className="px-3 py-1 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-[11px] font-bold"
+                                    className="brass-cta !px-3 !py-1 text-[11px]"
                                   >
                                     Send Day-3 Follow-Up in Gmail ↗
                                   </a>
@@ -2040,15 +1927,15 @@ export default function DashboardPage() {
                             )}
                           </div>
                         ) : (
-                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-gray-100">
-                            <div className="text-[11px] text-gray-500 font-medium flex flex-wrap items-center gap-2">
-                              <span>Tailored ATS CV + STAR Cover Letter + Interview Pack + Direct Apply Link</span>
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t hairline">
+                            <div className="text-[11px] text-[var(--ink-muted)] flex flex-wrap items-center gap-2">
+                              <span>Tailored CV + STAR Cover Letter + Interview Pack + Direct Apply Link</span>
                               {job.source_board === "LinkedIn Post" && (job.apply_url || job.job_url) && (
                                 <a
                                   href={job.apply_url || job.job_url}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="px-2.5 py-1 bg-purple-50 hover:bg-purple-100 text-purple-800 border border-purple-200 rounded-lg font-bold"
+                                  className="slate-ghost !py-1 text-[11px]"
                                 >
                                   View Hiring Post
                                 </a>
@@ -2065,11 +1952,11 @@ export default function DashboardPage() {
                                 }
                                 setPackPreviewTarget({ job, cardIndex: idx });
                               }}
-                              className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:bg-blue-300 text-white rounded-xl text-xs font-bold shadow-xs hover:scale-105 active:scale-95 transition-all flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
+                              className="brass-cta whitespace-nowrap"
                             >
                               {isGenerating ? (
                                 <>
-                                  <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                                  <span className="w-3.5 h-3.5 border-2 border-ink-950 border-t-transparent rounded-full animate-spin" />
                                   <span>{GENERATION_PROGRESS_STEPS[genProgressIdx]}</span>
                                 </>
                               ) : (
@@ -2078,7 +1965,7 @@ export default function DashboardPage() {
                             </button>
                           </div>
                         )}
-                      </div>
+                      </article>
                     );
                   })}
                 </div>
@@ -2087,10 +1974,10 @@ export default function DashboardPage() {
 
             {/* Application Cards List ("My Packs") */}
             <section className="space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b hairline pb-3">
                 <div>
-                  <h2 className="text-base font-bold text-gray-900">Your Application Pipeline &amp; My Packs</h2>
-                  <p className="text-[11px] text-gray-500">Search saved packs by company, role title, or date window and use your free 30-day revision.</p>
+                  <h2 className="font-display text-2xl text-[var(--ink-primary)]">Your Application Pipeline &amp; My Packs</h2>
+                  <p className="text-xs text-[var(--ink-muted)]">Search saved packs by company, role title, or date window and use your free 30-day revision.</p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <input
@@ -2098,33 +1985,33 @@ export default function DashboardPage() {
                     value={packSearchQuery}
                     onChange={(e) => setPackSearchQuery(e.target.value)}
                     placeholder="Filter My Packs (company or role)..."
-                    className="px-3 py-1.5 border border-gray-300 bg-white rounded-xl text-xs focus:ring-2 focus:ring-blue-600 outline-none w-52"
+                    className="ledger-input w-52 py-1.5"
                   />
                   <select
                     value={packDateFilter}
                     onChange={(e) => setPackDateFilter(e.target.value as "all" | "7d" | "30d")}
-                    className="px-3 py-1.5 border border-gray-300 bg-white rounded-xl text-xs focus:ring-2 focus:ring-blue-600 outline-none"
+                    className="ledger-input w-auto py-1.5"
                   >
-                    <option value="all">All Dates</option>
-                    <option value="7d">Last 7 Days</option>
-                    <option value="30d">Last 30 Days</option>
+                    <option value="all" className="bg-ink-900">All Dates</option>
+                    <option value="7d" className="bg-ink-900">Last 7 Days</option>
+                    <option value="30d" className="bg-ink-900">Last 30 Days</option>
                   </select>
                   {applications.some((a) => a.status === "preparing" || a.status === "analyzing") && (
-                    <div className="flex items-center gap-2 text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 px-3 py-1 rounded-full animate-pulse">
-                      <span className="w-2 h-2 rounded-full bg-blue-600 animate-ping" />
-                      <span>Synthesizing assets... (Live auto-polling)</span>
+                    <div className="flex items-center gap-2 font-mono text-[11px] font-semibold text-[var(--accent-brass)] border border-[var(--accent-brass)]/35 bg-[var(--accent-brass)]/10 px-3 py-1 rounded-control">
+                      <span className="w-2 h-2 rounded-full bg-[var(--accent-brass)] animate-ping" />
+                      <span>Synthesizing assets...</span>
                     </div>
                   )}
-                  <span className="text-xs text-gray-500">{applications.length} applications</span>
+                  <span className="font-mono text-xs tabular-nums text-[var(--ink-muted)]">{applications.length} packs</span>
                 </div>
               </div>
 
               {applications.length === 0 ? (
-                <div className="text-center py-12 bg-white rounded-3xl border border-gray-200">
-                  <p className="text-gray-500 text-xs">No applications analyzed yet. Paste a job opportunity above.</p>
+                <div className="text-center py-12 ledger-panel rounded-panel">
+                  <p className="text-[var(--ink-muted)] text-xs">No applications analyzed yet. Search live vacancies above to build a pack.</p>
                 </div>
               ) : (
-                <div className="space-y-4">
+                <div className="space-y-3">
                   {applications
                     .filter((app) => {
                       const q = packSearchQuery.trim().toLowerCase();
@@ -2145,70 +2032,60 @@ export default function DashboardPage() {
                     const radius = 22;
                     const circumference = 2 * Math.PI * radius;
                     const ringColor =
-                      app.fit_score >= 80 ? "stroke-emerald-500" : app.fit_score >= 60 ? "stroke-amber-500" : "stroke-red-500";
+                      app.fit_score >= 80
+                        ? "stroke-[var(--status-verified)]"
+                        : app.fit_score >= 60
+                          ? "stroke-[var(--accent-brass)]"
+                          : "stroke-[var(--status-critical)]";
                     const followupDue = isAppFollowupDue(app);
                     const trackerStatus = app.application_status || "unlocked";
 
                     return (
-                      <div
+                      <article
                         key={app.id}
-                        className={`p-5 rounded-3xl border shadow-sm hover:shadow-md transition-all flex flex-col md:flex-row md:items-center justify-between gap-5 animate-in slide-in-from-bottom-3 duration-300 ${
-                          followupDue
-                            ? "bg-amber-50/40 border-amber-400 ring-1 ring-amber-200"
-                            : "bg-white border-gray-200 hover:border-blue-400"
+                        className={`ledger-panel p-5 rounded-panel flex flex-col md:flex-row md:items-center justify-between gap-5 ${
+                          followupDue ? "border-[var(--accent-brass)]/50" : ""
                         }`}
                       >
                         <div className="flex items-start sm:items-center gap-4 flex-1">
-                          {/* Animated Fit Score Ring */}
                           <div className="relative w-14 h-14 shrink-0 flex items-center justify-center">
                             <svg className="w-full h-full transform -rotate-90" viewBox="0 0 56 56">
-                              <circle cx="28" cy="28" r={radius} className="stroke-gray-100" strokeWidth="5" fill="transparent" />
+                              <circle cx="28" cy="28" r={radius} stroke="oklch(0.945 0.011 85 / 0.1)" strokeWidth="4.5" fill="transparent" />
                               <circle
                                 cx="28"
                                 cy="28"
                                 r={radius}
-                                className={`${ringColor} transition-all duration-1000 ease-out`}
-                                strokeWidth="5"
+                                className={ringColor}
+                                strokeWidth="4.5"
                                 strokeDasharray={circumference}
                                 strokeDashoffset={circumference - ((app.fit_score || 0) / 100) * circumference}
                                 strokeLinecap="round"
                                 fill="transparent"
                               />
                             </svg>
-                            <span className="absolute text-xs font-black text-gray-900">{app.fit_score}%</span>
+                            <span className="absolute font-mono text-xs font-semibold tabular-nums text-[var(--ink-primary)]">{app.fit_score}%</span>
                           </div>
 
                           <div className="space-y-1.5 flex-1">
                             <div className="flex items-center gap-2 flex-wrap">
-                              <h3 className="font-bold text-gray-900 text-sm">{app.job_posting?.job_title}</h3>
-                              <span className="text-xs text-gray-500">at {app.job_posting?.company_name}</span>
-                              <span
-                                className={`text-[10px] px-2 py-0.5 rounded-full font-bold uppercase ${
-                                  app.status === "package_ready"
-                                    ? "bg-green-100 text-green-800"
-                                    : app.status === "outreach_sent"
-                                    ? "bg-purple-100 text-purple-800"
-                                    : app.status === "preparing" || app.status === "analyzing"
-                                    ? "bg-blue-100 text-blue-800 animate-pulse"
-                                    : "bg-amber-100 text-amber-800"
-                                }`}
-                              >
+                              <h3 className="font-semibold text-[var(--ink-primary)] text-sm">{app.job_posting?.job_title}</h3>
+                              <span className="text-xs text-[var(--ink-muted)]">at {app.job_posting?.company_name}</span>
+                              <span className="font-mono text-[10px] px-2 py-0.5 rounded-control border hairline bg-[var(--surface-recessed)] text-[var(--ink-muted)] uppercase">
                                 {app.status.replace("_", " ")}
                               </span>
 
                               {app.is_unlocked && (
-                                <span className="text-[10px] px-2 py-0.5 rounded-full font-bold uppercase bg-emerald-100 text-emerald-800 border border-emerald-200">
-                                  ✓ UNLOCKED
+                                <span className="font-mono text-[10px] px-2 py-0.5 rounded-control font-semibold uppercase bg-[var(--status-verified)]/10 text-[var(--status-verified)] border border-[var(--status-verified)]/30">
+                                  UNLOCKED
                                 </span>
                               )}
 
                               {followupDue && (
-                                <span className="text-[10px] px-2.5 py-0.5 rounded-full font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                                <span className="font-mono text-[10px] px-2 py-0.5 rounded-control font-semibold bg-[var(--accent-brass)]/15 text-[var(--accent-brass)] border border-[var(--accent-brass)]/35">
                                   Day-3 Follow-Up Due
                                 </span>
                               )}
 
-                              {/* 5-Day Cadence Tracker Badge */}
                               {(() => {
                                 if (app.status !== "outreach_sent") return null;
                                 const sentAtStr = app.line_manager_info?.outreach_sent_at || app.created_at;
@@ -2216,34 +2093,32 @@ export default function DashboardPage() {
                                 const diffDays = Math.floor((Date.now() - sentAt) / (1000 * 60 * 60 * 24));
                                 if (diffDays >= 5) {
                                   return (
-                                    <span className="text-[10px] px-2.5 py-0.5 rounded-full font-bold bg-red-100 text-red-800 border border-red-200 animate-pulse flex items-center gap-1 shadow-2xs">
-                                      ⚠️ Follow-up Needed: Send a polite check-in.
+                                    <span className="font-mono text-[10px] px-2 py-0.5 rounded-control font-semibold bg-[var(--status-critical)]/15 text-[var(--status-critical)] border border-[var(--status-critical)]/35">
+                                      Follow-up Needed ({diffDays}d)
                                     </span>
                                   );
                                 }
                                 return (
-                                  <span className="text-[10px] px-2 py-0.5 rounded-full font-semibold bg-emerald-50 text-emerald-700 border border-emerald-100">
-                                    ✓ Outreach Sent ({diffDays}d ago • Follow-up in {5 - diffDays}d)
+                                  <span className="font-mono text-[10px] px-2 py-0.5 rounded-control bg-[var(--status-verified)]/10 text-[var(--status-verified)] border border-[var(--status-verified)]/30 tabular-nums">
+                                    Outreach Sent ({diffDays}d ago · bump in {5 - diffDays}d)
                                   </span>
                                 );
                               })()}
                             </div>
 
-                            {/* Skills Tags */}
                             <div className="flex flex-wrap gap-1.5 pt-1">
                               {app.matched_skills?.slice(0, 5).map((s) => (
-                                <span key={s} className="text-[10px] font-semibold bg-emerald-50 text-emerald-700 px-2 py-0.5 rounded-full border border-emerald-100 animate-in fade-in duration-200">
-                                  ✓ {s}
+                                <span key={s} className="font-mono text-[10px] bg-[var(--status-verified)]/10 text-[var(--status-verified)] px-2 py-0.5 rounded-control border border-[var(--status-verified)]/25">
+                                  + {s}
                                 </span>
                               ))}
                               {app.missing_skills?.slice(0, 3).map((s) => (
-                                <span key={s} className="text-[10px] font-semibold bg-red-50 text-red-700 px-2 py-0.5 rounded-full border border-red-100 animate-in fade-in duration-200">
-                                  ✕ {s}
+                                <span key={s} className="font-mono text-[10px] bg-[var(--status-critical)]/10 text-[var(--status-critical)] px-2 py-0.5 rounded-control border border-[var(--status-critical)]/25">
+                                  - {s}
                                 </span>
                               ))}
                             </div>
 
-                            {/* Interactive Application Pipeline Tracker */}
                             {app.is_unlocked && (
                               <div className="flex flex-wrap items-center gap-1.5 pt-2">
                                 {(
@@ -2260,12 +2135,12 @@ export default function DashboardPage() {
                                     type="button"
                                     disabled={updatingStatusId === app.id}
                                     onClick={() => handleUpdatePipelineStatus(app.id, st.id)}
-                                    className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border cursor-pointer transition-all ${
+                                    className={`px-2.5 py-0.5 rounded-control font-mono text-[10px] font-semibold border cursor-pointer transition-colors duration-150 ${
                                       trackerStatus === st.id
-                                        ? "bg-blue-600 text-white border-blue-600"
+                                        ? "bg-[var(--accent-brass)] text-ink-950 border-[var(--accent-brass)]"
                                         : st.id === "followup_sent" && followupDue
-                                        ? "bg-amber-50 text-amber-800 border-amber-300 hover:border-amber-500"
-                                        : "bg-white text-gray-600 border-gray-200 hover:border-blue-400"
+                                        ? "border-[var(--accent-brass)]/50 text-[var(--accent-brass)]"
+                                        : "hairline bg-[var(--surface-recessed)] text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
                                     }`}
                                   >
                                     {st.id === "followup_sent" && followupDue && trackerStatus !== "followup_sent"
@@ -2278,7 +2153,7 @@ export default function DashboardPage() {
                                     href={buildDay3FollowUpGmailUrl(app)}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500 hover:bg-amber-600 text-white"
+                                    className="brass-cta !px-2.5 !py-0.5 text-[10px]"
                                   >
                                     Send Day-3 Follow-Up in Gmail ↗
                                   </a>
@@ -2288,18 +2163,17 @@ export default function DashboardPage() {
                           </div>
                         </div>
 
-                        {/* Action Buttons */}
                         <div className="flex items-center gap-2 shrink-0">
                           {app.status === "preparing" || app.status === "analyzing" ? (
-                            <div className="w-48 bg-blue-50 border border-blue-200 p-2.5 rounded-xl text-center space-y-1.5">
+                            <div className="w-48 ledger-recessed p-2.5 rounded-control text-center space-y-1.5">
                               <div className="flex items-center justify-center gap-1.5">
-                                <span className="w-2.5 h-2.5 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
-                                <span className="text-[11px] font-bold text-blue-700">
+                                <span className="w-2.5 h-2.5 border-2 border-[var(--accent-brass)] border-t-transparent rounded-full animate-spin" />
+                                <span className="font-mono text-[11px] font-semibold text-[var(--accent-brass)]">
                                   {app.status === "analyzing" ? "Bot 3 analyzing..." : "Bot 4 writing..."}
                                 </span>
                               </div>
-                              <div className="w-full bg-blue-200 h-1.5 rounded-full overflow-hidden">
-                                <div className="bg-blue-600 h-full w-2/3 animate-pulse" />
+                              <div className="w-full bg-[var(--surface-elevated)] h-1 rounded-full overflow-hidden">
+                                <div className="bg-[var(--accent-brass)] h-full w-2/3 animate-pulse" />
                               </div>
                             </div>
                           ) : app.status === "package_ready" || app.status === "outreach_sent" ? (
@@ -2307,14 +2181,15 @@ export default function DashboardPage() {
                               <button
                                 type="button"
                                 onClick={() => router.push(`/simulator?application_id=${app.id}&autostart=1`)}
-                                className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold shadow-md hover:scale-105 active:scale-95 transition-all inline-flex items-center gap-1.5 cursor-pointer"
+                                className="slate-ghost"
                               >
                                 <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><line x1="12" x2="12" y1="19" y2="22" /></svg>
                                 <span>Voice Mock Interview</span>
                               </button>
                               <button
+                                type="button"
                                 onClick={() => viewDetail(app.id)}
-                                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-md hover:scale-105 active:scale-95 transition-all flex items-center gap-1.5 cursor-pointer"
+                                className="brass-cta"
                               >
                                 <span>View Package</span>
                               </button>
@@ -2328,7 +2203,7 @@ export default function DashboardPage() {
                                     type="button"
                                     disabled={revisingAppId === app.id}
                                     onClick={() => handleReviseApplication(app.id)}
-                                    className="px-3.5 py-2 bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 rounded-xl text-xs font-bold transition-all cursor-pointer disabled:opacity-60"
+                                    className="slate-ghost"
                                   >
                                     {revisingAppId === app.id
                                       ? "Revising Pack..."
@@ -2341,15 +2216,16 @@ export default function DashboardPage() {
                             </div>
                           ) : (
                             <button
+                              type="button"
                               onClick={() => handlePrepare(app.id)}
                               disabled={preparingId === app.id}
-                              className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-md hover:scale-105 active:scale-95 transition-all flex items-center gap-1.5 cursor-pointer"
+                              className="brass-cta"
                             >
-                              <span>⚡</span> Generate Package
+                              Generate Package
                             </button>
                           )}
                         </div>
-                      </div>
+                      </article>
                     );
                   })}
                 </div>
@@ -2360,22 +2236,18 @@ export default function DashboardPage() {
 
         {/* Tab 2: Community View */}
         {mainTab === "community" && (
-          <div className="space-y-6 animate-in fade-in duration-300">
-            {/* Existing Community Job Feed Banner */}
-            <div className="bg-white p-6 rounded-3xl border border-gray-200 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-6">
+            <div className="ledger-panel p-5 sm:p-6 rounded-panel flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="space-y-1">
-                <span className="inline-flex px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-blue-50 text-blue-700 border border-blue-200">
+                <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--accent-brass)]">
                   Community Job Feed &amp; Verified Reviews
                 </span>
-                <h3 className="text-base font-bold text-gray-900">GCC Community Board</h3>
-                <p className="text-xs text-gray-500 max-w-xl">
+                <h3 className="font-display text-2xl text-[var(--ink-primary)]">GCC Community Board</h3>
+                <p className="text-xs text-[var(--ink-muted)] max-w-xl">
                   Browse peer-shared openings across UAE, KSA, and Qatar, or share your verified career experience below.
                 </p>
               </div>
-              <Link
-                href="/community"
-                className="inline-flex items-center justify-center px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-sm transition-all shrink-0"
-              >
+              <Link href="/community" className="brass-cta shrink-0">
                 Open Full Community Job Board
               </Link>
             </div>
@@ -2384,21 +2256,21 @@ export default function DashboardPage() {
               {/* Write a Review Form */}
               <form
                 onSubmit={handleCreateReview}
-                className="lg:col-span-5 bg-white p-6 rounded-3xl border border-gray-200 shadow-sm space-y-4"
+                className="lg:col-span-5 ledger-panel p-5 sm:p-6 rounded-panel space-y-4"
               >
                 <div>
-                  <h4 className="text-sm font-black text-gray-900">Write a Review (1-5 Stars)</h4>
-                  <p className="text-xs text-gray-500 mt-0.5">
-                    Help fellow GCC job seekers with transparent role-fit and interview feedback.
+                  <h4 className="text-sm font-bold text-[var(--ink-primary)]">Write a Review (1-5 Stars)</h4>
+                  <p className="text-xs text-[var(--ink-muted)] mt-0.5">
+                    Help fellow GCC candidates with transparent role-fit and interview feedback.
                   </p>
                 </div>
 
                 {reviewFeedback && (
                   <div
-                    className={`px-3.5 py-2.5 rounded-xl text-xs font-medium border ${
+                    className={`px-3.5 py-2.5 rounded-control text-xs font-medium border ${
                       reviewFeedback.type === "success"
-                        ? "bg-emerald-50 border-emerald-200 text-emerald-800"
-                        : "bg-red-50 border-red-200 text-red-700"
+                        ? "bg-[var(--status-verified)]/10 border-[var(--status-verified)]/35 text-[var(--status-verified)]"
+                        : "bg-[var(--status-critical)]/10 border-[var(--status-critical)]/35 text-[var(--status-critical)]"
                     }`}
                   >
                     {reviewFeedback.text}
@@ -2406,7 +2278,7 @@ export default function DashboardPage() {
                 )}
 
                 <div className="space-y-1.5">
-                  <label className="block text-[11px] font-bold text-gray-700">Star Rating</label>
+                  <label className="block font-mono text-[11px] font-semibold text-[var(--ink-muted)]">Star Rating</label>
                   <div className="flex items-center gap-1.5">
                     {[1, 2, 3, 4, 5].map((star) => (
                       <button
@@ -2414,13 +2286,13 @@ export default function DashboardPage() {
                         type="button"
                         onClick={() => setReviewRating(star)}
                         aria-label={`Rate ${star} stars`}
-                        className="p-1 rounded-lg hover:bg-amber-50 transition-colors cursor-pointer"
+                        className="p-1 rounded-control hover:bg-white/5 transition-colors cursor-pointer"
                       >
                         <svg
-                          className={`w-6 h-6 ${
+                          className={`w-5 h-5 ${
                             star <= reviewRating
-                              ? "fill-amber-400 text-amber-400"
-                              : "fill-gray-200 text-gray-300"
+                              ? "fill-[var(--accent-brass)] text-[var(--accent-brass)]"
+                              : "fill-white/10 text-white/10"
                           }`}
                           viewBox="0 0 20 20"
                           fill="currentColor"
@@ -2429,24 +2301,24 @@ export default function DashboardPage() {
                         </svg>
                       </button>
                     ))}
-                    <span className="text-xs font-bold text-gray-700 ml-1">{reviewRating} / 5</span>
+                    <span className="font-mono text-xs font-semibold tabular-nums text-[var(--ink-primary)] ml-1">{reviewRating} / 5</span>
                   </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-[11px] font-bold text-gray-700 mb-1">Display Name</label>
+                    <label className="block font-mono text-[11px] font-semibold text-[var(--ink-muted)] mb-1">Display Name</label>
                     <input
                       type="text"
                       value={reviewDisplayName}
                       onChange={(e) => setReviewDisplayName(e.target.value)}
                       placeholder="e.g. Amina K."
                       maxLength={80}
-                      className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs bg-white text-gray-900 focus:border-blue-500 outline-none"
+                      className="ledger-input"
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-bold text-gray-700 mb-1">City</label>
+                    <label className="block font-mono text-[11px] font-semibold text-[var(--ink-muted)] mb-1">City</label>
                     <input
                       type="text"
                       value={reviewCity}
@@ -2454,13 +2326,13 @@ export default function DashboardPage() {
                       placeholder="Dubai, Riyadh, Doha"
                       required
                       maxLength={80}
-                      className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs bg-white text-gray-900 focus:border-blue-500 outline-none"
+                      className="ledger-input"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-bold text-gray-700 mb-1">Target Role</label>
+                  <label className="block font-mono text-[11px] font-semibold text-[var(--ink-muted)] mb-1">Target Role</label>
                   <input
                     type="text"
                     value={reviewTargetRole}
@@ -2468,12 +2340,12 @@ export default function DashboardPage() {
                     placeholder="e.g. Product Manager, Sales Executive"
                     required
                     maxLength={120}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs bg-white text-gray-900 focus:border-blue-500 outline-none"
+                    className="ledger-input"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-bold text-gray-700 mb-1">Your Review</label>
+                  <label className="block font-mono text-[11px] font-semibold text-[var(--ink-muted)] mb-1">Your Review</label>
                   <textarea
                     rows={4}
                     value={reviewComment}
@@ -2482,18 +2354,18 @@ export default function DashboardPage() {
                     required
                     minLength={5}
                     maxLength={1200}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs bg-white text-gray-900 focus:border-blue-500 outline-none resize-y"
+                    className="ledger-input resize-y"
                   />
                 </div>
 
-                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900">
-                  Community Guideline: Please share constructive career insights only and do not defame or target specific companies or recruiters.
+                <div className="ledger-recessed p-3 rounded-control border-[var(--accent-brass)]/30 text-[11px] text-[var(--ink-muted)]">
+                  Community Guideline: Share constructive career insights only and do not defame specific companies or recruiters.
                 </div>
 
                 <button
                   type="submit"
                   disabled={submittingReview}
-                  className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-sm transition-all cursor-pointer disabled:opacity-50"
+                  className="brass-cta w-full py-2.5"
                 >
                   {submittingReview ? "Publishing Review..." : "Publish Verified Review"}
                 </button>
@@ -2502,47 +2374,47 @@ export default function DashboardPage() {
               {/* Verified Community Reviews & Comments Feed */}
               <div className="lg:col-span-7 space-y-4">
                 <div className="flex items-center justify-between px-1">
-                  <h4 className="text-sm font-black text-gray-900">
+                  <h4 className="font-mono text-xs font-semibold uppercase tracking-wider text-[var(--ink-primary)] tabular-nums">
                     Verified Candidate Reviews ({reviews.length})
                   </h4>
-                  <Link href="/match" className="text-xs font-bold text-blue-600 hover:underline">
+                  <Link href="/match" className="font-mono text-xs text-[var(--accent-brass)] hover:underline">
                     View Public Showcase
                   </Link>
                 </div>
 
                 {loadingReviews ? (
-                  <div className="bg-white p-8 rounded-3xl border border-gray-200 text-center text-xs text-gray-500">
+                  <div className="ledger-panel p-8 rounded-panel text-center text-xs text-[var(--ink-muted)]">
                     Loading verified community reviews...
                   </div>
                 ) : reviews.length === 0 ? (
-                  <div className="bg-white p-8 rounded-3xl border border-dashed border-gray-300 text-center space-y-2">
-                    <p className="text-sm font-bold text-gray-900">No reviews yet</p>
-                    <p className="text-xs text-gray-500">
+                  <div className="ledger-panel p-8 rounded-panel text-center space-y-2">
+                    <p className="text-sm font-bold text-[var(--ink-primary)]">No reviews yet</p>
+                    <p className="text-xs text-[var(--ink-muted)]">
                       Be the first candidate to share your GCC application experience on the left.
                     </p>
                   </div>
                 ) : (
-                  <div className="space-y-4">
+                  <div className="space-y-3">
                     {reviews.map((rev) => {
                       const isExpanded = Boolean(expandedReviews[rev.id]);
                       const comments = rev.comments || [];
                       return (
                         <article
                           key={rev.id}
-                          className="bg-white p-5 rounded-3xl border border-gray-200 shadow-sm space-y-3"
+                          className="ledger-panel p-5 rounded-panel space-y-3"
                         >
                           <div className="flex flex-wrap items-start justify-between gap-2">
                             <div className="space-y-1 min-w-0">
                               <div className="flex flex-wrap items-center gap-2">
-                                <span className="text-sm font-extrabold text-gray-900">{rev.display_name}</span>
-                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                                <span className="text-sm font-bold text-[var(--ink-primary)]">{rev.display_name}</span>
+                                <span className="px-2 py-0.5 rounded-control font-mono text-[10px] border border-[var(--accent-brass)]/35 bg-[var(--accent-brass)]/10 text-[var(--accent-brass)]">
                                   {rev.target_role}
                                 </span>
-                                <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-gray-100 text-gray-700">
+                                <span className="px-2 py-0.5 rounded-control font-mono text-[10px] border hairline bg-[var(--surface-recessed)] text-[var(--ink-muted)]">
                                   {rev.city}
                                 </span>
                                 {rev.is_featured && (
-                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                  <span className="px-2 py-0.5 rounded-control font-mono text-[10px] bg-[var(--status-verified)]/10 text-[var(--status-verified)] border border-[var(--status-verified)]/30">
                                     Featured
                                   </span>
                                 )}
@@ -2553,8 +2425,8 @@ export default function DashboardPage() {
                                     key={star}
                                     className={`w-3.5 h-3.5 ${
                                       star <= rev.rating
-                                        ? "fill-amber-400 text-amber-400"
-                                        : "fill-gray-200 text-gray-300"
+                                        ? "fill-[var(--accent-brass)] text-[var(--accent-brass)]"
+                                        : "fill-white/10 text-white/10"
                                     }`}
                                     viewBox="0 0 20 20"
                                     fill="currentColor"
@@ -2562,7 +2434,7 @@ export default function DashboardPage() {
                                     <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
                                   </svg>
                                 ))}
-                                <span className="text-[11px] text-gray-400 ml-1">
+                                <span className="font-mono text-[11px] tabular-nums text-[var(--ink-muted)] ml-1">
                                   {new Date(rev.created_at).toLocaleDateString()}
                                 </span>
                               </div>
@@ -2573,48 +2445,48 @@ export default function DashboardPage() {
                               onClick={() =>
                                 setExpandedReviews((prev) => ({ ...prev, [rev.id]: !isExpanded }))
                               }
-                              className="px-3 py-1.5 rounded-xl bg-gray-100 hover:bg-gray-200 text-[11px] font-bold text-gray-700 cursor-pointer transition-colors"
+                              className="slate-ghost font-mono text-[11px] tabular-nums"
                             >
                               {isExpanded
                                 ? `Hide Replies (${comments.length})`
-                                : `Comments / Replies (${comments.length})`}
+                                : `Replies (${comments.length})`}
                             </button>
                           </div>
 
-                          <p className="text-xs text-gray-700 leading-relaxed whitespace-pre-line">
+                          <p className="text-xs text-[var(--ink-muted)] leading-relaxed whitespace-pre-line">
                             {rev.comment_text}
                           </p>
 
                           {isExpanded && (
-                            <div className="pt-3 border-t border-gray-100 space-y-3">
+                            <div className="pt-3 border-t hairline space-y-3">
                               {comments.length > 0 ? (
                                 <div className="space-y-2">
                                   {comments.map((c) => (
                                     <div
                                       key={c.id}
-                                      className="p-3 rounded-2xl bg-gray-50 border border-gray-200/80 space-y-1"
+                                      className="p-3 rounded-control ledger-recessed space-y-1"
                                     >
                                       <div className="flex flex-wrap items-center justify-between gap-2">
                                         <div className="flex items-center gap-1.5">
-                                          <span className="text-[11px] font-extrabold text-gray-900">
+                                          <span className="text-[11px] font-bold text-[var(--ink-primary)]">
                                             {c.display_name}
                                           </span>
                                           {c.role_badge && (
-                                            <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                            <span className="px-2 py-0.5 rounded-control font-mono text-[9px] bg-[var(--accent-brass)]/10 text-[var(--accent-brass)] border border-[var(--accent-brass)]/30">
                                               {c.role_badge}
                                             </span>
                                           )}
                                         </div>
-                                        <span className="text-[10px] text-gray-400">
+                                        <span className="font-mono text-[10px] tabular-nums text-[var(--ink-muted)]">
                                           {new Date(c.created_at).toLocaleDateString()}
                                         </span>
                                       </div>
-                                      <p className="text-xs text-gray-700">{c.comment_text}</p>
+                                      <p className="text-xs text-[var(--ink-muted)]">{c.comment_text}</p>
                                     </div>
                                   ))}
                                 </div>
                               ) : (
-                                <p className="text-[11px] text-gray-400">
+                                <p className="text-[11px] text-[var(--ink-muted)]">
                                   No replies yet. Start a helpful discussion below.
                                 </p>
                               )}
@@ -2631,12 +2503,12 @@ export default function DashboardPage() {
                                   }
                                   placeholder="Write a helpful reply (no defamation)..."
                                   maxLength={800}
-                                  className="flex-1 px-3 py-2 border border-gray-300 rounded-xl text-xs bg-white text-gray-900 focus:border-blue-500 outline-none"
+                                  className="ledger-input flex-1"
                                 />
                                 <button
                                   type="submit"
                                   disabled={submittingReplyId === rev.id}
-                                  className="px-4 py-2 bg-gray-900 hover:bg-gray-800 text-white font-bold rounded-xl text-xs cursor-pointer disabled:opacity-50 shrink-0"
+                                  className="brass-cta shrink-0"
                                 >
                                   {submittingReplyId === rev.id ? "Posting..." : "Post Reply"}
                                 </button>
@@ -2653,30 +2525,64 @@ export default function DashboardPage() {
           </div>
         )}
 
-        {/* Tab 3: Analytics View */}
-        {mainTab === "analytics" && (
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 animate-in fade-in duration-300">
-            <div className="bg-white p-6 rounded-3xl border border-gray-200 shadow-sm space-y-1">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400">Average ATS Score</span>
-              <div className="text-3xl font-black text-gray-900">84%</div>
-              <p className="text-xs text-emerald-600 font-semibold">+18% higher than non-tailored CVs</p>
-            </div>
+        {/* Tab 3: Analytics View (Live Pipeline Telemetry — zero fabricated figures) */}
+        {mainTab === "analytics" && (() => {
+          const scored = applications.filter((a) => typeof a.fit_score === "number" && Number.isFinite(a.fit_score));
+          const avgScore = scored.length > 0
+            ? `${Math.round(scored.reduce((acc, item) => acc + (item.fit_score || 0), 0) / scored.length)}%`
+            : "—";
+          const unlockedManagersCount = applications.filter((a) => a.has_unlocked_manager).length;
+          const readyPacksCount = applications.filter((a) => a.status === "package_ready" || a.status === "outreach_sent").length;
+          const outreachSentCount = applications.filter((a) => a.status === "outreach_sent" || a.application_status === "applied" || a.application_status === "interview" || a.application_status === "offer").length;
 
-            <div className="bg-white p-6 rounded-3xl border border-gray-200 shadow-sm space-y-1">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400">Unlocked Managers</span>
-              <div className="text-3xl font-black text-purple-600">
-                {applications.filter((a) => a.has_unlocked_manager).length}
+          return (
+            <section aria-label="Pipeline telemetry" className="space-y-4">
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-px overflow-hidden rounded-panel border hairline bg-[var(--border-hairline)]">
+                <div className="bg-[var(--surface-elevated)] p-5 space-y-1">
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">
+                    Mean Keyword Alignment
+                  </span>
+                  <div className="font-mono text-3xl font-semibold tabular-nums text-[var(--status-verified)]">
+                    {avgScore}
+                  </div>
+                  <p className="text-xs text-[var(--ink-muted)]">
+                    Across {scored.length} analyzed role{scored.length === 1 ? "" : "s"}
+                  </p>
+                </div>
+
+                <div className="bg-[var(--surface-elevated)] p-5 space-y-1">
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">
+                    Unlocked Managers
+                  </span>
+                  <div className="font-mono text-3xl font-semibold tabular-nums text-[var(--accent-brass)]">
+                    {unlockedManagersCount}
+                  </div>
+                  <p className="text-xs text-[var(--ink-muted)]">Direct hiring contacts resolved</p>
+                </div>
+
+                <div className="bg-[var(--surface-elevated)] p-5 space-y-1">
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">
+                    Ready Packs
+                  </span>
+                  <div className="font-mono text-3xl font-semibold tabular-nums text-[var(--ink-primary)]">
+                    {readyPacksCount}
+                  </div>
+                  <p className="text-xs text-[var(--ink-muted)]">White-label bundles compiled</p>
+                </div>
+
+                <div className="bg-[var(--surface-elevated)] p-5 space-y-1">
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">
+                    Active Dispatches
+                  </span>
+                  <div className="font-mono text-3xl font-semibold tabular-nums text-[var(--ink-primary)]">
+                    {outreachSentCount}
+                  </div>
+                  <p className="text-xs text-[var(--ink-muted)]">Applied or outreach logged</p>
+                </div>
               </div>
-              <p className="text-xs text-gray-500">Direct executive reachouts sent</p>
-            </div>
-
-            <div className="bg-white p-6 rounded-3xl border border-gray-200 shadow-sm space-y-1">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400">Simulation Readiness</span>
-              <div className="text-3xl font-black text-blue-600">8.8/10</div>
-              <p className="text-xs text-gray-500">Average communication score</p>
-            </div>
-          </div>
-        )}
+            </section>
+          );
+        })()}
       </main>
 
       {/* PAGE 4: PACKAGE MODAL (OVERLAY) */}
@@ -2687,58 +2593,61 @@ export default function DashboardPage() {
           selectedApp.status === "preparing" || selectedApp.status === "analyzing";
 
         return (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-in fade-in duration-200">
-            <div className="bg-white rounded-3xl max-w-4xl w-full max-h-[88vh] flex flex-col shadow-2xl overflow-hidden border border-gray-100 animate-in slide-in-from-bottom-6 duration-300">
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+            <div className="ledger-panel rounded-panel max-w-4xl w-full max-h-[88vh] flex flex-col shadow-room overflow-hidden">
               {/* Modal Header */}
-              <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between bg-gray-50/60">
+              <div className="px-6 py-4 border-b hairline flex items-center justify-between bg-[var(--surface-recessed)]">
                 <div>
-                  <h2 className="text-base font-bold text-gray-900">
+                  <h2 className="text-base font-bold text-[var(--ink-primary)]">
                     {selectedApp.job_posting?.job_title || "Target Application"} Package
                   </h2>
-                  <p className="text-xs text-gray-500">
-                    {selectedApp.job_posting?.company_name} • Synthesized by Bot 4 (PrepBot)
+                  <p className="font-mono text-[11px] text-[var(--ink-muted)]">
+                    {selectedApp.job_posting?.company_name} · Synthesized by Prep Engine
                   </p>
                 </div>
                 <button
+                  type="button"
                   onClick={() => setSelectedApp(null)}
-                  className="text-gray-400 hover:text-gray-700 text-lg font-bold p-1 hover:scale-105 active:scale-95 transition-transform"
+                  className="slate-ghost !px-2.5 !py-1"
                 >
-                  ✕
+                  Close
                 </button>
               </div>
 
               {/* Sliding Underline Tabs */}
-              <div className="flex flex-wrap border-b border-gray-200 px-4 sm:px-6 bg-white gap-2 sm:gap-3">
+              <div className="flex flex-wrap border-b hairline px-4 sm:px-6 bg-[var(--surface-elevated)] gap-2 sm:gap-3">
                 {selectedApp.assets?.map((asset) => (
                   <button
                     key={asset.asset_type}
+                    type="button"
                     onClick={() => setActiveAssetTab(asset.asset_type)}
-                    className={`py-3 px-3 text-xs font-semibold border-b-2 transition-all capitalize whitespace-nowrap cursor-pointer ${
+                    className={`py-3 px-2.5 text-xs font-semibold border-b-2 transition-colors duration-150 capitalize whitespace-nowrap cursor-pointer ${
                       activeAssetTab === asset.asset_type
-                        ? "border-blue-600 text-blue-600 font-bold"
-                        : "border-transparent text-gray-500 hover:text-gray-800"
+                        ? "border-[var(--accent-brass)] text-[var(--accent-brass)] font-bold"
+                        : "border-transparent text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
                     }`}
                   >
                     {asset.asset_type === "cv" && "CV"}
                     {asset.asset_type === "cover_letter" && "Cover Letter"}
-                    {asset.asset_type === "prep_pack" && "Prep & Simulator 🎙️"}
+                    {asset.asset_type === "prep_pack" && "Prep & Simulator"}
                     {asset.asset_type === "brief" && "Role Brief"}
-                    {asset.ats_score && ` (${asset.ats_score}% ATS)`}
+                    {asset.ats_score && ` (${asset.ats_score}%)`}
                   </button>
                 ))}
 
                 <button
                   key="direct_contact"
+                  type="button"
                   onClick={() => setActiveAssetTab("direct_contact")}
-                  className={`py-3 px-3 text-xs font-semibold border-b-2 transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                  className={`py-3 px-2.5 text-xs font-semibold border-b-2 transition-colors duration-150 flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
                     activeAssetTab === "direct_contact"
-                      ? "border-purple-600 text-purple-700 font-bold"
-                      : "border-transparent text-gray-500 hover:text-gray-800"
+                      ? "border-[var(--accent-brass)] text-[var(--accent-brass)] font-bold"
+                      : "border-transparent text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
                   }`}
                 >
-                  <span>👔</span> Line Manager
+                  <span>Line Manager</span>
                   {!selectedApp.has_unlocked_manager && !managerUnlocked && (
-                    <span className="text-[10px] bg-purple-100 text-purple-700 px-1.5 py-0.5 rounded font-bold uppercase ml-1">
+                    <span className="font-mono text-[10px] border border-[var(--accent-brass)]/35 bg-[var(--accent-brass)]/10 text-[var(--accent-brass)] px-1.5 py-0.5 rounded-control uppercase ml-1">
                       {isAdmin ? "Free" : contactCreditsLeft > 0 ? "1 Contact" : "10 AED"}
                     </span>
                   )}
@@ -2749,38 +2658,39 @@ export default function DashboardPage() {
                   Boolean(selectedApp.line_manager_info?.linkedin_url)) && (
                   <button
                     key="outreach_sniper"
+                    type="button"
                     onClick={() => setActiveAssetTab("outreach")}
-                    className={`py-3 px-3 text-xs font-semibold border-b-2 transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                    className={`py-3 px-2.5 text-xs font-semibold border-b-2 transition-colors duration-150 flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
                       activeAssetTab === "outreach"
-                        ? "border-emerald-600 text-emerald-700 font-bold"
-                        : "border-transparent text-gray-500 hover:text-gray-800"
+                        ? "border-[var(--status-verified)] text-[var(--status-verified)] font-bold"
+                        : "border-transparent text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
                     }`}
                   >
-                    <span>🎯</span> Outreach
-                    <span className="text-[10px] bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded font-bold uppercase ml-1">
-                      Sniper
+                    <span>Outreach</span>
+                    <span className="font-mono text-[10px] border border-[var(--status-verified)]/35 bg-[var(--status-verified)]/10 text-[var(--status-verified)] px-1.5 py-0.5 rounded-control uppercase ml-1">
+                      Direct
                     </span>
                   </button>
                 )}
               </div>
 
               {/* Modal Body */}
-              <div className="p-6 flex-1 overflow-y-auto bg-gray-50/40 space-y-6">
+              <div className="p-6 flex-1 overflow-y-auto bg-[var(--surface-base)] space-y-6">
                 {/* Status Polling Banner */}
                 {isPreparingOrAnalyzing && (
-                  <div className="bg-blue-50 border border-blue-200 p-4 rounded-2xl flex items-center justify-between animate-pulse">
+                  <div className="ledger-panel border-[var(--accent-brass)]/40 p-4 rounded-panel flex items-center justify-between">
                     <div className="flex items-center gap-3">
-                      <span className="w-5 h-5 border-2 border-blue-600 border-t-transparent rounded-full animate-spin shrink-0" />
+                      <span className="w-5 h-5 border-2 border-[var(--accent-brass)] border-t-transparent rounded-full animate-spin shrink-0" />
                       <div>
-                        <p className="text-xs font-bold text-blue-900">
-                          Bot 4 is synthesizing your customized application assets...
+                        <p className="text-xs font-bold text-[var(--ink-primary)]">
+                          Synthesizing your customized application assets...
                         </p>
-                        <p className="text-[11px] text-blue-700">
-                          Live polling every 3 seconds. Assets and email dispatch will unlock automatically when finished.
+                        <p className="text-[11px] text-[var(--ink-muted)]">
+                          Polling every 3 seconds. Assets and email dispatch unlock automatically on completion.
                         </p>
                       </div>
                     </div>
-                    <span className="text-[10px] font-mono font-bold bg-blue-100 text-blue-800 px-2.5 py-1 rounded-full uppercase">
+                    <span className="font-mono text-[10px] font-semibold bg-[var(--accent-brass)]/15 text-[var(--accent-brass)] px-2.5 py-1 rounded-control uppercase">
                       {selectedApp.status}
                     </span>
                   </div>
@@ -2788,10 +2698,10 @@ export default function DashboardPage() {
 
                 {/* Empty state while preparing */}
                 {(!selectedApp.assets || selectedApp.assets.length === 0) && isPreparingOrAnalyzing && activeAssetTab !== "direct_contact" && (
-                  <div className="text-center py-16 bg-white rounded-3xl border border-gray-200 space-y-3">
-                    <div className="w-10 h-10 border-3 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto" />
-                    <p className="text-xs font-bold text-gray-800">Generating ATS-optimized CV, Cover Letter, and STAR Prep Pack...</p>
-                    <p className="text-[11px] text-gray-500">Auto-refreshing until synthesis completes.</p>
+                  <div className="text-center py-16 ledger-panel rounded-panel space-y-3">
+                    <div className="w-9 h-9 border-2 border-[var(--accent-brass)] border-t-transparent rounded-full animate-spin mx-auto" />
+                    <p className="text-xs font-semibold text-[var(--ink-primary)]">Generating tailored CV, Cover Letter, and STAR Prep Pack...</p>
+                    <p className="text-[11px] text-[var(--ink-muted)]">Auto-refreshing until synthesis completes.</p>
                   </div>
                 )}
               {/* Direct Contact Tab */}
@@ -2858,70 +2768,72 @@ export default function DashboardPage() {
                   )}&su=${encodeURIComponent(`Re: ${emailSubject}`)}&body=${encodeURIComponent(day3Text)}`;
 
                   return (
-                    <div className="space-y-5 max-w-2xl mx-auto animate-in fade-in duration-300">
-                      <div className="bg-white border border-purple-100 rounded-3xl p-6 shadow-sm space-y-4">
-                        <div className="pb-3 border-b border-gray-100 flex flex-wrap items-start justify-between gap-2">
+                    <div className="space-y-5 max-w-2xl mx-auto">
+                      <div className="ledger-panel rounded-panel p-6 space-y-4">
+                        <div className="pb-3 border-b hairline flex flex-wrap items-start justify-between gap-2">
                           <div>
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100 px-2.5 py-0.5 rounded-full uppercase">
+                            <div className="flex flex-wrap items-center gap-2 font-mono text-[10px]">
+                              <span className="text-[var(--status-verified)] bg-[var(--status-verified)]/10 border border-[var(--status-verified)]/30 px-2 py-0.5 rounded-control uppercase font-semibold">
                                 Direct Line Unlocked
                               </span>
                               {activeUnlocked.mx_valid === true && (
-                                <span className="text-[10px] font-bold text-blue-700 bg-blue-100 px-2.5 py-0.5 rounded-full uppercase">
-                                  MX Mail Server Active
+                                <span className="text-[var(--accent-brass)] bg-[var(--accent-brass)]/10 border border-[var(--accent-brass)]/30 px-2 py-0.5 rounded-control uppercase font-semibold">
+                                  {activeUnlocked.mx_status_label || "Domain mail config found — verify mailbox before sending"}
                                 </span>
                               )}
                               {activeUnlocked.email_pattern && (
-                                <span className="text-[10px] font-semibold text-gray-600 bg-gray-100 px-2 py-0.5 rounded-full">
+                                <span className="text-[var(--ink-muted)] bg-[var(--surface-recessed)] border hairline px-2 py-0.5 rounded-control">
                                   Pattern: {activeUnlocked.email_pattern}
                                 </span>
                               )}
                             </div>
-                            <h3 className="text-base font-bold text-gray-900 mt-1.5">{activeUnlocked.name}</h3>
-                            <p className="text-xs text-gray-600">{activeUnlocked.title} at {companyLabel}</p>
+                            <h3 className="text-base font-bold text-[var(--ink-primary)] mt-2">{activeUnlocked.name}</h3>
+                            <p className="text-xs text-[var(--ink-muted)]">{activeUnlocked.title} at {companyLabel}</p>
                           </div>
 
                           <a
                             href={linkedInPeopleUrl}
                             target="_blank"
                             rel="noreferrer"
-                            className="px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-700 text-[11px] font-bold transition-colors"
+                            className="slate-ghost"
                           >
                             Find Decision-Makers on LinkedIn ↗
                           </a>
                         </div>
 
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                          <div className="bg-gray-50 p-3.5 rounded-2xl border border-gray-200 space-y-1">
-                            <span className="text-[10px] font-bold uppercase text-gray-400 block">LinkedIn Lookup URL</span>
-                            <a href={activeUnlocked.linkedin_url} target="_blank" rel="noreferrer" className="text-blue-600 font-semibold break-all hover:underline">
+                          <div className="ledger-recessed p-3.5 rounded-control space-y-1">
+                            <span className="font-mono text-[10px] uppercase text-[var(--ink-muted)] block">LinkedIn Lookup URL</span>
+                            <a href={activeUnlocked.linkedin_url} target="_blank" rel="noreferrer" className="text-[var(--accent-brass)] font-mono text-[11px] break-all hover:underline">
                               {activeUnlocked.linkedin_url}
                             </a>
                             <button
+                              type="button"
                               onClick={() => {
                                 navigator.clipboard.writeText(activeUnlocked.linkedin_url);
                                 setCopiedLinkedIn(true);
                                 setTimeout(() => setCopiedLinkedIn(false), 2000);
                               }}
-                              className="text-[11px] text-gray-700 hover:text-gray-900 font-medium block pt-1 cursor-pointer"
+                              className="text-[11px] text-[var(--ink-muted)] hover:text-[var(--ink-primary)] font-medium block pt-1 cursor-pointer"
                             >
                               {copiedLinkedIn ? "Copied" : "Copy Profile URL"}
                             </button>
                           </div>
 
-                          <div className="bg-gray-50 p-3.5 rounded-2xl border border-gray-200 space-y-1">
-                            <span className="text-[10px] font-bold uppercase text-gray-400 block">Target Work Email</span>
-                            <a href={`mailto:${activeUnlocked.email || ''}`} className="text-purple-700 font-semibold break-all hover:underline">
+                          <div className="ledger-recessed p-3.5 rounded-control space-y-1">
+                            <span className="font-mono text-[10px] uppercase text-[var(--ink-muted)] block">Target Work Email</span>
+                            <a href={`mailto:${activeUnlocked.email || ''}`} className="text-[var(--status-verified)] font-mono text-[11px] break-all hover:underline">
                               {activeUnlocked.email || "Available via LinkedIn"}
                             </a>
                             {activeUnlocked.email && (
                               <button
+                                type="button"
                                 onClick={() => {
                                   navigator.clipboard.writeText(activeUnlocked.email);
                                   setCopiedEmail(true);
                                   setTimeout(() => setCopiedEmail(false), 2000);
                                 }}
-                                className="text-[11px] text-gray-700 hover:text-gray-900 font-medium block pt-1 cursor-pointer"
+                                className="text-[11px] text-[var(--ink-muted)] hover:text-[var(--ink-primary)] font-medium block pt-1 cursor-pointer"
                               >
                                 {copiedEmail ? "Copied" : "Copy Email"}
                               </button>
@@ -2930,13 +2842,14 @@ export default function DashboardPage() {
                         </div>
 
                         {/* Tailored 3-Sentence Message + 1-Click Open in Gmail */}
-                        <div className="bg-purple-50/70 p-4 rounded-2xl border border-purple-200 space-y-2.5">
+                        <div className="ledger-recessed p-4 rounded-control border-[var(--accent-brass)]/30 space-y-2.5">
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="text-xs font-bold text-purple-900">Humanized Direct Note (Send from Your Gmail):</span>
+                            <span className="text-xs font-semibold text-[var(--accent-brass)]">Direct Note (Send from Your Gmail):</span>
                             <div className="flex items-center gap-2">
                               <button
+                                type="button"
                                 onClick={() => copyToClipboard(outreachText)}
-                                className="px-3 py-1 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-xs font-bold shadow-2xs transition-all cursor-pointer"
+                                className="slate-ghost"
                               >
                                 {copied ? "Copied" : "Copy Message"}
                               </button>
@@ -2944,42 +2857,42 @@ export default function DashboardPage() {
                                 href={directGmailUrl}
                                 target="_blank"
                                 rel="noreferrer"
-                                className="px-3 py-1 bg-red-600 hover:bg-red-700 text-white rounded-lg text-xs font-bold shadow-2xs transition-all"
+                                className="brass-cta"
                               >
-                                Open in Gmail ↗
+                                Review &amp; Send in Gmail ↗
                               </a>
                             </div>
                           </div>
-                          <p className="text-xs text-gray-800 italic bg-white p-3 rounded-xl border border-purple-100">
+                          <p className="text-xs text-[var(--ink-primary)] italic bg-[var(--surface-elevated)] p-3 rounded-control border hairline">
                             &quot;{outreachText}&quot;
                           </p>
                         </div>
 
                         {/* Day-3 Follow-Up Draft */}
-                        <div className="bg-gray-50 p-4 rounded-2xl border border-gray-200 space-y-2">
+                        <div className="ledger-recessed p-4 rounded-control space-y-2">
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="text-xs font-bold text-gray-800">Day-3 Same-Thread Follow-Up Bump:</span>
+                            <span className="text-xs font-semibold text-[var(--ink-primary)]">Day-3 Same-Thread Follow-Up Bump:</span>
                             <a
                               href={day3GmailUrl}
                               target="_blank"
                               rel="noreferrer"
-                              className="px-3 py-1 bg-white hover:bg-gray-100 border border-gray-300 text-gray-800 rounded-lg text-[11px] font-bold"
+                              className="slate-ghost"
                             >
-                              Open Follow-Up in Gmail ↗
+                              Review &amp; Send Follow-Up in Gmail ↗
                             </a>
                           </div>
-                          <p className="text-xs text-gray-700 bg-white p-3 rounded-xl border border-gray-100">
+                          <p className="text-xs text-[var(--ink-muted)] bg-[var(--surface-elevated)] p-3 rounded-control border hairline">
                             {day3Text}
                           </p>
                         </div>
 
                         {/* Report an Issue Link */}
-                        <div className="pt-3 border-t border-purple-100 flex items-center justify-between">
-                          <span className="text-[11px] text-gray-500">Contact information inaccurate or outdated?</span>
+                        <div className="pt-3 border-t hairline flex items-center justify-between">
+                          <span className="text-[11px] text-[var(--ink-muted)]">Contact information inaccurate or outdated?</span>
                           <button
                             type="button"
                             onClick={() => setShowSupportModal(true)}
-                            className="text-xs font-semibold text-amber-700 hover:text-amber-900 underline cursor-pointer"
+                            className="text-xs font-semibold text-[var(--accent-brass)] hover:underline cursor-pointer"
                           >
                             Report an Issue / Request Refund
                           </button>
@@ -2992,30 +2905,30 @@ export default function DashboardPage() {
                 // If linkedin_url is null (free preview), show the blurred placeholder and the "Unlock Details (10 AED / 1 Contact Credit)" button
                 if (previewInfo) {
                   return (
-                    <div className="bg-white border border-purple-100 rounded-3xl p-6 shadow-sm max-w-xl mx-auto space-y-5 animate-in fade-in duration-300">
+                    <div className="ledger-panel rounded-panel p-6 max-w-xl mx-auto space-y-5">
                       <div>
-                        <span className="text-[10px] font-bold text-purple-700 bg-purple-100 px-2.5 py-0.5 rounded-full uppercase">
+                        <span className="font-mono text-[10px] font-semibold text-[var(--accent-brass)] bg-[var(--accent-brass)]/10 border border-[var(--accent-brass)]/30 px-2.5 py-0.5 rounded-control uppercase">
                           Decision Maker Found
                         </span>
-                        <h3 className="text-base font-bold text-gray-900 mt-1">{previewInfo.name}</h3>
-                        <p className="text-xs text-gray-600">{previewInfo.title} at {selectedApp.job_posting?.company_name} {previewInfo.note}</p>
+                        <h3 className="text-base font-bold text-[var(--ink-primary)] mt-2">{previewInfo.name}</h3>
+                        <p className="text-xs text-[var(--ink-muted)]">{previewInfo.title} at {selectedApp.job_posting?.company_name} {previewInfo.note}</p>
                       </div>
 
-                      {/* Blurred Placeholders */}
-                      <div className="p-4 bg-gray-50 rounded-2xl border border-dashed border-gray-200 space-y-2 filter blur-xs select-none text-xs">
+                      <div className="p-4 ledger-recessed rounded-control border-dashed space-y-2 filter blur-xs select-none font-mono text-xs text-[var(--ink-muted)]">
                         <div>LinkedIn: linkedin.com/in/{previewInfo.name.toLowerCase().replace(/\s+/g, "-")}••••</div>
                         <div>Email: {previewInfo.name.split(" ")[0].toLowerCase()}••••@company.com</div>
                       </div>
 
                       <div className="text-center pt-2">
                         <button
+                          type="button"
                           onClick={() => handleUnlockManager(selectedApp.id)}
                           disabled={unlockingManager}
-                          className="px-6 py-2.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 text-white rounded-xl text-xs font-bold shadow-md hover:scale-105 active:scale-95 transition-all flex items-center justify-center gap-2 mx-auto cursor-pointer"
+                          className="brass-cta mx-auto"
                         >
                           {unlockingManager ? (
                             <>
-                              <span className="inline-block animate-spin">⏳</span>
+                              <span className="w-3.5 h-3.5 border-2 border-ink-950 border-t-transparent rounded-full animate-spin" />
                               <span>Unlocking Contact...</span>
                             </>
                           ) : (
@@ -3031,20 +2944,19 @@ export default function DashboardPage() {
 
                 // Initial unsearched state
                 return (
-                  <div className="bg-white border border-purple-100 rounded-3xl p-8 text-center max-w-md mx-auto space-y-4">
-                    <div className="w-14 h-14 bg-purple-50 text-purple-600 rounded-2xl flex items-center justify-center text-2xl mx-auto shadow-inner">
-                      👔
-                    </div>
+                  <div className="ledger-panel rounded-panel p-8 text-center max-w-md mx-auto space-y-4">
                     <div>
-                      <h3 className="text-base font-bold text-gray-900">Find the Hiring Manager</h3>
-                      <p className="text-xs text-gray-500 mt-1">Locate the exact department decision-maker and preview name & title for free.</p>
+                      <p className="font-mono text-[10px] uppercase tracking-wider text-[var(--accent-brass)]">Decision Maker Lookup</p>
+                      <h3 className="text-base font-bold text-[var(--ink-primary)] mt-1">Find the Hiring Manager</h3>
+                      <p className="text-xs text-[var(--ink-muted)] mt-1">Locate the department decision-maker and preview name and title for free.</p>
                     </div>
                     <button
+                      type="button"
                       onClick={() => handlePreviewManager(selectedApp.id)}
                       disabled={previewingManager}
-                      className="px-5 py-2.5 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-bold shadow-md hover:scale-105 active:scale-95 transition-all cursor-pointer"
+                      className="brass-cta mx-auto"
                     >
-                      {previewingManager ? "Searching Apollo..." : "🔍 Find Hiring Manager"}
+                      {previewingManager ? "Searching..." : "Find Hiring Manager"}
                     </button>
                   </div>
                 );
@@ -3120,34 +3032,34 @@ ${user?.email?.split("@")[0] || "Candidate"}`;
                 const isFollowUpDue = isSent && diffDays >= 3;
 
                 return (
-                  <div className="space-y-6 max-w-3xl mx-auto animate-in fade-in duration-300">
+                  <div className="space-y-6 max-w-3xl mx-auto">
                     {/* Header Card with 5-Day Cadence Tracker */}
-                    <div className="bg-gradient-to-r from-emerald-50 via-teal-50 to-blue-50 border border-emerald-200 rounded-3xl p-5 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                    <div className="ledger-panel border-[var(--status-verified)]/35 rounded-panel p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                       <div className="space-y-1">
                         <div className="flex items-center gap-2">
-                          <span className="text-[10px] font-black uppercase tracking-wider bg-emerald-600 text-white px-2 py-0.5 rounded-full">
-                            Bot 5 Active
+                          <span className="font-mono text-[10px] font-semibold uppercase tracking-wider bg-[var(--status-verified)] text-ink-950 px-2 py-0.5 rounded-control">
+                            Direct Outreach
                           </span>
-                          <span className="text-xs font-bold text-gray-900">High-Velocity Outreach Sniper</span>
+                          <span className="text-xs font-bold text-[var(--ink-primary)]">Channel Dispatch Workbench</span>
                         </div>
-                        <p className="text-xs text-gray-600">
-                          Direct pitches tailored for <strong>{managerName}</strong> ({managerTitle}) at <strong>{company}</strong>.
+                        <p className="text-xs text-[var(--ink-muted)]">
+                          Direct pitches tailored for <strong className="text-[var(--ink-primary)]">{managerName}</strong> ({managerTitle}) at <strong className="text-[var(--ink-primary)]">{company}</strong>.
                         </p>
                         {isSent ? (
                           <div className="pt-1 flex items-center gap-2">
                             {isFollowUpDue ? (
-                              <span className="text-xs font-bold text-red-700 bg-red-100 border border-red-200 px-3 py-1 rounded-full animate-pulse flex items-center gap-1">
-                                ⚠️ Follow-up Needed: {diffDays} days since dispatch! Send a polite check-in.
+                              <span className="font-mono text-xs font-semibold text-[var(--status-critical)] bg-[var(--status-critical)]/10 border border-[var(--status-critical)]/35 px-3 py-1 rounded-control">
+                                Follow-up Needed: {diffDays} days since dispatch
                               </span>
                             ) : (
-                              <span className="text-xs font-semibold text-emerald-800 bg-emerald-100 border border-emerald-200 px-3 py-1 rounded-full">
-                                ✓ Outreach Logged {diffDays} day(s) ago • Day-3 follow-up in {Math.max(1, 3 - diffDays)} day(s)
+                              <span className="font-mono text-xs font-semibold text-[var(--status-verified)] bg-[var(--status-verified)]/10 border border-[var(--status-verified)]/30 px-3 py-1 rounded-control tabular-nums">
+                                Outreach Logged {diffDays}d ago · Day-3 bump in {Math.max(1, 3 - diffDays)}d
                               </span>
                             )}
                           </div>
                         ) : (
-                          <p className="text-[11px] text-gray-500 pt-0.5">
-                            Send from your own Gmail, then click <strong>Mark as Sent</strong> to activate your Day-3 same-thread follow-up tracker.
+                          <p className="text-[11px] text-[var(--ink-muted)] pt-0.5">
+                            Send from your own Gmail, then click <strong>Mark as Sent</strong> to start your Day-3 follow-up timer.
                           </p>
                         )}
                       </div>
@@ -3156,48 +3068,41 @@ ${user?.email?.split("@")[0] || "Candidate"}`;
                         type="button"
                         onClick={() => handleMarkOutreach(selectedApp.id)}
                         disabled={markingOutreach || isSent}
-                        className={`px-4 py-2.5 rounded-xl text-xs font-bold shadow-md hover:scale-105 active:scale-95 transition-all flex items-center gap-2 cursor-pointer shrink-0 ${
-                          isSent
-                            ? "bg-emerald-600 text-white cursor-default"
-                            : "bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 text-white"
-                        }`}
+                        className={isSent ? "slate-ghost text-[var(--status-verified)] cursor-default shrink-0" : "brass-cta shrink-0"}
                       >
                         {markingOutreach ? (
                           <>
-                            <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                            <span className="w-3.5 h-3.5 border-2 border-ink-950 border-t-transparent rounded-full animate-spin" />
                             <span>Logging...</span>
                           </>
                         ) : isSent ? (
-                          <span>✓ Outreach Marked as Sent</span>
+                          <span>Outreach Marked as Sent</span>
                         ) : (
-                          <span>🚀 Mark as Sent</span>
+                          <span>Mark as Sent</span>
                         )}
                       </button>
                     </div>
 
                     {/* Three Distinct Draft Cards */}
-                    <div className="grid grid-cols-1 gap-5">
-                      {/* CARD 1: WhatsApp Sniper (< 50 words) */}
-                      <div className="bg-white border border-emerald-200 rounded-3xl p-5 shadow-xs space-y-3 hover:border-emerald-400 transition-colors">
-                        <div className="flex items-center justify-between pb-2 border-b border-gray-100">
-                          <div className="flex items-center gap-2">
-                            <span className="text-lg">💬</span>
-                            <div>
-                              <h4 className="text-xs font-bold text-gray-900">WhatsApp Direct Hook</h4>
-                              <span className="text-[10px] text-emerald-700 font-semibold bg-emerald-50 px-2 py-0.5 rounded-full">
-                                &lt; 50 Words • High Conversion
-                              </span>
-                            </div>
+                    <div className="grid grid-cols-1 gap-4">
+                      {/* CARD 1: WhatsApp Direct Hook */}
+                      <div className="ledger-panel rounded-panel p-5 space-y-3">
+                        <div className="flex items-center justify-between pb-2 border-b hairline">
+                          <div>
+                            <h4 className="text-xs font-bold text-[var(--ink-primary)]">WhatsApp Direct Hook</h4>
+                            <span className="font-mono text-[10px] text-[var(--status-verified)]">
+                              &lt; 50 Words · Concise
+                            </span>
                           </div>
-                          <span className="text-[11px] text-gray-400 font-mono">wa.me Deep Link</span>
+                          <span className="text-[11px] text-[var(--ink-muted)] font-mono">wa.me Deep Link</span>
                         </div>
 
-                        <div className="p-3.5 bg-emerald-50/50 rounded-2xl border border-emerald-100 text-xs text-gray-800 leading-relaxed font-sans">
+                        <div className="p-3.5 ledger-recessed rounded-control text-xs text-[var(--ink-primary)] leading-relaxed">
                           {whatsappDraft}
                         </div>
 
-                        <div className="flex items-center justify-between pt-1">
-                          <span className="text-[11px] text-gray-500">Opens personal WhatsApp chat with pre-filled message</span>
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                          <span className="text-[11px] text-[var(--ink-muted)]">Opens personal WhatsApp chat with pre-filled message</span>
                           <div className="flex items-center gap-2">
                             <button
                               type="button"
@@ -3206,49 +3111,46 @@ ${user?.email?.split("@")[0] || "Candidate"}`;
                                 setCopiedDraft("whatsapp");
                                 setTimeout(() => setCopiedDraft(null), 2000);
                               }}
-                              className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-xs font-semibold hover:scale-105 active:scale-95 transition-all cursor-pointer"
+                              className="slate-ghost"
                             >
-                              {copiedDraft === "whatsapp" ? "✓ Copied" : "Copy Draft"}
+                              {copiedDraft === "whatsapp" ? "Copied" : "Copy Draft"}
                             </button>
                             {whatsappDigits ? (
                               <a
                                 href={`https://wa.me/${whatsappDigits}?text=${encodeURIComponent(whatsappDraft)}`}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-md hover:scale-105 active:scale-95 transition-all inline-flex items-center gap-1.5 cursor-pointer"
+                                className="brass-cta"
                               >
-                                <span>💬</span> Send via WhatsApp
+                                Send via WhatsApp
                               </a>
                             ) : (
-                              <span className="px-4 py-1.5 bg-gray-100 text-gray-400 rounded-xl text-xs font-semibold cursor-not-allowed inline-flex items-center gap-1.5">
-                                <span>💬</span> No WhatsApp on record
+                              <span className="slate-ghost opacity-50 cursor-not-allowed">
+                                No WhatsApp on record
                               </span>
                             )}
                           </div>
                         </div>
                       </div>
 
-                      {/* CARD 2: LinkedIn DM Sniper (< 100 words) */}
-                      <div className="bg-white border border-blue-200 rounded-3xl p-5 shadow-xs space-y-3 hover:border-blue-400 transition-colors">
-                        <div className="flex items-center justify-between pb-2 border-b border-gray-100">
-                          <div className="flex items-center gap-2">
-                            <span className="text-lg">🔗</span>
-                            <div>
-                              <h4 className="text-xs font-bold text-gray-900">LinkedIn InMail / DM Pitch</h4>
-                              <span className="text-[10px] text-blue-700 font-semibold bg-blue-50 px-2 py-0.5 rounded-full">
-                                &lt; 100 Words • Professional
-                              </span>
-                            </div>
+                      {/* CARD 2: LinkedIn DM Pitch */}
+                      <div className="ledger-panel rounded-panel p-5 space-y-3">
+                        <div className="flex items-center justify-between pb-2 border-b hairline">
+                          <div>
+                            <h4 className="text-xs font-bold text-[var(--ink-primary)]">LinkedIn InMail / DM Pitch</h4>
+                            <span className="font-mono text-[10px] text-[var(--accent-brass)]">
+                              &lt; 100 Words · Direct
+                            </span>
                           </div>
-                          <span className="text-[11px] text-gray-400 font-mono">Profile Direct</span>
+                          <span className="text-[11px] text-[var(--ink-muted)] font-mono">Profile Direct</span>
                         </div>
 
-                        <pre className="p-3.5 bg-blue-50/40 rounded-2xl border border-blue-100 text-xs text-gray-800 leading-relaxed font-sans whitespace-pre-wrap">
+                        <pre className="p-3.5 ledger-recessed rounded-control text-xs text-[var(--ink-primary)] leading-relaxed font-sans whitespace-pre-wrap">
                           {linkedinDraft}
                         </pre>
 
-                        <div className="flex items-center justify-between pt-1">
-                          <span className="text-[11px] text-gray-500">Opens manager&apos;s LinkedIn profile page</span>
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                          <span className="text-[11px] text-[var(--ink-muted)]">Opens manager&apos;s LinkedIn profile page</span>
                           <div className="flex items-center gap-2">
                             <button
                               type="button"
@@ -3257,47 +3159,44 @@ ${user?.email?.split("@")[0] || "Candidate"}`;
                                 setCopiedDraft("linkedin");
                                 setTimeout(() => setCopiedDraft(null), 2000);
                               }}
-                              className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-xs font-semibold hover:scale-105 active:scale-95 transition-all cursor-pointer"
+                              className="slate-ghost"
                             >
-                              {copiedDraft === "linkedin" ? "✓ Copied" : "Copy Draft"}
+                              {copiedDraft === "linkedin" ? "Copied" : "Copy Draft"}
                             </button>
                             <a
                               href={linkedinUrl || `https://www.linkedin.com/search/results/all/?keywords=${encodeURIComponent(managerName)}`}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="px-4 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-md hover:scale-105 active:scale-95 transition-all inline-flex items-center gap-1.5 cursor-pointer"
+                              className="brass-cta"
                             >
-                              <span>🔗</span> Send via LinkedIn
+                              Send via LinkedIn
                             </a>
                           </div>
                         </div>
                       </div>
 
-                      {/* CARD 3: Humanized Gmail Pitch + Day-3 Same-Thread Follow-Up */}
-                      <div className="bg-white border border-purple-200 rounded-3xl p-5 shadow-xs space-y-3 hover:border-purple-400 transition-colors">
-                        <div className="flex items-center justify-between pb-2 border-b border-gray-100">
-                          <div className="flex items-center gap-2">
-                            <span className="text-lg">✉️</span>
-                            <div>
-                              <h4 className="text-xs font-bold text-gray-900">Humanized Direct Email (Your Gmail)</h4>
-                              <span className="text-[10px] text-purple-700 font-semibold bg-purple-50 px-2 py-0.5 rounded-full">
-                                &lt; 75 Words • Anti-AI-Slop
-                              </span>
-                            </div>
+                      {/* CARD 3: Direct Email Pitch + Day-3 Same-Thread Follow-Up */}
+                      <div className="ledger-panel rounded-panel p-5 space-y-3">
+                        <div className="flex items-center justify-between pb-2 border-b hairline">
+                          <div>
+                            <h4 className="text-xs font-bold text-[var(--ink-primary)]">Direct Email (Your Gmail)</h4>
+                            <span className="font-mono text-[10px] text-[var(--status-verified)]">
+                              &lt; 75 Words · Humanized
+                            </span>
                           </div>
-                          <span className="text-[11px] text-gray-400 font-mono">Gmail Compose + mailto:</span>
+                          <span className="text-[11px] text-[var(--ink-muted)] font-mono">Gmail Compose + mailto:</span>
                         </div>
 
-                        <div className="text-[11px] font-semibold text-purple-900 bg-purple-50 px-3 py-1.5 rounded-xl border border-purple-100">
+                        <div className="font-mono text-[11px] font-semibold text-[var(--accent-brass)] ledger-recessed px-3 py-1.5 rounded-control">
                           Subject: {emailSubject}
                         </div>
 
-                        <pre className="p-3.5 bg-purple-50/30 rounded-2xl border border-purple-100 text-xs text-gray-800 leading-relaxed font-sans whitespace-pre-wrap">
+                        <pre className="p-3.5 ledger-recessed rounded-control text-xs text-[var(--ink-primary)] leading-relaxed font-sans whitespace-pre-wrap">
                           {emailBody}
                         </pre>
 
                         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                          <span className="text-[11px] text-gray-500">
+                          <span className="text-[11px] text-[var(--ink-muted)]">
                             Sends from your own Gmail to {email || "decision maker"}
                           </span>
                           <div className="flex flex-wrap items-center gap-2">
@@ -3308,21 +3207,21 @@ ${user?.email?.split("@")[0] || "Candidate"}`;
                                 setCopiedDraft("email");
                                 setTimeout(() => setCopiedDraft(null), 2000);
                               }}
-                              className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-xs font-semibold hover:scale-105 active:scale-95 transition-all cursor-pointer"
+                              className="slate-ghost"
                             >
-                              {copiedDraft === "email" ? "✓ Copied" : "Copy Draft"}
+                              {copiedDraft === "email" ? "Copied" : "Copy Draft"}
                             </button>
                             <a
                               href={gmailComposeUrl}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="px-4 py-1.5 bg-gradient-to-r from-purple-600 to-blue-600 hover:from-purple-700 hover:to-blue-700 text-white rounded-xl text-xs font-bold shadow-md hover:scale-105 active:scale-95 transition-all inline-flex items-center gap-1.5 cursor-pointer"
+                              className="brass-cta"
                             >
-                              <span>✉️</span> Open in Gmail
+                              Review &amp; Send in Gmail ↗
                             </a>
                             <a
                               href={`mailto:${email || "hiring@company.com"}?subject=${encodeURIComponent(emailSubject)}&body=${encodeURIComponent(emailBody)}`}
-                              className="px-3 py-1.5 bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 rounded-xl text-xs font-bold transition-all inline-flex items-center gap-1 cursor-pointer"
+                              className="slate-ghost"
                             >
                               Mail App
                             </a>
@@ -3330,16 +3229,16 @@ ${user?.email?.split("@")[0] || "Candidate"}`;
                         </div>
 
                         {/* Day-3 Same-Thread Follow-Up Bump */}
-                        <div className="mt-3 pt-3 border-t border-purple-100 space-y-2">
+                        <div className="mt-3 pt-3 border-t hairline space-y-2">
                           <div className="flex items-center justify-between">
-                            <span className="text-[11px] font-bold text-gray-800">
+                            <span className="text-[11px] font-bold text-[var(--ink-primary)]">
                               Day-3 Same-Thread Follow-Up Draft
                             </span>
-                            <span className="text-[10px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">
+                            <span className="font-mono text-[10px] text-[var(--accent-brass)]">
                               Send 3 days later in same thread
                             </span>
                           </div>
-                          <pre className="p-3 bg-amber-50/40 rounded-xl border border-amber-100 text-xs text-gray-700 leading-relaxed font-sans whitespace-pre-wrap">
+                          <pre className="p-3 ledger-recessed rounded-control text-xs text-[var(--ink-muted)] leading-relaxed font-sans whitespace-pre-wrap">
                             {followUpBody}
                           </pre>
                           <div className="flex items-center justify-end gap-2">
@@ -3350,17 +3249,17 @@ ${user?.email?.split("@")[0] || "Candidate"}`;
                                 setCopiedDraft("followup");
                                 setTimeout(() => setCopiedDraft(null), 2000);
                               }}
-                              className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-xs font-semibold cursor-pointer"
+                              className="slate-ghost"
                             >
-                              {copiedDraft === "followup" ? "✓ Copied Bump" : "Copy Follow-Up"}
+                              {copiedDraft === "followup" ? "Copied Bump" : "Copy Follow-Up"}
                             </button>
                             <a
                               href={gmailFollowUpUrl}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="px-3.5 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold shadow-sm inline-flex items-center gap-1.5 cursor-pointer"
+                              className="brass-cta"
                             >
-                              Send Day-3 Bump in Gmail
+                              Send Day-3 Bump in Gmail ↗
                             </a>
                           </div>
                         </div>
@@ -3376,8 +3275,7 @@ ${user?.email?.split("@")[0] || "Candidate"}`;
                 .map((currentAsset) => {
                   const content = currentAsset.content_text || JSON.stringify(currentAsset.content_json, null, 2);
                   return (
-                    <div key={currentAsset.asset_type} className="space-y-5 animate-in fade-in duration-200">
-                      {/* Embed Simulation Mode inside Prep Pack */}
+                    <div key={currentAsset.asset_type} className="space-y-5">
                       {currentAsset.asset_type === "prep_pack" && (
                         <SimulationChat
                           applicationId={selectedApp.id}
@@ -3386,69 +3284,58 @@ ${user?.email?.split("@")[0] || "Candidate"}`;
                         />
                       )}
 
-                      <div className="flex items-center justify-between">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
-                          <h4 className="text-xs font-bold uppercase tracking-wider text-gray-500">
-                            {currentAsset.asset_type === "cv" && "ATS-Optimized CV"}
+                          <h4 className="font-mono text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
+                            {currentAsset.asset_type === "cv" && "Tailored ATS CV"}
                             {currentAsset.asset_type === "cover_letter" && "STAR Tailored Cover Letter"}
                             {currentAsset.asset_type === "prep_pack" && "Written STAR Strategy & Mock Questions"}
                             {currentAsset.asset_type === "brief" && "Company Intelligence Brief"}
                           </h4>
                           {currentAsset.ats_score && (
-                            <span className="text-[11px] font-bold text-emerald-800 bg-emerald-100 px-2.5 py-0.5 rounded-full">
-                              ATS Score: {currentAsset.ats_score}%
+                            <span className="font-mono text-[11px] font-semibold tabular-nums text-[var(--status-verified)] bg-[var(--status-verified)]/10 border border-[var(--status-verified)]/30 px-2.5 py-0.5 rounded-control">
+                              Alignment: {currentAsset.ats_score}%
                             </span>
                           )}
                         </div>
 
-                        <div className="flex items-center gap-2">
-                          {/* Download PDF Button */}
+                        <div className="flex flex-wrap items-center gap-2">
                           <button
                             type="button"
                             onClick={() => handleDownloadPdf(selectedApp.id, currentAsset.asset_type)}
                             disabled={Boolean(downloadingPdf) || isPreparingOrAnalyzing}
-                            className="px-3 py-1.5 bg-white border border-gray-300 hover:bg-gray-50 disabled:bg-gray-100 disabled:text-gray-400 disabled:cursor-not-allowed text-gray-700 rounded-lg text-xs font-semibold hover:scale-105 active:scale-95 transition-all shadow-2xs flex items-center gap-1.5 cursor-pointer"
+                            className="slate-ghost"
                           >
-                            {downloadingPdf === currentAsset.asset_type ? (
-                              <>
-                                <span className="w-3 h-3 border-2 border-gray-500 border-t-transparent rounded-full animate-spin" />
-                                <span>Generating...</span>
-                              </>
-                            ) : (
-                              <>
-                                <span>📄</span>
-                                <span>Download PDF</span>
-                              </>
-                            )}
+                            {downloadingPdf === currentAsset.asset_type ? "Generating..." : "Download PDF"}
                           </button>
 
-                          {/* Email Me Button */}
                           <button
+                            type="button"
                             onClick={() => handleEmailPackage(selectedApp.id)}
                             disabled={emailingPackage || isPreparingOrAnalyzing || !isPackageReady}
-                            className="px-3 py-1.5 bg-white border border-gray-300 hover:bg-gray-50 disabled:bg-gray-100 disabled:text-gray-400 disabled:cursor-not-allowed text-gray-700 rounded-lg text-xs font-semibold hover:scale-105 active:scale-95 transition-all shadow-2xs"
+                            className="slate-ghost"
                           >
                             {emailingPackage
                               ? "Sending..."
                               : isPreparingOrAnalyzing
-                              ? "⏳ Preparing Assets..."
+                              ? "Preparing Assets..."
                               : emailedSuccess
-                              ? "✓ Sent to Email"
-                              : "✉️ Email Me This Package"}
+                              ? "Sent to Email"
+                              : "Email Me Package"}
                           </button>
 
-                          {/* Copy Button */}
                           <button
+                            type="button"
                             onClick={() => copyToClipboard(content)}
-                            className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold hover:scale-105 active:scale-95 transition-all shadow-2xs"
+                            className="brass-cta"
                           >
-                            {copied ? "✓ Copied!" : "Copy to Clipboard"}
+                            {copied ? "Copied" : "Copy to Clipboard"}
                           </button>
                         </div>
                       </div>
 
-                      <div className="bg-white border border-gray-200 rounded-2xl p-5 shadow-2xs">
-                        <pre className="text-xs text-gray-800 whitespace-pre-wrap font-sans leading-relaxed">
+                      <div className="bg-[var(--paper-surface)] text-[var(--paper-ink)] border border-stone-300/80 rounded-control p-6">
+                        <pre className="text-xs whitespace-pre-wrap font-sans leading-relaxed">
                           {content}
                         </pre>
                       </div>
@@ -3458,58 +3345,40 @@ ${user?.email?.split("@")[0] || "Candidate"}`;
             </div>
 
             {/* Modal Bottom Action Bar */}
-            <div className="px-6 py-4 bg-gray-50 border-t border-gray-200 flex flex-col sm:flex-row items-center justify-between gap-3">
-              <div className="text-xs text-gray-500">
+            <div className="px-6 py-4 bg-[var(--surface-recessed)] border-t hairline flex flex-col sm:flex-row items-center justify-between gap-3">
+              <div className="text-xs text-[var(--ink-muted)]">
                 {user?.email && (
-                  <span>Package will be delivered to <strong className="text-gray-800">{user.email}</strong></span>
+                  <span>Package delivery: <strong className="font-mono text-[var(--ink-primary)]">{user.email}</strong></span>
                 )}
               </div>
-              <div className="flex items-center gap-3 w-full sm:w-auto justify-end">
+              <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto justify-end">
                 <button
                   type="button"
                   onClick={() => handleDownloadPdf(selectedApp.id, activeAssetTab)}
                   disabled={Boolean(downloadingPdf) || isPreparingOrAnalyzing || activeAssetTab === "direct_contact" || activeAssetTab === "outreach"}
-                  className="px-4 py-2.5 bg-white border border-gray-300 text-gray-700 hover:bg-gray-50 disabled:bg-gray-100 disabled:text-gray-400 rounded-xl text-xs font-semibold hover:scale-105 active:scale-95 transition-all flex items-center gap-1.5 cursor-pointer"
+                  className="slate-ghost"
                 >
-                  {downloadingPdf === activeAssetTab ? (
-                    <>
-                      <span className="w-3.5 h-3.5 border-2 border-gray-500 border-t-transparent rounded-full animate-spin" />
-                      <span>Generating PDF...</span>
-                    </>
-                  ) : (
-                    <>
-                      <span>📄</span>
-                      <span>Download PDF</span>
-                    </>
-                  )}
+                  {downloadingPdf === activeAssetTab ? "Generating PDF..." : "Download PDF"}
                 </button>
 
                 <button
                   type="button"
                   onClick={() => handleEmailPackage(selectedApp.id)}
                   disabled={emailingPackage || isPreparingOrAnalyzing || !isPackageReady}
-                  className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:bg-gray-300 disabled:text-gray-500 disabled:cursor-not-allowed text-white rounded-xl text-xs font-bold shadow-md hover:scale-105 active:scale-95 transition-all flex items-center gap-2 cursor-pointer"
+                  className="brass-cta"
                 >
-                  {emailingPackage ? (
-                    <>
-                      <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                      <span>Queueing Delivery...</span>
-                    </>
-                  ) : isPreparingOrAnalyzing ? (
-                    <>
-                      <span className="w-3.5 h-3.5 border-2 border-gray-500 border-t-transparent rounded-full animate-spin" />
-                      <span>Assets Synthesizing (Auto-polling)...</span>
-                    </>
-                  ) : emailedSuccess ? (
-                    <span>✓ Package Emailed!</span>
-                  ) : (
-                    <span>✉️ Email me this package</span>
-                  )}
+                  {emailingPackage
+                    ? "Queueing Delivery..."
+                    : isPreparingOrAnalyzing
+                    ? "Synthesizing..."
+                    : emailedSuccess
+                    ? "Package Emailed"
+                    : "Email me this package"}
                 </button>
                 <button
                   type="button"
                   onClick={() => setSelectedApp(null)}
-                  className="px-4 py-2.5 bg-white border border-gray-300 text-gray-700 hover:bg-gray-50 rounded-xl text-xs font-semibold hover:scale-105 active:scale-95 transition-all cursor-pointer"
+                  className="slate-ghost"
                 >
                   Close
                 </button>
@@ -3522,72 +3391,72 @@ ${user?.email?.split("@")[0] || "Candidate"}`;
 
       {/* Email Queued Toast Notification */}
       {emailToast && (
-        <div className="fixed bottom-6 right-6 z-50 bg-emerald-600 text-white px-5 py-3 rounded-2xl shadow-xl text-xs font-bold flex items-center gap-2.5 animate-in slide-in-from-bottom-5 duration-300">
-          <span className="text-sm">✉️</span>
+        <div className="fixed bottom-6 right-6 z-50 ledger-panel border-[var(--status-verified)]/45 text-[var(--ink-primary)] px-5 py-3 rounded-panel shadow-ledger text-xs font-semibold flex items-center gap-3">
           <span>{emailToast}</span>
           <button
+            type="button"
             onClick={() => setEmailToast(null)}
-            className="ml-2 font-black text-emerald-200 hover:text-white cursor-pointer"
+            className="font-mono text-[var(--ink-muted)] hover:text-[var(--ink-primary)] cursor-pointer"
           >
-            ✕
+            Dismiss
           </button>
         </div>
       )}
 
       {/* Outreach Logged Toast Notification */}
       {outreachToast && (
-        <div className="fixed bottom-6 right-6 z-50 bg-gradient-to-r from-emerald-600 to-teal-700 text-white px-5 py-3 rounded-2xl shadow-xl text-xs font-bold flex items-center gap-2.5 animate-in slide-in-from-bottom-5 duration-300">
-          <span className="text-sm">🚀</span>
+        <div className="fixed bottom-6 right-6 z-50 ledger-panel border-[var(--status-verified)]/45 text-[var(--ink-primary)] px-5 py-3 rounded-panel shadow-ledger text-xs font-semibold flex items-center gap-3">
           <span>{outreachToast}</span>
           <button
+            type="button"
             onClick={() => setOutreachToast(null)}
-            className="ml-2 font-black text-emerald-200 hover:text-white cursor-pointer"
+            className="font-mono text-[var(--ink-muted)] hover:text-[var(--ink-primary)] cursor-pointer"
           >
-            ✕
+            Dismiss
           </button>
         </div>
       )}
 
       {/* Pre-Generation "What Your Pack Includes" Transparency Modal */}
       {packPreviewTarget && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl border border-gray-200 shadow-2xl max-w-lg w-full p-6 space-y-4 animate-in zoom-in-95 duration-200">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="ledger-panel rounded-panel shadow-room max-w-lg w-full p-6 space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <span className="text-[10px] font-black uppercase tracking-wider text-blue-700 bg-blue-50 border border-blue-200 px-2.5 py-0.5 rounded-full">
+                <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--accent-brass)]">
                   Pack Preview
                 </span>
-                <h3 className="text-base font-extrabold text-gray-900 mt-2">
+                <h3 className="text-base font-bold text-[var(--ink-primary)] mt-1">
                   What Your Pack Includes
                 </h3>
-                <p className="text-xs text-gray-600">
-                  {packPreviewTarget.job.job_title} at <span className="font-bold">{packPreviewTarget.job.company_name}</span>
+                <p className="text-xs text-[var(--ink-muted)]">
+                  {packPreviewTarget.job.job_title} at <span className="font-semibold text-[var(--ink-primary)]">{packPreviewTarget.job.company_name}</span>
                   {packPreviewTarget.job.location ? ` (${packPreviewTarget.job.location})` : ""}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setPackPreviewTarget(null)}
-                className="text-gray-400 hover:text-gray-700 text-sm font-bold cursor-pointer"
+                className="slate-ghost !px-2.5 !py-1"
               >
-                ✕
+                Close
               </button>
             </div>
 
-            <div className="bg-gray-50 rounded-2xl border border-gray-200 p-4 space-y-2 text-xs text-gray-700">
-              <div className="font-bold text-gray-900">100% White-Labeled 5-File Bundle ({docLanguage.toUpperCase()}):</div>
+            <div className="ledger-recessed rounded-control p-4 space-y-2 text-xs text-[var(--ink-muted)]">
+              <div className="font-semibold text-[var(--ink-primary)]">White-Labeled 5-File Bundle ({docLanguage.toUpperCase()}):</div>
               <ul className="space-y-1.5 list-disc pl-4">
-                <li><strong>Fact-Locked Tailored ATS CV</strong> (PDF + editable DOCX, strictly verified against your profile).</li>
-                <li><strong>STAR Cover Letter</strong> (PDF + editable DOCX tailored to {packPreviewTarget.job.company_name}).</li>
-                <li><strong>Employer Intelligence Brief</strong> (GCC hiring &amp; market brief with 14-day freshness cache).</li>
-                <li><strong>Assessment &amp; Visa Prep Pack</strong> (Role questions + GCC visa &amp; notice-period interview answers).</li>
-                <li><strong>Direct Portal Apply Link + 1 Free Revision</strong> within 30 days of unlock.</li>
+                <li><strong className="text-[var(--ink-primary)]">Fact-Locked Tailored CV</strong> (PDF + DOCX verified against your profile).</li>
+                <li><strong className="text-[var(--ink-primary)]">STAR Cover Letter</strong> (PDF + DOCX tailored to {packPreviewTarget.job.company_name}).</li>
+                <li><strong className="text-[var(--ink-primary)]">Employer Intelligence Brief</strong> (GCC hiring and market context).</li>
+                <li><strong className="text-[var(--ink-primary)]">Assessment &amp; Visa Prep Pack</strong> (Role questions + UAE notice-period answers).</li>
+                <li><strong className="text-[var(--ink-primary)]">Direct Portal Apply Link + 1 Free Revision</strong> within 30 days.</li>
               </ul>
             </div>
 
             {packPreviewTarget.job.visa_feasibility_note && (
-              <div className="bg-blue-50 border border-blue-200 rounded-2xl p-3 text-xs text-blue-900">
-                <strong>Visa Feasibility ({profileSummary?.target_country || targetCountry.toUpperCase()}): </strong>
+              <div className="ledger-recessed border-[var(--accent-brass)]/30 rounded-control p-3 text-xs text-[var(--ink-primary)]">
+                <strong className="text-[var(--accent-brass)]">Visa Feasibility ({profileSummary?.target_country || targetCountry.toUpperCase()}): </strong>
                 {packPreviewTarget.job.visa_feasibility_note}
               </div>
             )}
@@ -3601,17 +3470,17 @@ ${user?.email?.split("@")[0] || "Candidate"}`;
               );
               const projectedFit = Math.min(98, 86 + confirmedGapSkills.length * 4);
               return (
-                <div className="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-3.5 space-y-2">
+                <div className="ledger-recessed border-[var(--status-verified)]/30 rounded-control p-3.5 space-y-2">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-emerald-950">
-                      1-Click Skill Gap Bridge (Truth-Locked)
+                    <span className="text-xs font-semibold text-[var(--status-verified)]">
+                      Skill Gap Bridge (Truth-Locked)
                     </span>
-                    <span className="text-[11px] font-extrabold text-emerald-800 bg-white px-2 py-0.5 rounded-full border border-emerald-200">
+                    <span className="font-mono text-[11px] font-semibold tabular-nums text-[var(--status-verified)]">
                       Projected Match: {projectedFit}%
                     </span>
                   </div>
-                  <p className="text-[11px] text-emerald-900/80">
-                    Top keywords requested in this JD. Tap only skills you genuinely possess to Confirm &amp; Include Truthfully:
+                  <p className="text-[11px] text-[var(--ink-muted)]">
+                    Keywords in this description. Select only skills you genuinely hold to include truthfully:
                   </p>
                   <div className="flex flex-wrap gap-1.5">
                     {missingGaps.map((skill) => {
@@ -3625,13 +3494,13 @@ ${user?.email?.split("@")[0] || "Candidate"}`;
                               prev.includes(skill) ? prev.filter((s) => s !== skill) : [...prev, skill]
                             )
                           }
-                          className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition-all cursor-pointer ${
+                          className={`px-2.5 py-1 rounded-control text-[11px] font-semibold border transition-colors duration-150 cursor-pointer ${
                             selected
-                              ? "bg-emerald-600 text-white border-emerald-600"
-                              : "bg-white text-emerald-900 border-emerald-300 hover:border-emerald-500"
+                              ? "bg-[var(--status-verified)] text-ink-950 border-[var(--status-verified)]"
+                              : "hairline bg-[var(--surface-elevated)] text-[var(--ink-primary)] hover:border-[var(--status-verified)]"
                           }`}
                         >
-                          {selected ? `Included: ${skill}` : `+ Confirm & Include Truthfully: ${skill}`}
+                          {selected ? `Included: ${skill}` : `+ Include Truthfully: ${skill}`}
                         </button>
                       );
                     })}
@@ -3641,71 +3510,71 @@ ${user?.email?.split("@")[0] || "Candidate"}`;
             })()}
 
             {/* Optional Text-Only UAE CV Header Metadata Toggles */}
-            <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-2">
-              <div className="text-xs font-bold text-slate-900">
-                UAE CV Header Metadata (Optional, Text-Only ATS Header)
+            <div className="ledger-recessed rounded-control p-3.5 space-y-2">
+              <div className="text-xs font-semibold text-[var(--ink-primary)]">
+                UAE CV Header Metadata (Optional, Text-Only)
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div>
-                  <label className="block text-[10px] font-bold text-slate-600 mb-1">Visa Status</label>
+                  <label className="block font-mono text-[10px] text-[var(--ink-muted)] mb-1">Visa Status</label>
                   <select
                     value={cvVisaLabel}
                     onChange={(e) => setCvVisaLabel(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-xl text-gray-900"
+                    className="ledger-input py-1.5"
                   >
-                    <option value="">Omit</option>
-                    <option value="UAE Residence Visa">UAE Residence Visa</option>
-                    <option value="UAE Visit Visa">UAE Visit Visa</option>
-                    <option value="Golden Visa Holder">Golden Visa Holder</option>
-                    <option value="GCC Transferable Visa">GCC Transferable Visa</option>
-                    <option value="Requires Employment Visa">Requires Employment Visa</option>
+                    <option value="" className="bg-ink-900">Omit</option>
+                    <option value="UAE Residence Visa" className="bg-ink-900">UAE Residence Visa</option>
+                    <option value="UAE Visit Visa" className="bg-ink-900">UAE Visit Visa</option>
+                    <option value="Golden Visa Holder" className="bg-ink-900">Golden Visa Holder</option>
+                    <option value="GCC Transferable Visa" className="bg-ink-900">GCC Transferable Visa</option>
+                    <option value="Requires Employment Visa" className="bg-ink-900">Requires Employment Visa</option>
                   </select>
                 </div>
                 <div>
-                  <label className="block text-[10px] font-bold text-slate-600 mb-1">Availability</label>
+                  <label className="block font-mono text-[10px] text-[var(--ink-muted)] mb-1">Availability</label>
                   <select
                     value={cvAvailability}
                     onChange={(e) => setCvAvailability(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-xl text-gray-900"
+                    className="ledger-input py-1.5"
                   >
-                    <option value="">Omit</option>
-                    <option value="Immediate Joiner">Immediate Joiner</option>
-                    <option value="1 Month Notice">1 Month Notice</option>
-                    <option value="2 Months Notice">2 Months Notice</option>
+                    <option value="" className="bg-ink-900">Omit</option>
+                    <option value="Immediate Joiner" className="bg-ink-900">Immediate Joiner</option>
+                    <option value="1 Month Notice" className="bg-ink-900">1 Month Notice</option>
+                    <option value="2 Months Notice" className="bg-ink-900">2 Months Notice</option>
                   </select>
                 </div>
                 <div>
-                  <label className="block text-[10px] font-bold text-slate-600 mb-1">Languages Spoken</label>
+                  <label className="block font-mono text-[10px] text-[var(--ink-muted)] mb-1">Languages</label>
                   <input
                     type="text"
                     value={cvLanguages}
                     onChange={(e) => setCvLanguages(e.target.value)}
                     placeholder="e.g. English, Arabic"
-                    className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-xl text-gray-900"
+                    className="ledger-input py-1.5"
                   />
                 </div>
               </div>
             </div>
 
-            <div className="flex items-center justify-between gap-3 pt-2 border-t border-gray-100">
-              <div className="text-xs text-gray-600">
+            <div className="flex items-center justify-between gap-3 pt-2 border-t hairline">
+              <div className="font-mono text-xs tabular-nums">
                 {isAdmin ? (
-                  <span className="font-bold text-emerald-700">Cost: 0 AED (Admin Mode)</span>
+                  <span className="font-semibold text-[var(--status-verified)]">Cost: 0 AED (Admin)</span>
                 ) : (user?.free_unlocks_used ?? 0) === 0 ? (
-                  <span className="font-bold text-emerald-700">Cost: 0 AED (Your 1st Pack is Free)</span>
+                  <span className="font-semibold text-[var(--status-verified)]">Cost: 0 AED (1st Pack Free)</span>
                 ) : hasSub ? (
-                  <span className="font-bold text-emerald-700">Cost: Included in Active Plan</span>
+                  <span className="font-semibold text-[var(--status-verified)]">Included in Plan</span>
                 ) : vacancyCreditsLeft >= 10 ? (
-                  <span className="font-bold text-blue-700">Cost: 10 Wallet Credits (Balance: {vacancyCreditsLeft})</span>
+                  <span className="font-semibold text-[var(--accent-brass)]">Cost: 10 Credits (Bal: {vacancyCreditsLeft})</span>
                 ) : (
-                  <span className="font-bold text-amber-700">Cost: 10 AED (+ 1.50 AED gateway fee)</span>
+                  <span className="font-semibold text-[var(--accent-brass)]">Cost: 10 AED (+ 1.50 fee)</span>
                 )}
               </div>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => setPackPreviewTarget(null)}
-                  className="px-4 py-2 border border-gray-300 text-gray-700 hover:bg-gray-50 rounded-xl text-xs font-semibold cursor-pointer"
+                  className="slate-ghost"
                 >
                   Cancel
                 </button>
@@ -3716,7 +3585,7 @@ ${user?.email?.split("@")[0] || "Candidate"}`;
                     setPackPreviewTarget(null);
                     if (target) handleGenerateApplication(target.job, target.cardIndex);
                   }}
-                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-xs cursor-pointer"
+                  className="brass-cta"
                 >
                   Confirm &amp; Generate Pack
                 </button>

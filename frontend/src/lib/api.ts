@@ -361,6 +361,7 @@ export interface ManagerUnlockResponse {
   linkedin_search_url?: string | null;
   email: string;
   mx_valid?: boolean | null;
+  mx_status_label?: string | null;
   email_pattern?: string | null;
   verification_status?: string | null;
   drafted_message: string;
@@ -473,6 +474,19 @@ export interface AdminActivityEvent {
   city?: string | null;
   created_at: string;
   expires_at?: string | null;
+}
+
+export interface AdminFunnelSummary {
+  window_days: number;
+  match_completed: number;
+  signup_completed: number;
+  first_pack_generated: number;
+  checkout_started: number;
+  payment_succeeded: number;
+  pack_downloaded: number;
+  match_to_signup_pct: number;
+  signup_to_first_pack_pct: number;
+  checkout_to_payment_pct: number;
 }
 
 export interface AdminCandidateProfile {
@@ -704,6 +718,7 @@ export interface DiscoveryGenerateResponse {
     linkedin_search_url?: string;
     email?: string;
     mx_valid?: boolean;
+    mx_status_label?: string | null;
     email_pattern?: string;
     verification_status?: string;
   } | null;
@@ -796,6 +811,7 @@ export interface HunterJob {
   is_unlocked?: boolean;
   verified_live_at?: string | null;
   verified_live_label?: string | null;
+  eligibility_tier?: "likely_eligible" | "needs_verification" | "restricted" | string | null;
   expat_eligibility_badge?: string | null;
   visa_feasibility_note?: string | null;
   warning_flags?: string[];
@@ -1128,6 +1144,31 @@ class ApiClient {
     });
   }
 
+  async recordFunnelEvent(
+    eventType:
+      | "match_completed"
+      | "signup_completed"
+      | "first_pack_generated"
+      | "checkout_started"
+      | "payment_succeeded"
+      | "pack_downloaded",
+    pagePath?: string,
+    country?: string
+  ): Promise<void> {
+    try {
+      await this.request("/analytics/event", {
+        method: "POST",
+        body: JSON.stringify({
+          event_type: eventType,
+          page_path: pagePath || null,
+          country: country || null,
+        }),
+      });
+    } catch {
+      // Non-blocking telemetry
+    }
+  }
+
   async getIntakeQuestions(): Promise<QuestionItem[]> {
     return this.request<QuestionItem[]>("/intake/questions");
   }
@@ -1291,6 +1332,10 @@ class ApiClient {
 
   async adminGetActivity(limit = 200): Promise<AdminActivityEvent[]> {
     return this.request<AdminActivityEvent[]>(`/admin/activity?limit=${limit}`);
+  }
+
+  async adminGetFunnelSummary(windowDays = 30): Promise<AdminFunnelSummary> {
+    return this.request<AdminFunnelSummary>(`/admin/funnel-summary?window_days=${windowDays}`);
   }
 
   async adminGetCandidateProfile(userId: string): Promise<AdminCandidateProfile> {

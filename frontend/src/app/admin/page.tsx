@@ -9,6 +9,7 @@ import {
   api,
   AdminActivityEvent,
   AdminCandidateProfile,
+  AdminFunnelSummary,
   AdminUserItem,
   CandidateOverridePayload,
   DiscoveryGenerateResponse,
@@ -35,6 +36,7 @@ export default function AdminDashboardPage() {
   const [adminReviews, setAdminReviews] = useState<UserReviewItem[]>([]);
   const [moderatingReviewId, setModeratingReviewId] = useState<string | null>(null);
   const [activityEvents, setActivityEvents] = useState<AdminActivityEvent[]>([]);
+  const [funnelSummary, setFunnelSummary] = useState<AdminFunnelSummary | null>(null);
   const [loadingActivity, setLoadingActivity] = useState(false);
   const [selectedCandidateProfile, setSelectedCandidateProfile] = useState<AdminCandidateProfile | null>(null);
   const [loadingCandidateId, setLoadingCandidateId] = useState<string | null>(null);
@@ -112,7 +114,12 @@ export default function AdminDashboardPage() {
     setLoadingActivity(true);
     setAdminError(null);
     try {
-      setActivityEvents(await api.adminGetActivity());
+      const [events, funnel] = await Promise.all([
+        api.adminGetActivity(),
+        api.adminGetFunnelSummary(30).catch(() => null),
+      ]);
+      setActivityEvents(events);
+      if (funnel) setFunnelSummary(funnel);
     } catch (err) {
       setAdminError(err instanceof Error ? err.message : "Could not load activity history.");
     } finally {
@@ -155,7 +162,7 @@ export default function AdminDashboardPage() {
         setLoadingUsers(true);
         setLoadingTickets(true);
 
-        const [userList, ticketList, reviewList] = await Promise.all([
+        const [userList, ticketList, reviewList, funnelData] = await Promise.all([
           api.adminGetUsers().catch((e) => {
             console.error("Failed to load admin users:", e);
             return [] as AdminUserItem[];
@@ -168,11 +175,13 @@ export default function AdminDashboardPage() {
             console.error("Failed to load admin reviews:", e);
             return [] as UserReviewItem[];
           }),
+          api.adminGetFunnelSummary(30).catch(() => null),
         ]);
 
         setUsers(userList);
         setTickets(ticketList);
         setAdminReviews(reviewList);
+        if (funnelData) setFunnelSummary(funnelData);
       } catch (err) {
         console.warn("Could not load admin data:", err);
       } finally {
@@ -533,6 +542,46 @@ export default function AdminDashboardPage() {
             {adminError && (
               <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700">
                 {adminError}
+              </div>
+            )}
+            {funnelSummary && (
+              <div className="rounded-3xl border border-gray-200 bg-white p-5 shadow-sm space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-bold text-gray-900">
+                      Conversion Funnel ({funnelSummary.window_days}d · Zero PII)
+                    </h2>
+                    <p className="text-xs text-gray-500">
+                      Match → Signup → First Pack → Checkout → Paid → Download
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2 text-[11px] font-semibold">
+                    <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-emerald-700">
+                      Match→Signup: {funnelSummary.match_to_signup_pct}%
+                    </span>
+                    <span className="rounded-full bg-blue-50 border border-blue-200 px-2.5 py-0.5 text-blue-700">
+                      Signup→1st Pack: {funnelSummary.signup_to_first_pack_pct}%
+                    </span>
+                    <span className="rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-amber-800">
+                      Checkout→Paid: {funnelSummary.checkout_to_payment_pct}%
+                    </span>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+                  {[
+                    { label: "Matches", val: funnelSummary.match_completed },
+                    { label: "Signups", val: funnelSummary.signup_completed },
+                    { label: "First Packs", val: funnelSummary.first_pack_generated },
+                    { label: "Checkouts", val: funnelSummary.checkout_started },
+                    { label: "Paid", val: funnelSummary.payment_succeeded },
+                    { label: "Downloads", val: funnelSummary.pack_downloaded },
+                  ].map((metric) => (
+                    <div key={metric.label} className="rounded-2xl border border-gray-100 bg-gray-50 p-3">
+                      <div className="text-[11px] text-gray-500 font-medium">{metric.label}</div>
+                      <div className="text-lg font-black text-gray-900 tabular-nums mt-0.5">{metric.val}</div>
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
             <div className="overflow-hidden rounded-3xl border border-gray-200 bg-white shadow-sm">
@@ -1007,8 +1056,9 @@ export default function AdminDashboardPage() {
                                     Decision Maker: {mgr.name} ({mgr.title})
                                   </span>
                                   {mgr.mx_valid && (
-                                    <span className="ml-2 text-[10px] font-bold text-blue-700 bg-blue-100 px-2 py-0.5 rounded-full">
-                                      MX Active ({mgr.email_pattern || "verified"})
+                                    <span className="ml-2 text-[10px] font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded-full">
+                                      {mgr.mx_status_label || "Domain mail config found — verify mailbox before sending"}
+                                      {mgr.email_pattern ? ` (${mgr.email_pattern})` : ""}
                                     </span>
                                   )}
                                   {mgr.email && (
@@ -1035,7 +1085,7 @@ export default function AdminDashboardPage() {
                                       rel="noreferrer"
                                       className="px-2.5 py-1 bg-red-600 text-white rounded-lg text-[11px] font-bold"
                                     >
-                                      Open in Gmail ↗
+                                      Review &amp; Send in Gmail ↗
                                     </a>
                                   )}
                                 </div>

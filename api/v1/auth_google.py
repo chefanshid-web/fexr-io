@@ -116,6 +116,9 @@ def verify_and_login_google(token: str, db: Session, referral_code: Optional[str
         "sign_up" if is_new_user else "sign_in",
         user_id=user.id,
     )
+    if is_new_user:
+        record_activity_event(db, "signup_completed", user_id=user.id)
+    db.commit()
     jwt_token = create_access_token(subject=str(user.id))
     refresh_tok = create_refresh_token(db=db, user_id=user.id)
     return TokenResponse(

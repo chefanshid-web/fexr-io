@@ -1160,18 +1160,23 @@ def is_nationalization_restricted(title: str, description: str) -> bool:
 
 
 def _format_verified_live_label(iso_ts: Optional[str]) -> str:
+    now = datetime.now(timezone.utc)
     if not iso_ts:
-        return "Verified Live just now"
+        return f"Verified Live · {now.strftime('%b %d')} (just now)"
     try:
         dt = datetime.fromisoformat(iso_ts.replace("Z", "+00:00"))
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=timezone.utc)
-        hours = int(max(0, (datetime.now(timezone.utc) - dt).total_seconds() // 3600))
+        hours = int(max(0, (now - dt).total_seconds() // 3600))
+        date_str = dt.strftime("%b %d")
         if hours == 0:
-            return "Verified Live <1h ago"
-        return f"Verified Live {hours}h ago"
+            return f"Verified Live · {date_str} (<1h ago)"
+        if hours < 24:
+            return f"Verified Live · {date_str} ({hours}h ago)"
+        days = hours // 24
+        return f"Verified Live · {date_str} ({days}d ago)"
     except Exception:
-        return "Verified Live just now"
+        return f"Verified Live · {now.strftime('%b %d')} (just now)"
 
 
 def enrich_expat_job_listing(
@@ -1220,25 +1225,63 @@ def enrich_expat_job_listing(
             "transferable iqama", "local candidates", "immediate joiner",
         )
     )
-    if prefers_inside_uae:
-        badge = "Inside UAE Visa Preferred"
-        if "outside" in v_norm or "needs_sponsorship" in v_norm:
-            note = "Employer prefers local/inside-GCC availability; state joining notice & relocation flexibility upfront."
-        elif "visit" in v_norm:
-            note = "High visa fit: your inside-UAE visit visa enables quick employment visa conversion."
-        else:
-            note = "High visa fit: transferable residence streamlines MOHRE / GCC sponsorship transfer."
-    else:
-        badge = "Expat Eligible • Sponsorship Likely"
-        if is_gcc_national(nationality):
-            note = "GCC National fast-track; direct onboarding without expat sponsorship."
-        elif "outside" in v_norm or "needs_sponsorship" in v_norm:
-            note = "Open to international expats; employer typically issues employment entry permit & residence sponsorship."
-        elif "visit" in v_norm:
-            note = "Expat eligible; immediate UAE onboarding via visit-to-employment visa transfer."
-        else:
-            note = "Expat eligible; standard GCC residence visa sponsorship / transfer applies."
+    explicit_sponsorship = any(
+        k in combined_lower
+        for k in (
+            "visa sponsorship", "sponsorship provided", "visa provided",
+            "relocation", "expat", "international candidates", "employment visa",
+        )
+    )
+    is_restricted_role = is_nationalization_restricted(title, desc)
 
+    if is_restricted_role:
+        eligibility_tier = "restricted"
+        badge = "Restricted"
+        if is_gcc_national(nationality):
+            note = "Nationalization quota role; GCC national status matches criteria."
+        else:
+            note = "Nationalization quota role (Emiratisation / Saudization / Nitaqat). GCC nationals prioritized."
+    elif is_gcc_national(nationality):
+        eligibility_tier = "likely_eligible"
+        badge = "Likely eligible"
+        note = "GCC National fast-track; direct onboarding without expat sponsorship."
+    elif explicit_sponsorship:
+        eligibility_tier = "likely_eligible"
+        badge = "Likely eligible"
+        note = "Posting mentions visa sponsorship or relocation support for international applicants."
+    elif prefers_inside_uae:
+        if "visit" in v_norm or "transferable" in v_norm or "golden" in v_norm or "freelance" in v_norm:
+            eligibility_tier = "needs_verification" if warnings else "likely_eligible"
+            badge = "Needs verification" if warnings else "Likely eligible"
+            if "visit" in v_norm:
+                note = "Inside-UAE preference aligns with visit visa; confirm conversion timeline & any role license rules."
+            else:
+                note = "Inside-GCC preference aligns with transferable residency; verify notice period & role requirements."
+        else:
+            eligibility_tier = "needs_verification"
+            badge = "Needs verification"
+            note = "Employer prefers local/inside-GCC availability; state joining notice & relocation flexibility upfront."
+    elif "visit" in v_norm or "transferable" in v_norm or "golden" in v_norm or "freelance" in v_norm:
+        if warnings:
+            eligibility_tier = "needs_verification"
+            badge = "Needs verification"
+            note = f"Inside-GCC residency fits, but check role requirement: {warnings[0]}."
+        else:
+            eligibility_tier = "likely_eligible"
+            badge = "Likely eligible"
+            if "visit" in v_norm:
+                note = "Inside-UAE visit visa enables local onboarding; confirm employer visa transfer."
+            else:
+                note = "Transferable GCC residency aligns with standard local hiring."
+    else:
+        eligibility_tier = "needs_verification"
+        badge = "Needs verification"
+        if "outside" in v_norm or "needs_sponsorship" in v_norm:
+            note = "Sponsorship not explicitly confirmed in posting; verify overseas entry permit support before applying."
+        else:
+            note = "Visa sponsorship terms unstated in posting; confirm eligibility with employer."
+
+    enriched["eligibility_tier"] = eligibility_tier
     enriched["expat_eligibility_badge"] = badge
     enriched["visa_feasibility_note"] = note
 

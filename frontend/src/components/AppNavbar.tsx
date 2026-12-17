@@ -1,15 +1,12 @@
 "use client";
 
-// components/AppNavbar.tsx
-// Persistent, calm top navigation shared by authenticated pages.
-// Max 4 primary destinations + credits pill + admin pill (admin only).
-// Mobile-safe at 375px: horizontally scrollable, zero page overflow.
-
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
+import { motion } from "motion/react";
 import { api, UserResponse } from "@/lib/api";
 import Logo from "@/components/Logo";
+import { TACTILE_SPRING } from "@/components/motion/MotionSystem";
 
 const NAV_ITEMS = [
   { href: "/profile", label: "My Profile" },
@@ -54,32 +51,38 @@ export default function AppNavbar() {
       : "1 Free";
 
   return (
-    <header className="sticky top-0 z-30 border-b hairline bg-[#05070d]/85 backdrop-blur-xl">
-      <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-3 py-2.5 sm:px-6 lg:px-8">
+    <header className="sticky top-0 z-30 border-b hairline bg-[var(--surface-base)]/92 backdrop-blur-md">
+      <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-3 py-2.5 sm:px-6 lg:px-8">
         <div className="flex min-w-0 items-center gap-3">
           <Link href="/profile" className="shrink-0" aria-label="FLEXIR.AI home">
             <Logo size="sm" variant="light" />
           </Link>
         </div>
 
-        {/* Primary destinations — scrollable on small screens, never overflowing */}
         <nav
           aria-label="Primary"
-          className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto scrollbar-none sm:justify-center"
+          className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto sm:justify-center"
         >
           {NAV_ITEMS.map((item) => {
-            const active = isActivePath(pathname, item);
+            const active = isActivePath(pathname, item) && item.label !== "My Packs";
             return (
               <Link
                 key={item.label}
                 href={item.href}
                 aria-current={active ? "page" : undefined}
-                className={`whitespace-nowrap rounded-full px-2.5 py-1.5 text-[11px] font-semibold transition-colors sm:px-3.5 sm:text-xs ${
+                className={`relative whitespace-nowrap rounded-control px-3 py-1.5 text-xs font-semibold transition-colors duration-150 ${
                   active
-                    ? "bg-white/10 text-mist-100"
-                    : "text-mist-400 hover:bg-white/5 hover:text-mist-200"
+                    ? "text-[var(--ink-primary)]"
+                    : "text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
                 }`}
               >
+                {active && (
+                  <motion.span
+                    layoutId="appnav-active-pill"
+                    transition={TACTILE_SPRING}
+                    className="absolute inset-0 -z-10 rounded-control border hairline bg-[var(--surface-elevated)]"
+                  />
+                )}
                 {item.label}
               </Link>
             );
@@ -89,21 +92,20 @@ export default function AppNavbar() {
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
           <span
             title="Vacancy credits for job application packs"
-            className="whitespace-nowrap rounded-full border border-emerald-400/25 bg-emerald-400/10 px-2.5 py-1 text-[10px] font-bold text-emerald-300 sm:text-[11px]"
+            className="whitespace-nowrap rounded-control border border-[var(--status-verified)]/30 bg-[var(--status-verified)]/10 px-2.5 py-1 font-mono text-[11px] font-semibold tabular-nums text-[var(--status-verified)]"
           >
             {creditsLabel}
           </span>
           {isAdmin && (
             <Link
               href="/admin"
-              className="whitespace-nowrap rounded-full border border-red-400/30 bg-red-500/10 px-2.5 py-1 text-[10px] font-bold text-red-300 transition-colors hover:bg-red-500/20 sm:text-[11px]"
+              className="whitespace-nowrap rounded-control border border-[var(--status-critical)]/35 bg-[var(--status-critical)]/10 px-2.5 py-1 font-mono text-[11px] font-semibold text-[var(--status-critical)] transition-colors duration-150 hover:bg-[var(--status-critical)]/20"
             >
               Admin
             </Link>
           )}
         </div>
       </div>
-      <div className="h-px w-full bg-gradient-to-r from-transparent via-cyan-400/40 to-transparent" />
     </header>
   );
 }

@@ -16,26 +16,25 @@ export interface LogoProps {
 }
 
 const SIZE_MAP = {
-  sm: { icon: 24, text: "text-lg", gap: "gap-2" },
-  md: { icon: 30, text: "text-xl", gap: "gap-2.5" },
-  lg: { icon: 38, text: "text-2xl", gap: "gap-3" },
-  xl: { icon: 48, text: "text-3xl", gap: "gap-3.5" },
+  sm: { icon: 22, text: "text-base", gap: "gap-2" },
+  md: { icon: 28, text: "text-lg", gap: "gap-2.5" },
+  lg: { icon: 36, text: "text-2xl", gap: "gap-3" },
+  xl: { icon: 44, text: "text-3xl", gap: "gap-3.5" },
 };
 
 /**
- * Pure SVG mark for FLEXIR.AI:
- * A sleek geometric square-root (√) emblem rendered with an emerald (#10b981)
- * to blue (#2563eb) gradient.
+ * Geometric square-root (√) emblem for FLEXIR.AI rendered in
+ * oasis-teal to brushed-brass tones (no purple-to-blue gradients).
  */
 export function LogoIcon({
-  size = 30,
+  size = 28,
   className = "",
 }: {
   size?: number | string;
   className?: string;
 }) {
   const uniqueId = React.useId().replace(/:/g, "");
-  const gradId = `flexir-grad-${uniqueId}`;
+  const gradId = `flexir-mark-${uniqueId}`;
 
   return (
     <svg
@@ -44,23 +43,16 @@ export function LogoIcon({
       viewBox="0 0 40 40"
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
-      className={`shrink-0 transition-transform duration-200 select-none ${className}`}
+      className={`shrink-0 transition-transform duration-150 select-none ${className}`}
       aria-hidden="true"
     >
       <defs>
-        <linearGradient
-          id={gradId}
-          x1="0%"
-          y1="100%"
-          x2="100%"
-          y2="0%"
-        >
-          <stop offset="0%" stopColor="#10b981" />
-          <stop offset="100%" stopColor="#2563eb" />
+        <linearGradient id={gradId} x1="0%" y1="100%" x2="100%" y2="0%">
+          <stop offset="0%" stopColor="#4db894" />
+          <stop offset="100%" stopColor="#d4a853" />
         </linearGradient>
       </defs>
 
-      {/* Square-root (√) emblem path */}
       <path
         d="M7.5 23L13.5 31L22.5 9H34"
         stroke={`url(#${gradId})`}
@@ -73,7 +65,7 @@ export function LogoIcon({
 }
 
 /**
- * Full FLEXIR.AI Logo component with square-root (√) emblem and styled wordmark.
+ * Full FLEXIR.AI wordmark with geometric √ emblem.
  */
 export default function Logo({
   size = "md",
@@ -86,10 +78,10 @@ export default function Logo({
   const config =
     typeof size === "string"
       ? SIZE_MAP[size] || SIZE_MAP.md
-      : { icon: size, text: "text-xl", gap: "gap-2.5" };
+      : { icon: size, text: "text-lg", gap: "gap-2.5" };
 
   const isVertical = layout === "vertical";
-  const textColor = variant === "light" ? "text-white" : "text-gray-900";
+  const textColor = variant === "light" ? "text-[var(--ink-primary)]" : "text-slate-900";
 
   return (
     <div
@@ -101,12 +93,10 @@ export default function Logo({
 
       {showText && (
         <span
-          className={`font-black tracking-tight leading-none whitespace-nowrap ${textColor} ${config.text} ${textClassName}`}
+          className={`font-sans font-extrabold tracking-tight leading-none whitespace-nowrap ${textColor} ${config.text} ${textClassName}`}
         >
           FLEXIR
-          <span className="text-transparent bg-clip-text bg-gradient-to-r from-emerald-500 to-blue-600">
-            .AI
-          </span>
+          <span className="font-mono text-[var(--accent-brass)]">.AI</span>
         </span>
       )}
     </div>

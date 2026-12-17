@@ -14,6 +14,7 @@ from database import get_db
 from enums import PaymentProvider
 from models import User
 from schemas import CheckoutRequest, CheckoutResponse, TopUpRequest
+from services.activity_service import record_activity_event
 from services.payment_service import PaymentGateway, PRICING_TIERS
 from enums import PlanType
 from decimal import Decimal
@@ -50,6 +51,8 @@ def create_checkout(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Could not create checkout session. Please try again.",
         )
+    record_activity_event(db, "checkout_started", user_id=current_user.id)
+    db.commit()
     return CheckoutResponse(
         checkout_url=result["checkout_url"],
         transaction_id=result["transaction_id"],
@@ -96,6 +99,8 @@ def create_topup(
             detail="Could not create top-up checkout session. Please try again.",
         )
 
+    record_activity_event(db, "checkout_started", user_id=current_user.id)
+    db.commit()
     return CheckoutResponse(
         checkout_url=result["checkout_url"],
         transaction_id=result["transaction_id"],

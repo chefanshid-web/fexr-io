@@ -161,6 +161,15 @@ def generate_email_candidates(person_name: str, domain: str, pattern: str = "fir
     return candidates
 
 
+def format_mx_status_label(mx_valid: Optional[bool]) -> str:
+    """Returns a truthful human-readable DNS MX status label without overclaiming mailbox delivery."""
+    if mx_valid is True:
+        return "Domain mail config found — verify mailbox before sending"
+    if mx_valid is False:
+        return "Domain mail config unverified — verify mailbox before sending"
+    return "Mail config check pending — verify mailbox before sending"
+
+
 def verify_domain_mx(domain: str, timeout: float = 2.0) -> dict[str, Any]:
     """Performs a lightweight DNS MX record lookup via dnspython (safe on Render 512MB)."""
     clean_domain = (domain or "").strip().lower().lstrip("www.")
@@ -582,6 +591,7 @@ class NetworkBot:
                 "linkedin_search_url": linkedin_search_url,
                 "email": email,
                 "mx_valid": mx_valid,
+                "mx_status_label": format_mx_status_label(mx_valid),
                 "email_pattern": email_pattern,
                 "verification_status": verification_status,
                 "apollo_data": raw_apollo_data or {},
@@ -617,6 +627,7 @@ class NetworkBot:
             )
 
             manager_result["mx_valid"] = mx_valid
+            manager_result["mx_status_label"] = format_mx_status_label(mx_valid)
             manager_result["email_pattern"] = email_pattern
             manager_result["verification_status"] = verification_status
             manager_result["apollo_data"] = {
@@ -653,6 +664,7 @@ class NetworkBot:
             "linkedin_search_url": str(manager_result.get("linkedin_search_url", linkedin_search_url)),
             "email": str(manager_result.get("email", f"manager@{default_domain}")),
             "mx_valid": manager_result.get("mx_valid", mx_valid),
+            "mx_status_label": manager_result.get("mx_status_label") or format_mx_status_label(manager_result.get("mx_valid", mx_valid)),
             "email_pattern": str(manager_result.get("email_pattern", email_pattern)),
             "verification_status": str(manager_result.get("verification_status", verification_status)),
             "is_fallback": is_fallback,
