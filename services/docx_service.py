@@ -3,31 +3,67 @@ services/docx_service.py
 ------------------------
 Word document (.docx) compilation engine for FLEXIR.AI application packages.
 Generates:
-- ATS-optimized single-column CV (.docx) - strictly text-only for 90%+ ATS parsing
-- Tailored STAR Cover Letter (.docx) - with optional candidate photograph in letterhead
+- ATS-optimized strictly single-column CV (.docx) — zero tables, graphics, or photos
+- Upgraded 1-Page STAR Cover Letter (.docx) — with aspect-preserving headshot in borderless letterhead
 """
+
+from __future__ import annotations
 
 import base64
 import io
+import json
+import logging
 import re
-from typing import Optional
-import docx
+from typing import Any, Dict, List, Optional, Tuple
+
 from docx import Document
-from docx.shared import Inches, Pt, RGBColor
-from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.enum.table import WD_TABLE_ALIGNMENT
+from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
+from docx.shared import Inches, Pt, RGBColor
 
-_ARABIC_RE = re.compile(r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]")
+from services.cv_normalizer import (
+    clean_bullets,
+    is_placeholder_text,
+    normalize_resume_text,
+    normalize_structured_cv,
+    resolve_candidate_location,
+    strip_placeholders,
+    strip_white_label_artifacts,
+)
+from services.pdf_service import (
+    _CANONICAL_SECTION_TITLES_AR,
+    _CANONICAL_SECTION_TITLES_EN,
+    _build_cv_markdown_sections,
+    _clean_bullets_preserving_bold,
+    _clean_candidate_name,
+    _clean_label_text,
+    _contains_arabic,
+    _format_education_line,
+    _format_work_role_header,
+    _is_role_header_line,
+    _strip_role_heading_markers,
+    _structured_cv_has_content,
+)
+
+logger = logging.getLogger(__name__)
+
+_URL_EMAIL_PROTECT_RE = re.compile(
+    r"(?i)(?:https?://\S+|(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+/\S+|[a-z0-9_.+-]+@[a-z0-9-]+\.[a-z0-9-.]+)"
+)
+_INLINE_MD_RE = re.compile(
+    r"(\*\*\*.+?\*\*\*|\*\*.+?\*\*|(?<!\*)\*(?!\*).+?(?<!\*)\*(?!\*)|(?<!\w)_.+?_(?!\w)|`.+?`)"
+)
+
+_COLOR_NAVY = RGBColor(15, 23, 42)     # #0f172a
+_COLOR_SLATE = RGBColor(30, 41, 59)    # #1e293b
+_COLOR_MUTED = RGBColor(71, 85, 105)   # #475569
+_COLOR_ACCENT = RGBColor(29, 78, 216)  # #1d4ed8
+_COLOR_TEAL = RGBColor(15, 118, 110)   # #0f766e
 
 
-def _contains_arabic(text: str) -> bool:
-    """Returns True if text contains Arabic script characters."""
-    return bool(text and _ARABIC_RE.search(text))
-
-
-def _set_paragraph_rtl(paragraph, is_rtl: bool) -> None:
+def _set_paragraph_rtl(paragraph: Any, is_rtl: bool) -> None:
     """Applies right-to-left (bidi) paragraph and run properties when text is Arabic."""
     if not is_rtl:
         return
@@ -41,121 +77,494 @@ def _set_paragraph_rtl(paragraph, is_rtl: bool) -> None:
         rtl = OxmlElement("w:rtl")
         rtl.set(qn("w:val"), "1")
         rPr.append(rtl)
-        run.font.name = "Arial"
+        if run.font.name != "Courier New":
+            run.font.name = "Arial"
+
+
+def _add_bottom_border(paragraph: Any, color_hex: str = "CBD5E1", sz: str = "6") -> None:
+    """Adds a clean single-line bottom border to a section heading paragraph (no tables)."""
+    pPr = paragraph._p.get_or_add_pPr()
+    pBdr = OxmlElement("w:pBdr")
+    bottom = OxmlElement("w:bottom")
+    bottom.set(qn("w:val"), "single")
+    bottom.set(qn("w:sz"), sz)
+    bottom.set(qn("w:space"), "2")
+    bottom.set(qn("w:color"), color_hex)
+    pBdr.append(bottom)
+    pPr.append(pBdr)
+
+
+def _remove_table_borders(table: Any) -> None:
+    """Ensures Word letterhead table has zero visible borders."""
+    tblPr = table._tbl.tblPr
+    borders = OxmlElement("w:tblBorders")
+    for side in ("top", "left", "bottom", "right", "insideH", "insideV"):
+        el = OxmlElement(f"w:{side}")
+        el.set(qn("w:val"), "none")
+        borders.append(el)
+    tblPr.append(borders)
 
 
 def _clean_markdown(text: str) -> str:
-    """Removes backslashes, LaTeX formatting, branding watermarks, and CV section artifacts."""
+    """Cleans LaTeX escapes, white-label artifacts, placeholders, and kerning typos."""
     if not text:
         return ""
-    text = re.sub(r'\\\((.+?)\\\)', r'\1', text)
-    text = re.sub(r'\\\[(.+?)\\\]', r'\1', text)
-    text = text.replace(r'\%', '%').replace(r'\$', '$').replace(r'\&', '&')
-    text = text.replace(r'\_', '_').replace('\\', '')
-    text = re.sub(r"(?im)^.*(?:fexr\.io|flexir\.ai).*$\n?", "", text)
-    text = re.sub(r"(?im)^.*ats fit rating.*$\n?", "", text)
-    text = re.sub(r"(?im)^.*confidential\s*[-\u2013|].*$\n?", "", text)
-    text = re.sub(r"(?im)^.*career intelligence.*$\n?", "", text)
-    text = re.sub(r"(?i)\b(?:fexr\.io|fexr|flexir\.ai|flexir)\b", "", text)
-    text = re.sub(r"(?i)\bconfidential submission\b", "", text)
-    text = re.sub(r"(?im)\b(?:super[\s\-]?admin|admin(?:istrator)?)\b(?=\s*(?:$|\||,|\n))", "", text)
-    text = re.sub(r"(?im)^[-*]?\s*Role\s*/\s*Project\s*:\s*", "", text)
-    text = re.sub(r"(?im)^[-*]?\s*Degree\s*/\s*Education\s*[-:\s]*", "", text)
-    text = re.sub(r"(?im)^(EDUCATION|EXPERIENCE)\s*\n+\s*(##\s*\1)", r"\2", text)
-    text = re.sub(r"(?im)(##\s*EDUCATION\s*\n+)(?:[-*]?\s*EDUCATION\s*\n+)", r"\1", text)
-    text = re.sub(r"(?im)(##\s*PROFESSIONAL EXPERIENCE\s*\n+)(?:[-*]?\s*EXPERIENCE\s*\n+)", r"\1", text)
-    return text.strip()
+    s = str(text)
+    s = re.sub(r"\\\((.+?)\\\)", r"\1", s)
+    s = re.sub(r"\\\[(.+?)\\\]", r"\1", s)
+    s = s.replace(r"\%", "%").replace(r"\$", "$").replace(r"\&", "&").replace(r"\_", "_").replace(r"\#", "#")
+    s = s.replace("\\", "")
+    s = strip_white_label_artifacts(s)
+    s = strip_placeholders(s)
+    s = normalize_resume_text(s)
+    return s.strip()
 
 
-def _clean_candidate_name(name: str) -> str:
-    """Strips internal role tags like Admin from candidate display names."""
-    if not name:
-        return "Candidate"
-    cleaned = re.sub(r"(?i)\b(?:super[\s\-]?admin|admin|member)\b", "", name).strip()
-    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" -|,")
-    return cleaned or "Candidate"
+def _add_formatted_runs(
+    paragraph: Any,
+    text: str,
+    is_rtl: bool = False,
+    font_size_pt: float = 10.5,
+    color_rgb: RGBColor = _COLOR_SLATE,
+    base_bold: bool = False,
+    base_italic: bool = False,
+) -> None:
+    """
+    Parses inline markdown (links, ***bold+italic***, **bold**, *italic*, word-bounded _italic_,
+    `code`) while protecting URLs/emails and enforcing consistent Calibri/Arial typography.
+    """
+    if not text:
+        return
+
+    s = re.sub(r"\\\((.+?)\\\)", r"\1", str(text))
+    s = re.sub(r"\\\[(.+?)\\\]", r"\1", s)
+    s = s.replace(r"\%", "%").replace(r"\$", "$").replace(r"\&", "&").replace(r"\_", "_").replace(r"\#", "#")
+    s = re.sub(r"\[([^\]]+)\]\((https?://[^)\s]+)\)", r"\1 (\2)", s)
+
+    tokens: List[str] = []
+
+    def _protect(m: re.Match[str]) -> str:
+        idx = len(tokens)
+        tokens.append(m.group(0))
+        return f"@@DXTOK{idx}@@"
+
+    s = _URL_EMAIL_PROTECT_RE.sub(_protect, s)
+
+    def _restore(val: str) -> str:
+        for idx, tok in enumerate(tokens):
+            val = val.replace(f"@@DXTOK{idx}@@", tok)
+        return val
+
+    font_name = "Arial" if is_rtl else "Calibri"
+    parts = _INLINE_MD_RE.split(s)
+
+    for part in parts:
+        if not part:
+            continue
+        bold = base_bold
+        italic = base_italic
+        run_font = font_name
+        run_color = color_rgb
+        content = part
+
+        if part.startswith("***") and part.endswith("***") and len(part) > 6:
+            content = part[3:-3]
+            bold = True
+            italic = True
+        elif part.startswith("**") and part.endswith("**") and len(part) > 4:
+            content = part[2:-2]
+            bold = True
+        elif part.startswith("*") and part.endswith("*") and len(part) > 2:
+            content = part[1:-1]
+            italic = True
+        elif part.startswith("_") and part.endswith("_") and len(part) > 2:
+            content = part[1:-1]
+            italic = True
+        elif part.startswith("`") and part.endswith("`") and len(part) > 2:
+            content = part[1:-1]
+            run_font = "Courier New"
+            run_color = _COLOR_TEAL
+
+        run = paragraph.add_run(_restore(content))
+        run.font.name = run_font
+        run.font.size = Pt(font_size_pt)
+        run.font.bold = bold
+        run.font.italic = italic
+        run.font.color.rgb = run_color
+
+
+def _add_cv_section_heading(doc: Document, title: str, is_rtl: bool = False, all_caps_visual: bool = False) -> Any:
+    p = doc.add_paragraph()
+    p.paragraph_format.space_before = Pt(8)
+    p.paragraph_format.space_after = Pt(3)
+    p.paragraph_format.keep_with_next = True
+    display_title = title if (is_rtl or all_caps_visual) else title.upper()
+    _add_formatted_runs(p, display_title, is_rtl=is_rtl, font_size_pt=11.5, color_rgb=_COLOR_NAVY, base_bold=True)
+    if all_caps_visual and not is_rtl:
+        for run in p.runs:
+            run.font.all_caps = True
+    _add_bottom_border(p)
+    _set_paragraph_rtl(p, is_rtl)
+    return p
+
+
+def _add_cv_role_and_bullets(
+    doc: Document,
+    header_text: Optional[str],
+    bullets: List[str],
+    paragraphs: List[str],
+) -> None:
+    if header_text:
+        is_rtl = _contains_arabic(header_text)
+        p = doc.add_paragraph()
+        p.paragraph_format.space_before = Pt(5)
+        p.paragraph_format.space_after = Pt(1.5)
+        p.paragraph_format.keep_with_next = True
+        _add_formatted_runs(p, header_text, is_rtl=is_rtl, font_size_pt=10.5, color_rgb=_COLOR_SLATE, base_bold=True)
+        _set_paragraph_rtl(p, is_rtl)
+
+    for p_str in paragraphs:
+        is_rtl = _contains_arabic(p_str)
+        p = doc.add_paragraph()
+        p.paragraph_format.space_after = Pt(2.5)
+        _add_formatted_runs(p, p_str, is_rtl=is_rtl, font_size_pt=10.5, color_rgb=_COLOR_SLATE)
+        _set_paragraph_rtl(p, is_rtl)
+
+    for b_str in bullets:
+        is_rtl = _contains_arabic(b_str)
+        p = doc.add_paragraph(style="List Bullet")
+        p.paragraph_format.space_after = Pt(2)
+        _add_formatted_runs(p, b_str, is_rtl=is_rtl, font_size_pt=10.5, color_rgb=_COLOR_SLATE)
+        _set_paragraph_rtl(p, is_rtl)
+
+
+def _render_structured_cv_to_docx(
+    doc: Document,
+    norm: Dict[str, Any],
+    candidate_name: str = "",
+    language: str = "",
+    bilingual_summary_title: bool = False,
+) -> bool:
+    """Renders a normalized StructuredCVDocument dict to strictly single-column ATS DOCX."""
+    if not _structured_cv_has_content(norm):
+        return False
+
+    full_name = f"{norm.get('first_name') or ''} {norm.get('last_name') or ''}".strip()
+    if not full_name and candidate_name and candidate_name.strip().lower() != "candidate":
+        full_name = _clean_candidate_name(candidate_name)
+
+    if full_name:
+        is_rtl = _contains_arabic(full_name)
+        p = doc.add_paragraph()
+        p.paragraph_format.space_after = Pt(2)
+        p.paragraph_format.keep_with_next = True
+        _add_formatted_runs(p, full_name, is_rtl=is_rtl, font_size_pt=17, color_rgb=_COLOR_NAVY, base_bold=True)
+        _set_paragraph_rtl(p, is_rtl)
+
+    contact_parts = [
+        str(p).strip()
+        for p in (
+            norm.get("current_location") or "",
+            norm.get("phone") or "",
+            norm.get("email") or "",
+            norm.get("linkedin_url") or "",
+        )
+        if p and str(p).strip()
+    ]
+    if contact_parts:
+        contact_line = " | ".join(contact_parts)
+        is_rtl = _contains_arabic(contact_line)
+        p = doc.add_paragraph()
+        p.paragraph_format.space_after = Pt(5)
+        _add_formatted_runs(p, contact_line, is_rtl=is_rtl, font_size_pt=9.5, color_rgb=_COLOR_MUTED)
+        _set_paragraph_rtl(p, is_rtl)
+
+    is_ar_doc = (language or "").strip().lower() == "ar" or (
+        _contains_arabic(norm.get("summary") or "")
+        and not re.search(r"[A-Za-z]{4,}", norm.get("summary") or "")
+    )
+    titles = _CANONICAL_SECTION_TITLES_AR if is_ar_doc else _CANONICAL_SECTION_TITLES_EN
+
+    # 2. PROFESSIONAL SUMMARY
+    summary = (norm.get("summary") or "").strip()
+    if summary and not is_placeholder_text(summary):
+        is_rtl = _contains_arabic(summary)
+        sum_title = "Professional Summary" if (bilingual_summary_title and not is_ar_doc) else titles["summary"]
+        _add_cv_section_heading(doc, sum_title, is_rtl=is_ar_doc or is_rtl, all_caps_visual=(bilingual_summary_title and not is_ar_doc))
+        p = doc.add_paragraph()
+        p.paragraph_format.space_after = Pt(3)
+        _add_formatted_runs(p, summary, is_rtl=is_rtl, font_size_pt=10.5, color_rgb=_COLOR_SLATE)
+        _set_paragraph_rtl(p, is_rtl)
+
+    # 3. CORE SKILLS
+    skills = [s for s in (norm.get("skills") or []) if s and not is_placeholder_text(s)]
+    if skills:
+        skills_str = " \u2022 ".join(skills)
+        is_rtl = _contains_arabic(skills_str)
+        _add_cv_section_heading(doc, titles["skills"], is_rtl=is_ar_doc or is_rtl)
+        p = doc.add_paragraph()
+        p.paragraph_format.space_after = Pt(3)
+        _add_formatted_runs(p, skills_str, is_rtl=is_rtl, font_size_pt=10.5, color_rgb=_COLOR_SLATE)
+        _set_paragraph_rtl(p, is_rtl)
+
+    # 4. PROFESSIONAL EXPERIENCE
+    work_items = norm.get("work_history") or []
+    rendered_roles: List[Tuple[str, List[str]]] = []
+    for w in work_items:
+        role_hdr = _format_work_role_header(w)
+        bullets = _clean_bullets_preserving_bold([str(b) for b in (w.get("highlights") or [])], summary_text=summary)
+        if role_hdr or bullets:
+            rendered_roles.append((role_hdr, bullets))
+    if rendered_roles:
+        _add_cv_section_heading(doc, titles["experience"], is_rtl=is_ar_doc)
+        for role_hdr, bullets in rendered_roles:
+            _add_cv_role_and_bullets(doc, role_hdr or None, bullets, [])
+
+    # 5. EDUCATION
+    edu_items = norm.get("education_items") or []
+    edu_lines = [ln for ln in (_format_education_line(e) for e in edu_items) if ln]
+    if edu_lines:
+        _add_cv_section_heading(doc, titles["education"], is_rtl=is_ar_doc)
+        for ln in edu_lines:
+            is_rtl = _contains_arabic(ln)
+            p = doc.add_paragraph()
+            p.paragraph_format.space_after = Pt(2.5)
+            _add_formatted_runs(p, ln, is_rtl=is_rtl, font_size_pt=10.5, color_rgb=_COLOR_SLATE, base_bold=True)
+            _set_paragraph_rtl(p, is_rtl)
+
+    # 6. LANGUAGES
+    langs = [l for l in (norm.get("languages") or []) if l and not is_placeholder_text(l)]
+    if langs:
+        lang_str = " \u2022 ".join(langs)
+        is_rtl = _contains_arabic(lang_str)
+        _add_cv_section_heading(doc, titles["languages"], is_rtl=is_ar_doc or is_rtl)
+        p = doc.add_paragraph()
+        p.paragraph_format.space_after = Pt(3)
+        _add_formatted_runs(p, lang_str, is_rtl=is_rtl, font_size_pt=10.5, color_rgb=_COLOR_SLATE)
+        _set_paragraph_rtl(p, is_rtl)
+
+    # 7. CERTIFICATIONS
+    certs = [c for c in (norm.get("certifications") or []) if c and not is_placeholder_text(c)]
+    if certs:
+        _add_cv_section_heading(doc, titles["certifications"], is_rtl=is_ar_doc)
+        for c in certs:
+            is_rtl = _contains_arabic(c)
+            p = doc.add_paragraph(style="List Bullet")
+            p.paragraph_format.space_after = Pt(2)
+            _add_formatted_runs(p, c, is_rtl=is_rtl, font_size_pt=10.5, color_rgb=_COLOR_SLATE)
+            _set_paragraph_rtl(p, is_rtl)
+
+    return True
+
+
+def _render_parsed_sections_to_docx(
+    doc: Document,
+    parsed: Dict[str, Any],
+    include_header: bool = True,
+    extra_only: bool = False,
+) -> None:
+    """Renders _build_cv_markdown_sections output to strictly single-column ATS DOCX."""
+    if include_header and not extra_only:
+        if parsed["header_name"]:
+            is_rtl = _contains_arabic(parsed["header_name"])
+            p = doc.add_paragraph()
+            p.paragraph_format.space_after = Pt(2)
+            p.paragraph_format.keep_with_next = True
+            _add_formatted_runs(p, parsed["header_name"], is_rtl=is_rtl, font_size_pt=17, color_rgb=_COLOR_NAVY, base_bold=True)
+            _set_paragraph_rtl(p, is_rtl)
+
+        for sub in parsed["header_subtitles"]:
+            is_rtl = _contains_arabic(sub)
+            p = doc.add_paragraph()
+            p.paragraph_format.space_after = Pt(2)
+            p.paragraph_format.keep_with_next = True
+            _add_formatted_runs(p, sub, is_rtl=is_rtl, font_size_pt=10.5, color_rgb=_COLOR_ACCENT, base_bold=True)
+            _set_paragraph_rtl(p, is_rtl)
+
+        for contact in parsed["header_contacts"]:
+            is_rtl = _contains_arabic(contact)
+            p = doc.add_paragraph()
+            p.paragraph_format.space_after = Pt(5)
+            _add_formatted_runs(p, contact, is_rtl=is_rtl, font_size_pt=9.5, color_rgb=_COLOR_MUTED)
+            _set_paragraph_rtl(p, is_rtl)
+
+        for ln in parsed["pre_section_body"]:
+            s = ln.strip()
+            if s.startswith(("- ", "* ", "• ")):
+                b_raw = s[2:].strip()
+                is_rtl = _contains_arabic(b_raw)
+                p = doc.add_paragraph(style="List Bullet")
+                p.paragraph_format.space_after = Pt(2)
+                _add_formatted_runs(p, b_raw, is_rtl=is_rtl, font_size_pt=10.5, color_rgb=_COLOR_SLATE)
+                _set_paragraph_rtl(p, is_rtl)
+            else:
+                is_rtl = _contains_arabic(s)
+                p = doc.add_paragraph()
+                p.paragraph_format.space_after = Pt(3)
+                _add_formatted_runs(p, s, is_rtl=is_rtl, font_size_pt=10.5, color_rgb=_COLOR_SLATE)
+                _set_paragraph_rtl(p, is_rtl)
+
+    if not extra_only:
+        is_bilingual_doc = bool(parsed["extra_sections"] and any(_contains_arabic(ex["title"]) for ex in parsed["extra_sections"]))
+        if parsed["summary"]:
+            is_rtl = _contains_arabic(parsed["summary"])
+            sum_title = "Professional Summary" if (is_bilingual_doc and not is_rtl) else "PROFESSIONAL SUMMARY"
+            _add_cv_section_heading(doc, sum_title, is_rtl=is_rtl, all_caps_visual=(is_bilingual_doc and not is_rtl))
+            p = doc.add_paragraph()
+            p.paragraph_format.space_after = Pt(3)
+            _add_formatted_runs(p, parsed["summary"], is_rtl=is_rtl, font_size_pt=10.5, color_rgb=_COLOR_SLATE)
+            _set_paragraph_rtl(p, is_rtl)
+
+        if parsed["skills_lines"]:
+            _add_cv_section_heading(doc, "CORE SKILLS")
+            for ln in parsed["skills_lines"]:
+                s = ln.strip()
+                if s.startswith(("- ", "* ", "• ")):
+                    raw_b = s[2:].strip()
+                    is_rtl = _contains_arabic(raw_b)
+                    p = doc.add_paragraph(style="List Bullet")
+                    p.paragraph_format.space_after = Pt(2)
+                    _add_formatted_runs(p, raw_b, is_rtl=is_rtl, font_size_pt=10.5, color_rgb=_COLOR_SLATE)
+                    _set_paragraph_rtl(p, is_rtl)
+                else:
+                    is_rtl = _contains_arabic(s)
+                    p = doc.add_paragraph()
+                    p.paragraph_format.space_after = Pt(3)
+                    _add_formatted_runs(p, s, is_rtl=is_rtl, font_size_pt=10.5, color_rgb=_COLOR_SLATE)
+                    _set_paragraph_rtl(p, is_rtl)
+
+        if parsed["experience_blocks"]:
+            _add_cv_section_heading(doc, "PROFESSIONAL EXPERIENCE")
+            for blk in parsed["experience_blocks"]:
+                _add_cv_role_and_bullets(doc, blk["header"], blk["bullets"], blk["paragraphs"])
+
+        if parsed["education_blocks"]:
+            _add_cv_section_heading(doc, "EDUCATION")
+            for blk in parsed["education_blocks"]:
+                _add_cv_role_and_bullets(doc, blk["header"], blk["bullets"], blk["paragraphs"])
+
+        if parsed["languages_lines"]:
+            _add_cv_section_heading(doc, "LANGUAGES")
+            for ln in parsed["languages_lines"]:
+                s = ln.strip()
+                if s.startswith(("- ", "* ", "• ")):
+                    raw_b = s[2:].strip()
+                    is_rtl = _contains_arabic(raw_b)
+                    p = doc.add_paragraph(style="List Bullet")
+                    p.paragraph_format.space_after = Pt(2)
+                    _add_formatted_runs(p, raw_b, is_rtl=is_rtl, font_size_pt=10.5, color_rgb=_COLOR_SLATE)
+                    _set_paragraph_rtl(p, is_rtl)
+                else:
+                    is_rtl = _contains_arabic(s)
+                    p = doc.add_paragraph()
+                    p.paragraph_format.space_after = Pt(3)
+                    _add_formatted_runs(p, s, is_rtl=is_rtl, font_size_pt=10.5, color_rgb=_COLOR_SLATE)
+                    _set_paragraph_rtl(p, is_rtl)
+
+        if parsed["certifications_lines"]:
+            _add_cv_section_heading(doc, "CERTIFICATIONS")
+            for ln in parsed["certifications_lines"]:
+                s = ln.strip()
+                raw_b = s[2:].strip() if s.startswith(("- ", "* ", "• ")) else s
+                is_rtl = _contains_arabic(raw_b)
+                p = doc.add_paragraph(style="List Bullet")
+                p.paragraph_format.space_after = Pt(2)
+                _add_formatted_runs(p, raw_b, is_rtl=is_rtl, font_size_pt=10.5, color_rgb=_COLOR_SLATE)
+                _set_paragraph_rtl(p, is_rtl)
+
+    group_fn = parsed["group_role_blocks_fn"]
+    for extra in parsed["extra_sections"]:
+        sec_title = extra["title"]
+        sec_is_rtl = _contains_arabic(sec_title)
+        blocks = group_fn(extra["lines"], dedup_summary="")
+        if not blocks:
+            continue
+        _add_cv_section_heading(doc, sec_title, is_rtl=sec_is_rtl)
+        for blk in blocks:
+            _add_cv_role_and_bullets(doc, blk["header"], blk["bullets"], blk["paragraphs"])
 
 
 def generate_cv_docx(
-    content_text: str,
+    content_text: str = "",
     candidate_name: str = "Candidate",
     target_role: str = "",
     target_company: str = "",
+    cv_data: Optional[dict] = None,
 ) -> bytes:
     """
-    Compiles candidate CV into a single-column ATS-optimized Word document (.docx).
-    Strictly text-only: standard fonts (Calibri/Arial), zero graphics/tables, clean bullet points.
+    Compiles candidate CV into a strictly single-column ATS-optimized Word document (.docx).
+    Strictly text-only: standard fonts (Calibri/Arial 10.5pt), zero graphics/tables/photos.
     """
     doc = Document()
 
-    # Standard 0.75-inch margins for ATS scanning
     for section in doc.sections:
-        section.top_margin = Inches(0.75)
-        section.bottom_margin = Inches(0.75)
-        section.left_margin = Inches(0.75)
-        section.right_margin = Inches(0.75)
+        section.top_margin = Inches(0.55)
+        section.bottom_margin = Inches(0.55)
+        section.left_margin = Inches(0.65)
+        section.right_margin = Inches(0.65)
 
-    clean_content = _clean_markdown(content_text)
-    lines = clean_content.splitlines()
+    rendered = False
+    is_bilingual_combo = bool(content_text and _contains_arabic(content_text))
+    if isinstance(cv_data, dict) and cv_data:
+        norm = normalize_structured_cv(cv_data)
+        rendered = _render_structured_cv_to_docx(
+            doc,
+            norm,
+            candidate_name=candidate_name,
+            language=str(cv_data.get("language") or ""),
+            bilingual_summary_title=is_bilingual_combo,
+        )
+        if rendered and content_text and _contains_arabic(content_text) and not _contains_arabic(json.dumps(norm, ensure_ascii=False)):
+            parsed_extra = _build_cv_markdown_sections(content_text, candidate_name=candidate_name)
+            _render_parsed_sections_to_docx(doc, parsed_extra, include_header=False, extra_only=True)
 
-    for line in lines:
-        line_str = line.strip()
-        if not line_str:
-            continue
-
-        is_rtl = _contains_arabic(line_str)
-        if line_str.startswith("# "):
-            p = doc.add_paragraph()
-            run = p.add_run(line_str[2:].strip())
-            run.font.name = "Arial" if is_rtl else "Calibri"
-            run.font.size = Pt(18)
-            run.font.bold = True
-            run.font.color.rgb = RGBColor(15, 23, 42)  # #0f172a
-            _set_paragraph_rtl(p, is_rtl)
-        elif line_str.startswith("## "):
-            p = doc.add_paragraph()
-            p.paragraph_format.space_before = Pt(8)
-            p.paragraph_format.space_after = Pt(2)
-            run = p.add_run(line_str[3:].strip())
-            run.font.name = "Arial" if is_rtl else "Calibri"
-            run.font.size = Pt(13)
-            run.font.bold = True
-            run.font.color.rgb = RGBColor(30, 41, 59)
-            _set_paragraph_rtl(p, is_rtl)
-        elif line_str.startswith("### "):
-            p = doc.add_paragraph()
-            p.paragraph_format.space_before = Pt(4)
-            run = p.add_run(line_str[4:].strip())
-            run.font.name = "Arial" if is_rtl else "Calibri"
-            run.font.size = Pt(11)
-            run.font.bold = True
-            _set_paragraph_rtl(p, is_rtl)
-        elif line_str.startswith("- ") or line_str.startswith("* "):
-            p = doc.add_paragraph(style="List Bullet")
-            bullet_text = line_str[2:].strip()
-            # Handle **bold** inside bullet points
-            parts = re.split(r'(\*\*.*?\*\*)', bullet_text)
-            for part in parts:
-                if part.startswith("**") and part.endswith("**"):
-                    run = p.add_run(part[2:-2])
-                    run.bold = True
-                else:
-                    p.add_run(part)
-            _set_paragraph_rtl(p, is_rtl)
-        else:
-            p = doc.add_paragraph()
-            parts = re.split(r'(\*\*.*?\*\*)', line_str)
-            for part in parts:
-                if part.startswith("**") and part.endswith("**"):
-                    run = p.add_run(part[2:-2])
-                    run.bold = True
-                else:
-                    p.add_run(part)
-            _set_paragraph_rtl(p, is_rtl)
+    if not rendered:
+        parsed = _build_cv_markdown_sections(content_text or "", candidate_name=candidate_name)
+        _render_parsed_sections_to_docx(doc, parsed, include_header=True)
 
     buf = io.BytesIO()
     doc.save(buf)
     return buf.getvalue()
+
+
+def _populate_cl_header_container(
+    container: Any,
+    clean_name: str,
+    clean_role: str,
+    clean_company: str,
+    contact_line: str,
+    first_para: Optional[Any] = None,
+) -> None:
+    """Populates Cover Letter letterhead text cleanly (shared across photo, fallback, and no-photo modes)."""
+    name_rtl = _contains_arabic(clean_name)
+    p_name = first_para if first_para is not None else container.add_paragraph()
+    p_name.paragraph_format.space_after = Pt(1.5)
+    p_name.paragraph_format.keep_with_next = True
+    _add_formatted_runs(p_name, clean_name, is_rtl=name_rtl, font_size_pt=16, color_rgb=_COLOR_NAVY, base_bold=True)
+    _set_paragraph_rtl(p_name, name_rtl)
+
+    if clean_role:
+        role_rtl = _contains_arabic(clean_role)
+        p_role = container.add_paragraph()
+        p_role.paragraph_format.space_after = Pt(1.5)
+        p_role.paragraph_format.keep_with_next = True
+        _add_formatted_runs(p_role, clean_role, is_rtl=role_rtl, font_size_pt=11, color_rgb=_COLOR_ACCENT, base_bold=True)
+        _set_paragraph_rtl(p_role, role_rtl)
+
+    if contact_line:
+        c_rtl = _contains_arabic(contact_line)
+        p_contact = container.add_paragraph()
+        p_contact.paragraph_format.space_after = Pt(1.5)
+        _add_formatted_runs(p_contact, contact_line, is_rtl=c_rtl, font_size_pt=9.5, color_rgb=_COLOR_MUTED)
+        _set_paragraph_rtl(p_contact, c_rtl)
+
+    if clean_company and clean_company.lower() not in ("target employer", "company"):
+        target_line = f"Application for {clean_role} at {clean_company}" if clean_role else f"To: Hiring Team, {clean_company}"
+        t_rtl = _contains_arabic(target_line)
+        p_target = container.add_paragraph()
+        p_target.paragraph_format.space_after = Pt(2)
+        _add_formatted_runs(p_target, target_line, is_rtl=t_rtl, font_size_pt=9.5, color_rgb=_COLOR_MUTED)
+        _set_paragraph_rtl(p_target, t_rtl)
 
 
 def generate_cover_letter_docx(
@@ -164,22 +573,39 @@ def generate_cover_letter_docx(
     target_role: str = "",
     target_company: str = "",
     photo_data: Optional[str] = None,
+    candidate_location: str = "",
+    candidate_phone: str = "",
+    candidate_email: str = "",
 ) -> bytes:
     """
-    Compiles tailored STAR Cover Letter into a Word document (.docx).
-    Places user photograph in header letterhead if provided.
+    Compiles tailored STAR Cover Letter into a crisp 1-page Word document (.docx).
+    Places candidate photograph in borderless header letterhead with preserved aspect ratio if provided.
     """
     doc = Document()
     for section in doc.sections:
-        section.top_margin = Inches(0.8)
-        section.bottom_margin = Inches(0.8)
-        section.left_margin = Inches(0.8)
-        section.right_margin = Inches(0.8)
+        section.top_margin = Inches(0.55)
+        section.bottom_margin = Inches(0.55)
+        section.left_margin = Inches(0.65)
+        section.right_margin = Inches(0.65)
 
     clean_name = _clean_candidate_name(candidate_name)
-    clean_role = _clean_candidate_name(target_role) if target_role else ""
+    clean_role = _clean_label_text(target_role)
+    if clean_role.lower() == "candidate":
+        clean_role = ""
+    clean_company = _clean_label_text(target_company)
 
-    # Header with optional photo in a 2-column table
+    resolved_loc = ""
+    if candidate_location:
+        _, _, resolved_loc = resolve_candidate_location(raw_location=candidate_location)
+    clean_phone = (candidate_phone or "").strip()
+    if clean_phone == "+971 50 123 4567":
+        clean_phone = ""
+    clean_email = (candidate_email or "").strip()
+    contact_line = " | ".join(p for p in (resolved_loc, clean_phone, clean_email) if p)
+
+    name_rtl = _contains_arabic(clean_name)
+    photo_rendered = False
+
     if photo_data:
         try:
             raw_b64 = photo_data.split(",")[-1] if "," in photo_data else photo_data
@@ -189,64 +615,115 @@ def generate_cover_letter_docx(
             table = doc.add_table(rows=1, cols=2)
             table.alignment = WD_TABLE_ALIGNMENT.CENTER
             table.autofit = False
+            _remove_table_borders(table)
 
-            # Left column: Candidate Name & Target Role (white-label)
-            cell_left = table.cell(0, 0)
-            cell_left.width = Inches(5.0)
-            p_left = cell_left.paragraphs[0]
-            r1 = p_left.add_run(clean_name)
-            r1.font.size = Pt(16)
-            r1.font.bold = True
-            if clean_role and clean_role.lower() != "candidate":
-                p_role = cell_left.add_paragraph()
-                r2 = p_role.add_run(clean_role)
-                r2.font.size = Pt(11)
-                r2.font.bold = True
-                r2.font.color.rgb = RGBColor(29, 78, 216)
+            if name_rtl:
+                cell_photo = table.cell(0, 0)
+                cell_text = table.cell(0, 1)
+                cell_photo.width = Inches(1.4)
+                cell_text.width = Inches(5.8)
+                p_photo = cell_photo.paragraphs[0]
+                p_photo.alignment = WD_ALIGN_PARAGRAPH.LEFT
+            else:
+                cell_text = table.cell(0, 0)
+                cell_photo = table.cell(0, 1)
+                cell_text.width = Inches(5.8)
+                cell_photo.width = Inches(1.4)
+                p_photo = cell_photo.paragraphs[0]
+                p_photo.alignment = WD_ALIGN_PARAGRAPH.RIGHT
 
-            # Right column: Photograph
-            cell_right = table.cell(0, 1)
-            cell_right.width = Inches(1.5)
-            p_right = cell_right.paragraphs[0]
-            p_right.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-            p_right.add_run().add_picture(img_stream, width=Inches(1.2))
+            _populate_cl_header_container(
+                cell_text,
+                clean_name=clean_name,
+                clean_role=clean_role,
+                clean_company=clean_company,
+                contact_line=contact_line,
+                first_para=cell_text.paragraphs[0],
+            )
+            p_photo.add_run().add_picture(img_stream, width=Inches(1.0))
+            photo_rendered = True
+        except Exception as exc:
+            logger.debug(f"Could not render photo in cover letter DOCX: {exc}")
 
-            doc.add_paragraph()  # spacer
-        except Exception:
-            p = doc.add_paragraph()
-            r = p.add_run(clean_name)
-            r.font.size = Pt(16)
-            r.font.bold = True
-    else:
-        p = doc.add_paragraph()
-        r = p.add_run(clean_name)
-        r.font.size = Pt(16)
-        r.font.bold = True
-        if clean_role and clean_role.lower() != "candidate":
-            p2 = doc.add_paragraph()
-            r2 = p2.add_run(clean_role)
-            r2.font.size = Pt(11)
-            r2.font.color.rgb = RGBColor(29, 78, 216)
+    if not photo_rendered:
+        _populate_cl_header_container(
+            doc,
+            clean_name=clean_name,
+            clean_role=clean_role,
+            clean_company=clean_company,
+            contact_line=contact_line,
+        )
+
+    # Clean horizontal divider under letterhead
+    p_div = doc.add_paragraph()
+    p_div.paragraph_format.space_before = Pt(2)
+    p_div.paragraph_format.space_after = Pt(8)
+    _add_bottom_border(p_div, color_hex="CBD5E1", sz="6")
 
     clean_content = _clean_markdown(content_text)
-    paragraphs = clean_content.split("\n\n")
+    raw_lines = clean_content.splitlines()
+    if raw_lines and raw_lines[0].strip().startswith("# "):
+        first_h1 = _clean_candidate_name(raw_lines[0].strip()[2:])
+        if first_h1.lower() == clean_name.lower():
+            clean_content = "\n".join(raw_lines[1:]).strip()
 
-    for para_str in paragraphs:
-        text = para_str.strip()
-        if not text:
+    # Render paragraphs and markdown blocks cleanly while preserving single-newline sign-offs
+    for block in clean_content.split("\n\n"):
+        block_str = block.strip()
+        if not block_str:
             continue
-        is_rtl = _contains_arabic(text)
-        p = doc.add_paragraph()
-        p.paragraph_format.space_after = Pt(8)
-        p.paragraph_format.line_spacing = 1.15
-        parts = re.split(r'(\*\*.*?\*\*)', text)
-        for part in parts:
-            if part.startswith("**") and part.endswith("**"):
-                run = p.add_run(part[2:-2])
-                run.bold = True
+
+        block_lines = [ln.strip() for ln in block_str.splitlines() if ln.strip()]
+        if not block_lines:
+            continue
+
+        # Check if block contains markdown headings or bullets
+        has_structured_lines = any(
+            ln.startswith(("# ", "## ", "- ", "* ", "• ")) or _is_role_header_line(ln) or ln in ("---", "___", "***")
+            for ln in block_lines
+        )
+
+        if not has_structured_lines:
+            joined = "\n".join(block_lines)
+            is_rtl = _contains_arabic(joined)
+            p = doc.add_paragraph()
+            p.paragraph_format.space_after = Pt(5.5)
+            p.paragraph_format.line_spacing = 1.12
+            _add_formatted_runs(p, joined, is_rtl=is_rtl, font_size_pt=10.5, color_rgb=_COLOR_SLATE)
+            _set_paragraph_rtl(p, is_rtl)
+            continue
+
+        for ln in block_lines:
+            if ln in ("---", "___", "***"):
+                continue
+            is_rtl = _contains_arabic(ln)
+            if ln.startswith("## "):
+                _add_cv_section_heading(doc, ln[3:].strip(), is_rtl=is_rtl)
+            elif ln.startswith("# "):
+                p = doc.add_paragraph()
+                p.paragraph_format.space_after = Pt(4)
+                p.paragraph_format.keep_with_next = True
+                _add_formatted_runs(p, ln[2:].strip(), is_rtl=is_rtl, font_size_pt=12, color_rgb=_COLOR_NAVY, base_bold=True)
+                _set_paragraph_rtl(p, is_rtl)
+            elif _is_role_header_line(ln):
+                sub = _strip_role_heading_markers(ln)
+                p = doc.add_paragraph()
+                p.paragraph_format.space_before = Pt(4)
+                p.paragraph_format.space_after = Pt(2)
+                p.paragraph_format.keep_with_next = True
+                _add_formatted_runs(p, sub, is_rtl=is_rtl, font_size_pt=10.5, color_rgb=_COLOR_SLATE, base_bold=True)
+                _set_paragraph_rtl(p, is_rtl)
+            elif ln.startswith(("- ", "* ", "• ")):
+                p = doc.add_paragraph(style="List Bullet")
+                p.paragraph_format.space_after = Pt(2.5)
+                _add_formatted_runs(p, ln[2:].strip(), is_rtl=is_rtl, font_size_pt=10.5, color_rgb=_COLOR_SLATE)
+                _set_paragraph_rtl(p, is_rtl)
             else:
-                p.add_run(part)
-        _set_paragraph_rtl(p, is_rtl)
+                p = doc.add_paragraph()
+                p.paragraph_format.space_after = Pt(5.5)
+                p.paragraph_format.line_spacing = 1.12
+                _add_formatted_runs(p, ln, is_rtl=is_rtl, font_size_pt=10.5, color_rgb=_COLOR_SLATE)
+                _set_paragraph_rtl(p, is_rtl)
 
     buf = io.BytesIO()
     doc.save(buf)
