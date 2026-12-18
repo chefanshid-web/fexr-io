@@ -537,3 +537,148 @@ def test_white_label_preserves_valid_titles_and_exact_abu_dhabi_location():
         assert "Team Member" in txt, label
         assert "Abu Dhabi, United Arab Emirates" in txt, label
         assert "Dubai, GCC" not in txt, label
+
+
+def test_long_first_role_flows_across_page_1_without_blank_gap():
+    """
+    Verifies a multi-role CV with a long first role (14+ multi-line bullets) flows
+    continuously across Page 1 -> Page 2 without leaving a blank gap below CORE SKILLS
+    or orphaning section/role headers at the bottom of Page 1 (both structured cv_data
+    and raw markdown fallback paths).
+    """
+    role1_bullets = [
+        (
+            f"Bullet {idx:02d}: Directed hot kitchen a la carte and luxury banquet production for "
+            f"{220 + idx * 12} covers nightly at Emirates Palace, enforcing strict HACCP critical control "
+            f"point audits, reducing food prep waste by {11 + (idx % 7)}%, and achieving {95 + (idx % 4)}% "
+            "guest satisfaction across VIP multi-course tasting menus and diplomatic state dinners."
+        )
+        for idx in range(1, 19)
+    ]
+    role2_bullets = [
+        "Executed Mediterranean grill and seafood stations during high-volume dinner service for 180 guests daily.",
+        "Managed daily mise en place, par-stock rotation, and cold-chain receiving logs with zero audit findings.",
+        "Coordinated plating consistency and pass timing alongside sous chefs during multi-course corporate banquets.",
+    ]
+
+    cv_data = {
+        "first_name": "Tariq",
+        "last_name": "Al-Mansoor",
+        "email": "tariq.almansoor@example.com",
+        "phone": "+971 50 987 6543",
+        "current_location": "Abu Dhabi, United Arab Emirates",
+        "linkedin_url": "https://linkedin.com/in/tariq-almansoor",
+        "summary": (
+            "Accomplished luxury hospitality culinary specialist with over 7 years of progressive experience "
+            "leading high-volume hot kitchen stations, VIP banquet execution, and strict HACCP food safety "
+            "compliance across flagship five-star resorts and fine-dining venues in the UAE."
+        ),
+        "skills": [
+            "HACCP Compliance",
+            "Hot Kitchen Operations",
+            "Banquet Production",
+            "Menu Costing",
+            "A La Carte Service",
+            "Food Safety Audits",
+            "Inventory Control",
+            "Mise en Place",
+            "Sous-Vide Technique",
+            "Team Leadership",
+        ],
+        "work_history": [
+            {
+                "job_title": "Demi Chef de Partie",
+                "company": "Emirates Palace",
+                "duration": "Sep 2025 – Present",
+                "highlights": role1_bullets,
+            },
+            {
+                "job_title": "Commis I",
+                "company": "Gallery 7/40",
+                "duration": "Jan 2023 – Aug 2025",
+                "highlights": role2_bullets,
+            },
+        ],
+        "education_items": [
+            {
+                "degree": "Culinary Arts Diploma",
+                "institution": "Emirates Academy of Hospitality",
+                "year": "2021",
+            }
+        ],
+    }
+
+    def _assert_two_page_flow(pdf_bytes: bytes, label: str) -> None:
+        with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
+            assert len(pdf.pages) >= 2, f"{label}: expected >= 2 pages, got {len(pdf.pages)}"
+            p1_text = pdf.pages[0].extract_text() or ""
+            p2_text = pdf.pages[1].extract_text() or ""
+            later_text = "\n".join((p.extract_text() or "") for p in pdf.pages[1:])
+
+            # Page 1 must hold header, summary, skills, experience heading, Role 1 header, and initial bullets
+            for required in (
+                "Tariq Al-Mansoor",
+                "PROFESSIONAL SUMMARY",
+                "CORE SKILLS",
+                "PROFESSIONAL EXPERIENCE",
+                "Demi Chef de Partie",
+                "Emirates Palace",
+            ):
+                assert required in p1_text, f"{label}: missing '{required}' on Page 1"
+
+            for idx in range(1, 5):
+                assert f"Bullet {idx:02d}:" in p1_text, f"{label}: Role 1 Bullet {idx:02d} missing from Page 1"
+
+            # Zero orphaned section or role headers at the bottom of Page 1
+            p1_lines = [ln.strip() for ln in p1_text.splitlines() if ln.strip()]
+            assert p1_lines, f"{label}: Page 1 has no text lines"
+            last_line = p1_lines[-1]
+            orphan_candidates = (
+                "PROFESSIONAL SUMMARY",
+                "CORE SKILLS",
+                "PROFESSIONAL EXPERIENCE",
+                "EDUCATION",
+                "Demi Chef de Partie",
+                "Commis I",
+            )
+            assert not any(last_line == hdr or last_line.startswith(hdr) for hdr in orphan_candidates), (
+                f"{label}: orphaned header at bottom of Page 1: {last_line!r}"
+            )
+
+            # Page 2+ must contain remaining Role 1 bullets, Role 2, and Education
+            overflow_bullets = [f"Bullet {idx:02d}:" for idx in range(1, 19) if f"Bullet {idx:02d}:" not in p1_text]
+            assert overflow_bullets, f"{label}: expected overflow Role 1 bullets on Page 2+"
+            for marker in overflow_bullets:
+                assert marker in p2_text, f"{label}: overflow {marker} missing from Page 2"
+
+            assert "Commis I" in later_text and "Gallery 7/40" in later_text, f"{label}: Role 2 missing from Page 2+"
+            assert "Gallery 7/40" in p2_text, f"{label}: Gallery 7/40 missing from Page 2"
+            assert "EDUCATION" in later_text and "Culinary Arts Diploma" in later_text, (
+                f"{label}: EDUCATION missing from Page 2+"
+            )
+            assert "EDUCATION" in p2_text, f"{label}: EDUCATION missing from Page 2"
+
+    structured_pdf = generate_cv_pdf("", candidate_name="Tariq Al-Mansoor", cv_data=cv_data)
+    _assert_two_page_flow(structured_pdf, "structured_cv_data")
+
+    md_bullets_1 = "\n".join(f"- {b}" for b in role1_bullets)
+    md_bullets_2 = "\n".join(f"- {b}" for b in role2_bullets)
+    cv_markdown = (
+        "# Tariq Al-Mansoor\n"
+        "Abu Dhabi, United Arab Emirates | +971 50 987 6543 | tariq.almansoor@example.com | https://linkedin.com/in/tariq-almansoor\n\n"
+        "## Professional Summary\n"
+        f"{cv_data['summary']}\n\n"
+        "## Core Skills\n"
+        + " • ".join(cv_data["skills"])
+        + "\n\n"
+        "## Professional Experience\n"
+        "### Demi Chef de Partie | Emirates Palace | Sep 2025 – Present\n"
+        f"{md_bullets_1}\n\n"
+        "### Commis I | Gallery 7/40 | Jan 2023 – Aug 2025\n"
+        f"{md_bullets_2}\n\n"
+        "## Education\n"
+        "### Culinary Arts Diploma | Emirates Academy of Hospitality | 2021\n"
+    )
+    markdown_pdf = generate_cv_pdf(cv_markdown=cv_markdown, candidate_name="Tariq Al-Mansoor")
+    _assert_two_page_flow(markdown_pdf, "markdown_fallback")
+

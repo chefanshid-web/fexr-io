@@ -24,6 +24,7 @@ from reportlab.lib import colors
 from reportlab.lib.enums import TA_RIGHT
 from reportlab.lib.pagesizes import letter
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+from reportlab.lib.units import inch
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
@@ -831,16 +832,13 @@ def _build_pdf_section_flowables(
     styles: Any,
     is_rtl: bool = False,
 ) -> List[Any]:
-    """Wraps SectionHeader + HRFlowable + first child in KeepTogether so headings never orphan."""
+    """Emits SectionHeader + HRFlowable + body flowables flatly; keepWithNext chains prevent heading orphans."""
     if not body_flowables:
         return []
     title_text = _sanitize_markdown_text(title if is_rtl else title.upper(), shape_arabic=is_rtl)
     heading = _make_paragraph(title_text, styles["SectionHeaderRTL" if is_rtl else "SectionHeader"], is_rtl=is_rtl)
     hr = _make_hr()
-    first_child = body_flowables[0]
-    out: List[Any] = [KeepTogether([heading, hr, first_child])]
-    out.extend(body_flowables[1:])
-    return out
+    return [heading, hr, *body_flowables]
 
 
 def _build_pdf_role_flowable(
@@ -849,7 +847,7 @@ def _build_pdf_role_flowable(
     paragraphs: List[str],
     styles: Any,
 ) -> List[Any]:
-    """Builds atomic KeepTogether flowable(s) for one role header + its own bullet list."""
+    """Builds flat flowables for one role header + its bullets with keepWithNext=True on the role header."""
     role_items: List[Any] = []
     if header_text:
         is_rtl = _contains_arabic(header_text)
@@ -872,13 +870,7 @@ def _build_pdf_role_flowable(
         else:
             role_items.append(_make_paragraph(f"&bull;&nbsp;&nbsp;{b_txt}", styles["BulletATS"], is_rtl=False))
 
-    if not role_items:
-        return []
-
-    # Wrap role header + its bullets atomically (cap initial KeepTogether at 10 items to avoid oversized page overflow)
-    if len(role_items) <= 10:
-        return [KeepTogether(role_items)]
-    return [KeepTogether(role_items[:10])] + role_items[10:]
+    return role_items
 
 
 def _structured_cv_to_pdf_flowables(
@@ -1190,7 +1182,7 @@ def _parsed_sections_to_pdf_flowables(
 
 
 def markdown_to_flowables(raw_text: str, doc_type: str = "cv") -> List[Any]:
-    """Converts structured markdown into ReportLab Platypus flowables with proper keepWithNext/KeepTogether."""
+    """Converts structured markdown into ReportLab Platypus flowables with keepWithNext chaining."""
     styles = _get_styles()
     cleaned_raw = normalize_resume_text(strip_placeholders(strip_white_label_artifacts(raw_text or "")))
     if doc_type == "cv":
@@ -1229,43 +1221,7 @@ def markdown_to_flowables(raw_text: str, doc_type: str = "cv") -> List[Any]:
             )
             heading_p = _make_paragraph(heading_text, styles["SectionHeaderRTL" if is_rtl else "SectionHeader"], is_rtl=is_rtl)
             hr = _make_hr()
-            # Look ahead for first non-empty content flowable to attach via KeepTogether
-            next_items: List[Any] = []
-            while i < total and not lines[i].strip():
-                i += 1
-            if i < total:
-                nxt = lines[i].strip()
-                if not nxt.startswith(("## ", "# ")):
-                    i += 1
-                    nxt_rtl = _contains_arabic(nxt)
-                    if nxt.startswith("### ") or _is_role_header_line(nxt):
-                        nxt_clean = _strip_role_heading_markers(nxt)
-                        next_items.append(
-                            _make_paragraph(
-                                _sanitize_markdown_text(nxt_clean, shape_arabic=nxt_rtl),
-                                styles["SubSectionHeaderRTL" if nxt_rtl else "SubSectionHeader"],
-                                is_rtl=nxt_rtl,
-                            )
-                        )
-                    elif nxt.startswith("- ") or nxt.startswith("* ") or nxt.startswith("• "):
-                        b_raw = nxt[2:].strip()
-                        b_txt = _sanitize_markdown_text(b_raw, shape_arabic=nxt_rtl)
-                        next_items.append(
-                            _make_paragraph(
-                                f"\u2022  {b_txt}" if nxt_rtl else f"&bull;&nbsp;&nbsp;{b_txt}",
-                                styles["BulletATSRTL" if nxt_rtl else "BulletATS"],
-                                is_rtl=nxt_rtl,
-                            )
-                        )
-                    else:
-                        next_items.append(
-                            _make_paragraph(
-                                _sanitize_markdown_text(nxt, shape_arabic=nxt_rtl),
-                                styles[body_style_rtl if nxt_rtl else body_style_ltr],
-                                is_rtl=nxt_rtl,
-                            )
-                        )
-            flowables.append(KeepTogether([heading_p, hr] + next_items))
+            flowables.extend([heading_p, hr])
             continue
 
         if _is_role_header_line(line):
@@ -1290,11 +1246,7 @@ def markdown_to_flowables(raw_text: str, doc_type: str = "cv") -> List[Any]:
                         is_rtl=b_rtl,
                     )
                 )
-            if len(role_items) > 1:
-                flowables.append(KeepTogether(role_items[:10]))
-                flowables.extend(role_items[10:])
-            else:
-                flowables.extend(role_items)
+            flowables.extend(role_items)
             continue
 
         if line.startswith("---") or line.startswith("___") or line == "***":
@@ -1339,10 +1291,10 @@ def generate_cv_pdf(
     doc = SimpleDocTemplate(
         buf,
         pagesize=letter,
-        leftMargin=36,
-        rightMargin=36,
-        topMargin=32,
-        bottomMargin=32,
+        leftMargin=0.58 * inch,
+        rightMargin=0.58 * inch,
+        topMargin=0.58 * inch,
+        bottomMargin=0.58 * inch,
     )
     styles = _get_styles()
     flowables: List[Any] = []
