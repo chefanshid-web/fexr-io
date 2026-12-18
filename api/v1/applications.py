@@ -10,8 +10,10 @@ Endpoints:
   - GET  /applications/{id}          -> Detail view with current active assets
 """
 
+import inspect
 import logging
 import time
+import unicodedata
 from decimal import Decimal
 import re
 from types import SimpleNamespace
@@ -33,8 +35,17 @@ from bots.hunter_bot import (
     resolve_job_apply_url,
 )
 from bots.prep_bot import PrepBot
+from bots.questionnaire_bot import QuestionnaireBot
 from bots.network_bot import NetworkBot, draft_manager_intro, find_line_manager
 from config import settings
+from services.cv_normalizer import (
+    is_placeholder_text,
+    normalize_resume_text,
+    normalize_structured_cv,
+    resolve_candidate_location,
+    strip_placeholders,
+    strip_white_label_artifacts,
+)
 from services.email_service import email_service
 from services.enrichment_pipeline import (
     fetch_linkedin_profile_by_id,
@@ -76,6 +87,88 @@ from datetime import datetime, timedelta, timezone
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/applications", tags=["Applications (Bot 3 & 4)"])
+
+
+def _clean_person_name(name: Optional[str], fallback: str = "Candidate") -> str:
+    """Strips internal admin/white-label tokens without corrupting titles like 'Team Member'."""
+    cleaned = normalize_resume_text(strip_white_label_artifacts(str(name or ""))).strip()
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" -|,")
+    return cleaned or fallback
+
+
+def _safe_ascii_filename_part(value: str, fallback: str = "Document") -> str:
+    """Sanitizes header filename parts into safe ASCII while preserving hyphens and underscores."""
+    normalized = unicodedata.normalize("NFKD", str(value or ""))
+    ascii_only = normalized.encode("ascii", "ignore").decode("ascii")
+    cleaned = re.sub(r"[^A-Za-z0-9_-]+", "_", ascii_only)
+    cleaned = re.sub(r"_+", "_", cleaned).strip("_-")
+    return cleaned or fallback
+
+
+def _call_with_supported_kwargs(func, **kwargs):
+    """Calls renderer with optional keyword arguments supported by its current signature."""
+    sig_params = inspect.signature(func).parameters
+    accepts_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig_params.values())
+    if accepts_var_kw:
+        return func(**kwargs)
+    supported = {k: v for k, v in kwargs.items() if k in sig_params}
+    return func(**supported)
+
+
+def _resolve_asset_candidate_context(
+    application: JobApplication,
+    profile: Optional[Profile],
+    owner_user: Optional[User],
+) -> tuple[bool, dict[str, Any], str, Optional[str], str, str, str, str]:
+    """
+    Resolves candidate identity, photo, and contact metadata for downloads/emails.
+    When proxy_candidate metadata exists, NEVER falls back to the Admin's profile photo or email.
+    """
+    lm_info = application.line_manager_info if isinstance(application.line_manager_info, dict) else {}
+    proxy_meta = lm_info.get("proxy_candidate")
+    if not isinstance(proxy_meta, dict):
+        proxy_meta = {}
+    is_proxy = bool(proxy_meta)
+
+    if is_proxy:
+        raw_name = (proxy_meta.get("full_name") or "").strip()
+        candidate_name = _clean_person_name(raw_name, fallback="Candidate")
+        photo_data = proxy_meta.get("photo_data")
+        candidate_location = str(proxy_meta.get("location") or "").strip()
+        candidate_phone = str(proxy_meta.get("phone") or "").strip()
+        candidate_email = str(proxy_meta.get("email") or proxy_meta.get("delivery_email") or "").strip()
+        candidate_linkedin = str(proxy_meta.get("linkedin_url") or "").strip()
+    else:
+        raw_name = (
+            f"{getattr(profile, 'first_name', '') or ''} {getattr(profile, 'last_name', '') or ''}".strip()
+            if profile
+            else ""
+        )
+        owner_email = (getattr(owner_user, "email", "") or "").strip()
+        email_fallback = _clean_person_name(owner_email.split("@")[0] if owner_email else "", fallback="Candidate")
+        candidate_name = _clean_person_name(raw_name, fallback=email_fallback)
+        photo_data = profile.photo_data if profile else None
+        raw_loc = str(getattr(profile, "current_location", "") or "").strip() if profile else ""
+        _, _, candidate_location = resolve_candidate_location(
+            raw_location=raw_loc,
+            target_country=str(getattr(profile, "target_country", "") or "AE") if profile else "AE",
+        )
+        candidate_phone = str(getattr(profile, "phone", "") or "").strip() if profile else ""
+        if candidate_phone == "+971 50 123 4567":
+            candidate_phone = ""
+        candidate_email = owner_email
+        candidate_linkedin = str(getattr(profile, "linkedin_url", "") or "").strip() if profile else ""
+
+    return (
+        is_proxy,
+        proxy_meta,
+        candidate_name,
+        photo_data,
+        candidate_location,
+        candidate_phone,
+        candidate_email,
+        candidate_linkedin,
+    )
 
 
 def _run_preparation_pipeline(application_id: UUID) -> None:
@@ -619,28 +712,148 @@ def generate_discovery_application(
 
     if override is not None:
         # Build non-destructive in-memory proxy Profile so Admin's own Profile row is NEVER modified
-        clean_name = re.sub(r"(?i)\b(?:super[\s\-]?admin|admin|member)\b", "", override.full_name).strip() or "Candidate"
+        from bots.hunter_bot import _detect_job_domain
+
+        clean_name = _clean_person_name(override.full_name, fallback="Candidate")
         parts = clean_name.split()
         first_name = parts[0]
         last_name = " ".join(parts[1:]) if len(parts) > 1 else ""
-        exp_summary = (override.experience_summary or override.raw_cv_text or "").strip()[:3500]
-        proxy_skills = [s.strip() for s in (override.skills or []) if isinstance(s, str) and s.strip()]
+
+        raw_cv_text = (override.raw_cv_text or "").strip()
+        exp_summary_text = (override.experience_summary or "").strip()
+        qb = QuestionnaireBot(db)
+        parsed_cv = qb._heuristic_parse_cv(raw_cv_text) if raw_cv_text else {}
+
+        parsed_summary = normalize_resume_text(
+            strip_placeholders(strip_white_label_artifacts(str(parsed_cv.get("summary") or "")))
+        ).strip()
+        if is_placeholder_text(parsed_summary):
+            parsed_summary = ""
+
+        override_work = getattr(override, "work_history", None)
+        if isinstance(override_work, list) and override_work:
+            proxy_work_history = normalize_structured_cv({"work_history": override_work, "summary": parsed_summary}).get("work_history", [])
+        else:
+            proxy_work_history = list(parsed_cv.get("work_history") or [])
+
+        if not proxy_work_history and exp_summary_text:
+            parsed_exp_lines = qb._parse_work_history_lines(
+                exp_summary_text.splitlines(),
+                summary_text=parsed_summary,
+            )
+            if parsed_exp_lines:
+                proxy_work_history = normalize_structured_cv(
+                    {"work_history": parsed_exp_lines, "summary": parsed_summary}
+                ).get("work_history", [])
+
+        proxy_experience: list[dict[str, Any]] = []
+        for w in proxy_work_history:
+            highlights = list(w.get("highlights") or [])
+            proxy_experience.append(
+                {
+                    "title": w.get("job_title") or "",
+                    "job_title": w.get("job_title") or "",
+                    "company": w.get("company") or "",
+                    "city": w.get("city"),
+                    "duration": w.get("duration") or "",
+                    "start_date": w.get("start_date"),
+                    "end_date": w.get("end_date"),
+                    "is_current": bool(w.get("is_current")),
+                    "highlights": highlights,
+                    "details": "\n".join(highlights),
+                }
+            )
+        if not proxy_experience and exp_summary_text:
+            cleaned_exp_summary = normalize_resume_text(
+                strip_placeholders(strip_white_label_artifacts(exp_summary_text))
+            ).strip()
+            if cleaned_exp_summary and not is_placeholder_text(cleaned_exp_summary):
+                proxy_experience = [{"title": "", "details": cleaned_exp_summary}]
+
+        override_edu = getattr(override, "education", None) or getattr(override, "education_items", None)
+        if isinstance(override_edu, list) and override_edu:
+            proxy_education = normalize_structured_cv({"education_items": override_edu}).get("education_items", [])
+        else:
+            proxy_education = list(parsed_cv.get("education_items") or [])
+
+        explicit_loc_set = "location" in getattr(override, "model_fields_set", set())
+        raw_loc_input = (
+            str(override.location or "").strip()
+            if explicit_loc_set and str(override.location or "").strip()
+            else str(parsed_cv.get("current_location") or "").strip()
+        )
+        city_val, country_val, resolved_loc = resolve_candidate_location(
+            raw_location=raw_loc_input,
+            city=str(getattr(override, "city", None) or parsed_cv.get("city") or ""),
+            country=str(getattr(override, "country", None) or parsed_cv.get("country") or ""),
+            target_country=str(parsed_cv.get("target_country") or "AE"),
+        )
+
+        proxy_skills: list[str] = []
+        seen_skills: set[str] = set()
+        for sk in list(override.skills or []) + list(parsed_cv.get("skills") or []):
+            s_clean = normalize_resume_text(strip_placeholders(strip_white_label_artifacts(str(sk or "")))).strip()
+            if s_clean and not is_placeholder_text(s_clean) and s_clean.lower() not in seen_skills:
+                seen_skills.add(s_clean.lower())
+                proxy_skills.append(s_clean)
+
+        proxy_phone = str(override.phone or parsed_cv.get("phone") or "").strip()
+        if proxy_phone == "+971 50 123 4567":
+            proxy_phone = ""
+        proxy_linkedin = str(override.linkedin_url or parsed_cv.get("linkedin_url") or "").strip() or None
+        proxy_target_title = normalize_resume_text(
+            strip_white_label_artifacts(str(override.target_job_title or parsed_cv.get("target_job_title") or payload.job_title))
+        ).strip()
+        domain_key = _detect_job_domain(proxy_target_title or payload.job_title)
+        domain_labels = {
+            "tech": "Technology & Software Engineering",
+            "finance": "Finance & Accounting",
+            "healthcare": "Healthcare & Clinical Services",
+            "engineering": "Engineering & Construction",
+            "sales_marketing": "Sales, Growth & Marketing",
+            "operations": "Operations, Logistics & Corporate",
+            "hospitality": "Hospitality & Culinary",
+        }
+        inferred_industry = domain_labels.get(domain_key)
+        proxy_languages = list(parsed_cv.get("languages") or [])
+        proxy_certs = list(parsed_cv.get("certifications") or [])
+        proxy_refs = list(parsed_cv.get("references") or [])
+
         profile = SimpleNamespace(
             user_id=current_user.id,
             user=SimpleNamespace(email=(override.email or effective_delivery_email).strip()),
             first_name=first_name,
             last_name=last_name,
-            phone=(override.phone or "").strip() or None,
-            current_location=(override.location or "Dubai, UAE").strip(),
-            linkedin_url=(override.linkedin_url or "").strip() or None,
-            target_countries=["uae"],
-            target_job_title=(override.target_job_title or payload.job_title).strip(),
-            target_industry="Candidate Proxy",
+            phone=proxy_phone or None,
+            city=city_val or None,
+            country=country_val or None,
+            current_location=resolved_loc or None,
+            linkedin_url=proxy_linkedin,
+            target_country=parsed_cv.get("target_country") or "AE",
+            target_countries=[str(parsed_cv.get("target_country") or "AE").lower()],
+            target_job_title=proxy_target_title,
+            target_industry=inferred_industry,
             target_company_type="Corporate",
-            skills=proxy_skills or ["Communication", "Execution", "Leadership"],
+            headline=parsed_summary or proxy_target_title,
+            summary=parsed_summary or None,
+            skills=proxy_skills,
             transferable_skills=list(proxy_skills[:5]),
-            experience=[{"title": override.target_job_title or payload.job_title, "details": exp_summary or "Verified CV experience"}],
-            education=[{"degree": "Candidate Education", "institution": "Verified Background"}],
+            languages=proxy_languages,
+            certifications=proxy_certs,
+            references=proxy_refs,
+            work_history=proxy_work_history,
+            education_history=proxy_education,
+            experience=proxy_experience,
+            education=proxy_education,
+            raw_cv_text=raw_cv_text,
+            raw_intake_answers={
+                "summary": parsed_summary,
+                "city": city_val,
+                "country": country_val,
+                "languages": proxy_languages,
+                "certifications": proxy_certs,
+                "references": proxy_refs,
+            },
             photo_data=override.photo_data,
         )
     else:
@@ -648,7 +861,10 @@ def generate_discovery_application(
         profile = db.query(Profile).filter(Profile.user_id == current_user.id).first()
         if not profile:
             from bots.hunter_bot import _detect_job_domain
-            email_prefix = current_user.email.split("@")[0].replace(".", " ").title()
+            email_prefix = _clean_person_name(
+                current_user.email.split("@")[0].replace(".", " ").title(),
+                fallback="Candidate",
+            )
             domain_key = _detect_job_domain(payload.job_title)
             domain_defaults = {
                 "tech": ("Technology & Software Engineering", ["Software Engineering", "System Architecture", "APIs", "Problem Solving"]),
@@ -663,18 +879,19 @@ def generate_discovery_application(
                 domain_key,
                 ("Enterprise & Operations", ["Domain Execution", "Operations Management", "Communication", "Leadership"]),
             )
+            _, _, baseline_loc = resolve_candidate_location(raw_location=str(payload.location or "").strip())
             profile = Profile(
                 user_id=current_user.id,
                 first_name=email_prefix or "Candidate",
                 last_name="",
-                current_location="Dubai, UAE",
+                current_location=baseline_loc or None,
                 target_countries=["uae"],
                 target_job_title=payload.job_title,
                 target_industry=inferred_ind,
                 skills=inferred_skills,
-                experience=[{"title": payload.job_title, "details": f"Relevant {inferred_ind} experience"}],
-                education=[{"degree": f"{inferred_ind} Qualification", "institution": "Accredited University"}],
-                completion_percentage=80,
+                experience=[],
+                education=[],
+                completion_percentage=50,
             )
             db.add(profile)
             db.commit()
@@ -822,6 +1039,11 @@ def generate_discovery_application(
             "email": override.email,
             "delivery_email": effective_delivery_email,
             "photo_data": override.photo_data,
+            "location": getattr(profile, "current_location", None) or "",
+            "city": getattr(profile, "city", None) or "",
+            "country": getattr(profile, "country", None) or "",
+            "phone": getattr(profile, "phone", None) or "",
+            "linkedin_url": getattr(profile, "linkedin_url", None) or "",
             "target_job_title": override.target_job_title,
         }
         application.line_manager_info = stored_lm
@@ -1769,20 +1991,22 @@ def download_asset_pdf_endpoint(
     job_title = job.job_title if job else "Position"
     company_name = job.company_name if job else "Company"
 
+    owner_user = application.user or db.query(User).filter(User.id == application.user_id).first()
     profile = db.query(Profile).filter(Profile.user_id == application.user_id).first()
-    proxy_meta = (application.line_manager_info or {}).get("proxy_candidate") if isinstance(application.line_manager_info, dict) else {}
-    if not isinstance(proxy_meta, dict):
-        proxy_meta = {}
-    raw_name = (
-        (proxy_meta.get("full_name") or "").strip()
-        or (f"{profile.first_name or ''} {profile.last_name or ''}".strip() if profile else current_user.email.split("@")[0])
-    )
-    import re as _re
-    candidate_name = _re.sub(r"(?i)\b(?:super[\s\-]?admin|admin|member)\b", "", raw_name).strip() or current_user.email.split("@")[0]
+    (
+        _is_proxy,
+        _proxy_meta,
+        candidate_name,
+        proxy_photo,
+        candidate_location,
+        candidate_phone,
+        candidate_email,
+        candidate_linkedin,
+    ) = _resolve_asset_candidate_context(application, profile, owner_user)
     ats_score = target_asset.ats_score or 92
-    proxy_photo = proxy_meta.get("photo_data") if proxy_meta.get("photo_data") is not None else (profile.photo_data if profile else None)
 
-    pdf_bytes = generate_asset_pdf(
+    pdf_bytes = _call_with_supported_kwargs(
+        generate_asset_pdf,
         asset_type=asset_type_clean,
         content_text=target_asset.content_text,
         target_role=job_title,
@@ -1790,11 +2014,17 @@ def download_asset_pdf_endpoint(
         candidate_name=candidate_name,
         ats_score=ats_score,
         photo_data=proxy_photo,
+        cv_data=target_asset.content_json,
+        candidate_location=candidate_location,
+        candidate_phone=candidate_phone,
+        candidate_email=candidate_email,
+        candidate_linkedin=candidate_linkedin,
     )
 
-    clean_role = "".join(c if c.isalnum() else "_" for c in job_title).strip("_")
-    clean_company = "".join(c if c.isalnum() else "_" for c in company_name).strip("_")
-    filename = f"{candidate_name.replace(' ', '_')}_{asset_type_clean}_{clean_role}_{clean_company}.pdf"
+    clean_candidate = _safe_ascii_filename_part(candidate_name, fallback="Candidate")
+    clean_role = _safe_ascii_filename_part(job_title, fallback="Position")
+    clean_company = _safe_ascii_filename_part(company_name, fallback="Company")
+    filename = f"{clean_candidate}_{asset_type_clean}_{clean_role}_{clean_company}.pdf"
     record_activity_event(
         db,
         "pack_downloaded",
@@ -1864,36 +2094,45 @@ def download_asset_docx_endpoint(
     job = application.job_posting
     job_title = job.job_title if job else "Position"
     company_name = job.company_name if job else "Company"
+    owner_user = application.user or db.query(User).filter(User.id == application.user_id).first()
     profile = db.query(Profile).filter(Profile.user_id == application.user_id).first()
-    proxy_meta = (application.line_manager_info or {}).get("proxy_candidate") if isinstance(application.line_manager_info, dict) else {}
-    if not isinstance(proxy_meta, dict):
-        proxy_meta = {}
-    raw_name = (
-        (proxy_meta.get("full_name") or "").strip()
-        or (f"{profile.first_name or ''} {profile.last_name or ''}".strip() if profile else current_user.email.split("@")[0])
-    )
-    candidate_name = re.sub(r"(?i)\b(?:super[\s\-]?admin|admin|member)\b", "", raw_name).strip() or "Candidate"
-    proxy_photo = proxy_meta.get("photo_data") if proxy_meta.get("photo_data") is not None else (profile.photo_data if profile else None)
+    (
+        _is_proxy,
+        _proxy_meta,
+        candidate_name,
+        proxy_photo,
+        candidate_location,
+        candidate_phone,
+        candidate_email,
+        _candidate_linkedin,
+    ) = _resolve_asset_candidate_context(application, profile, owner_user)
 
     if asset_type_clean == "cv":
-        docx_bytes = generate_cv_docx(
+        docx_bytes = _call_with_supported_kwargs(
+            generate_cv_docx,
             content_text=target_asset.content_text,
             candidate_name=candidate_name,
             target_role=job_title,
             target_company=company_name,
+            cv_data=target_asset.content_json,
         )
     else:
-        docx_bytes = generate_cover_letter_docx(
+        docx_bytes = _call_with_supported_kwargs(
+            generate_cover_letter_docx,
             content_text=target_asset.content_text,
             candidate_name=candidate_name,
             target_role=job_title,
             target_company=company_name,
             photo_data=proxy_photo,
+            candidate_location=candidate_location,
+            candidate_phone=candidate_phone,
+            candidate_email=candidate_email,
         )
 
-    clean_role = "".join(c if c.isalnum() else "_" for c in job_title).strip("_")
-    clean_company = "".join(c if c.isalnum() else "_" for c in company_name).strip("_")
-    filename = f"{candidate_name.replace(' ', '_')}_{asset_type_clean}_{clean_role}_{clean_company}.docx"
+    clean_candidate = _safe_ascii_filename_part(candidate_name, fallback="Candidate")
+    clean_role = _safe_ascii_filename_part(job_title, fallback="Position")
+    clean_company = _safe_ascii_filename_part(company_name, fallback="Company")
+    filename = f"{clean_candidate}_{asset_type_clean}_{clean_role}_{clean_company}.docx"
     record_activity_event(
         db,
         "pack_downloaded",
@@ -2132,6 +2371,16 @@ def email_application_package(
             status_code=status.HTTP_404_NOT_FOUND, detail="Application not found."
         )
 
+    if not is_admin and not application.is_unlocked:
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            detail={
+                "payment_required": True,
+                "tier": "tier_single_unlock_10",
+                "message": "Unlock this application pack to email ATS documents.",
+            },
+        )
+
     job = application.job_posting
     company_name = job.company_name if job else "Target Employer"
     job_title = job.job_title if job else "Target Position"
@@ -2164,31 +2413,45 @@ def email_application_package(
 
     owner_user = application.user or db.query(User).filter(User.id == application.user_id).first() or current_user
     profile = db.query(Profile).filter(Profile.user_id == application.user_id).first()
-    proxy_meta = (application.line_manager_info or {}).get("proxy_candidate") if isinstance(application.line_manager_info, dict) else {}
-    if not isinstance(proxy_meta, dict):
-        proxy_meta = {}
-    candidate_name = (
-        (proxy_meta.get("full_name") or "").strip()
-        or (f"{profile.first_name} {profile.last_name}".strip() if profile else owner_user.email.split("@")[0])
-    )
+    (
+        is_proxy,
+        proxy_meta,
+        candidate_name,
+        photo_val,
+        _candidate_location,
+        _candidate_phone,
+        _candidate_email,
+        _candidate_linkedin,
+    ) = _resolve_asset_candidate_context(application, profile, owner_user)
     recipient_addr = (proxy_meta.get("delivery_email") or owner_user.email).strip()
-    photo_val = proxy_meta.get("photo_data") if proxy_meta.get("photo_data") is not None else (profile.photo_data if profile else None)
     current_assets = [a for a in application.assets if getattr(a, "is_current", True)] or list(application.assets)
 
-    EmailService.send_package_email(
-        email=recipient_addr,
-        application_id=str(application.id),
-        assets=current_assets,
-        job_info={
-            "job_title": job_title,
-            "company_name": company_name,
-            "source_url": source_url,
-        },
-        manager_info=mgr_info,
-        has_unlocked_manager=application.has_unlocked_manager,
-        candidate_name=candidate_name,
-        photo_data=photo_val,
-    )
+    job_payload = {
+        "job_title": job_title,
+        "company_name": company_name,
+        "source_url": source_url,
+    }
+    if is_proxy:
+        EmailService.send_proxy_application_bundle(
+            email=recipient_addr,
+            application_id=str(application.id),
+            assets=current_assets,
+            job_info=job_payload,
+            candidate_name=candidate_name,
+            photo_data=photo_val,
+            manager_info=mgr_info,
+        )
+    else:
+        EmailService.send_package_email(
+            email=recipient_addr,
+            application_id=str(application.id),
+            assets=current_assets,
+            job_info=job_payload,
+            manager_info=mgr_info,
+            has_unlocked_manager=application.has_unlocked_manager,
+            candidate_name=candidate_name,
+            photo_data=photo_val,
+        )
 
     # Record delivery log in EmailDeliveryLog
     try:

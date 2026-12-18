@@ -19,6 +19,13 @@ from bots.questionnaire_bot import QuestionnaireBot
 from database import get_db
 from models import Profile, User
 from schemas import CVParseResponse, ProfileIntake, ProfileResponse, QuestionItem
+from services.cv_normalizer import (
+    normalize_resume_text,
+    normalize_structured_cv,
+    resolve_candidate_location,
+    strip_placeholders,
+    strip_white_label_artifacts,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -61,7 +68,49 @@ async def parse_cv(
 
     bot = QuestionnaireBot(db)
     parsed_data = bot.parse_uploaded_cv(content_bytes, filename=filename)
-    return CVParseResponse(**parsed_data)
+    normalized = normalize_structured_cv(parsed_data if isinstance(parsed_data, dict) else {})
+
+    raw_exp = parsed_data.get("experience") if isinstance(parsed_data, dict) else None
+    if isinstance(raw_exp, str) and raw_exp.strip():
+        exp_str = normalize_resume_text(strip_placeholders(strip_white_label_artifacts(raw_exp)))
+    elif isinstance(raw_exp, list) and raw_exp:
+        exp_str = raw_exp
+    else:
+        exp_str = bot._format_experience_string(normalized.get("work_history", []))
+
+    raw_edu = parsed_data.get("education") if isinstance(parsed_data, dict) else None
+    if isinstance(raw_edu, str) and raw_edu.strip():
+        edu_str = normalize_resume_text(strip_placeholders(strip_white_label_artifacts(raw_edu)))
+    elif isinstance(raw_edu, list) and raw_edu:
+        edu_str = raw_edu
+    else:
+        edu_str = bot._format_education_string(normalized.get("education_items", []))
+
+    return CVParseResponse(
+        first_name=normalized.get("first_name") or "Candidate",
+        last_name=normalized.get("last_name") or "",
+        email=normalized.get("email"),
+        current_location=normalized.get("current_location"),
+        city=normalized.get("city"),
+        country=normalized.get("country"),
+        phone=normalized.get("phone"),
+        linkedin_url=normalized.get("linkedin_url"),
+        nationality=normalized.get("nationality"),
+        visa_status=normalized.get("visa_status"),
+        target_country=normalized.get("target_country") or "AE",
+        target_job_title=normalized.get("target_job_title"),
+        summary=normalized.get("summary"),
+        skills=list(normalized.get("skills") or []),
+        languages=list(normalized.get("languages") or []),
+        certifications=list(normalized.get("certifications") or []),
+        references=list(normalized.get("references") or []),
+        work_history=list(normalized.get("work_history") or []),
+        education_items=list(normalized.get("education_items") or []),
+        experience_json=list(normalized.get("experience_json") or []),
+        education_json=list(normalized.get("education_json") or []),
+        experience=exp_str,
+        education=edu_str,
+    )
 
 
 @router.post("/submit", response_model=ProfileResponse, status_code=status.HTTP_200_OK)
@@ -78,6 +127,13 @@ def submit_intake(
 
     # Convert Pydantic payload to dictionary
     answers = payload.model_dump()
+    if answers.get("current_location"):
+        _, _, resolved_loc = resolve_candidate_location(
+            raw_location=str(answers["current_location"]),
+            target_country=str(payload.target_country or "AE"),
+        )
+        if resolved_loc:
+            answers["current_location"] = resolved_loc
 
     # Map raw text inputs to keys expected by QuestionnaireBot
     answers["skills"] = payload.skills_raw
