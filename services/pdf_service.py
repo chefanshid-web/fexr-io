@@ -39,6 +39,7 @@ from reportlab.platypus import (
 
 from services.cv_normalizer import (
     clean_bullets,
+    is_internal_platform_email,
     is_placeholder_text,
     normalize_resume_text,
     normalize_structured_cv,
@@ -1408,6 +1409,8 @@ def generate_cover_letter_pdf(
     if clean_phone == "+971 50 123 4567":
         clean_phone = ""
     clean_email = (candidate_email or "").strip()
+    if is_internal_platform_email(clean_email):
+        clean_email = ""
     contact_line = " | ".join(p for p in (resolved_loc, clean_phone, clean_email) if p)
 
     photo_img = None
@@ -1731,10 +1734,11 @@ def generate_asset_pdf(
     """Universal dispatcher for generating a PDF from an asset type."""
     asset_lower = (asset_type or "").lower().strip()
     if asset_lower == "cv":
+        safe_candidate_email = "" if is_internal_platform_email(candidate_email) else candidate_email
         effective_cv_data = cv_data
         if (
             not effective_cv_data
-            and (candidate_location or candidate_phone or candidate_email or candidate_linkedin)
+            and (candidate_location or candidate_phone or safe_candidate_email or candidate_linkedin)
             and content_text
         ):
             # Preserve caller-supplied contact info if markdown lacks a contact header
@@ -1745,7 +1749,7 @@ def generate_asset_pdf(
                     _, _, loc_str = resolve_candidate_location(raw_location=candidate_location)
                 extra_contact = " | ".join(
                     p.strip()
-                    for p in (loc_str, candidate_phone, candidate_email, candidate_linkedin)
+                    for p in (loc_str, candidate_phone, safe_candidate_email, candidate_linkedin)
                     if p and p.strip()
                 )
                 if extra_contact:
@@ -1771,7 +1775,7 @@ def generate_asset_pdf(
             photo_data=photo_data,
             candidate_location=candidate_location,
             candidate_phone=candidate_phone,
-            candidate_email=candidate_email,
+            candidate_email="" if is_internal_platform_email(candidate_email) else candidate_email,
         )
     elif asset_lower in ("prep_pack", "preppack"):
         return generate_prep_pack_pdf(

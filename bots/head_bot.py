@@ -62,10 +62,10 @@ class HeadBot:
             if asset.asset_type not in assets:
                 assets[asset.asset_type] = asset
 
-        lm_raw = dict(application.line_manager_info or {})
+        lm_raw = dict(application.line_manager_info) if isinstance(application.line_manager_info, dict) else {}
         proxy_meta = lm_raw.get("proxy_candidate") if isinstance(lm_raw.get("proxy_candidate"), dict) else {}
 
-        target_email = (recipient_email or proxy_meta.get("delivery_email") or user.email).strip()
+        target_email = (recipient_email or proxy_meta.get("delivery_email") or user.email or "").strip()
 
         logger.info(
             f"HeadBot: Application package ready for delivery to {target_email}. "

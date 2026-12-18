@@ -37,6 +37,7 @@ from services.pdf_service import generate_asset_pdf
 from services.activity_service import record_activity_event
 from services.cv_normalizer import (
     clean_bullets,
+    is_internal_platform_email,
     is_placeholder_text,
     normalize_resume_text,
     normalize_structured_cv,
@@ -589,9 +590,10 @@ def _build_default_cv_data(profile: Profile, current_user: User, cv: DefaultCVDo
 
 def _default_cv_markdown(cv: DefaultCVDocumentResponse, extras: Optional[dict[str, Any]] = None) -> str:
     """Renders the same content as the PDF that gets downloaded."""
+    safe_email = "" if is_internal_platform_email(cv.email) else (cv.email or "")
     contact = " | ".join(
         part
-        for part in (cv.location, cv.phone, cv.email, cv.linkedin_url, cv.portfolio_url)
+        for part in (cv.location, cv.phone, safe_email, cv.linkedin_url, cv.portfolio_url)
         if part
     )
     lines = [f"# {cv.full_name}"]
@@ -870,7 +872,7 @@ def download_default_cv(
         cv_data=cv_data,
         candidate_location=cv.location or "",
         candidate_phone=cv.phone or "",
-        candidate_email=cv.email or "",
+        candidate_email=cv_data.get("email") or "",
         candidate_linkedin=cv.linkedin_url or "",
     )
     record_activity_event(
@@ -924,7 +926,7 @@ def email_default_cv(
         cv_data=cv_data,
         candidate_location=cv.location or "",
         candidate_phone=cv.phone or "",
-        candidate_email=cv.email or "",
+        candidate_email=cv_data.get("email") or "",
         candidate_linkedin=cv.linkedin_url or "",
     )
     filename = f"{_safe_ascii_filename_part(cv.full_name, fallback='Candidate')}_CV.pdf"

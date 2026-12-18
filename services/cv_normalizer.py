@@ -202,8 +202,21 @@ _DANGLING_BULLET_END_RE = re.compile(
 )
 
 _URL_OR_EMAIL_PROTECT_RE = re.compile(
-    r"(?i)(?:https?://(?!(?:www\.)?(?:flexir\.ai|fexr\.io))\S+|(?:www\.)?(?!flexir\.ai|fexr\.io)[a-z0-9-]+(?:\.[a-z0-9-]+)+/\S+|[a-z0-9_.+-]+@(?!flexir\.ai|fexr\.io)[a-z0-9-]+\.[a-z0-9-.]+)"
+    r"(?i)(?:https?://(?!(?:www\.)?(?:flexir\.ai|fexr\.io))\S+|(?:www\.)?(?!flexir\.ai|fexr\.io)[a-z0-9-]+(?:\.[a-z0-9-]+)+/\S+|[a-z0-9_.+-]+@(?!(?:[a-z0-9-]+\.)*(?:flexir\.ai|fexr\.io)\b)[a-z0-9-]+\.[a-z0-9-.]+)"
 )
+
+_INTERNAL_PLATFORM_EMAIL_RE = re.compile(
+    r"(?i)(?:mailto:)?[A-Za-z0-9_.+-]+@(?:[A-Za-z0-9-]+\.)*(?:flexir\.ai|fexr\.io)\b"
+)
+
+
+def is_internal_platform_email(email: str | None) -> bool:
+    """Returns True if email belongs to an internal platform domain (@flexir.ai / @fexr.io)."""
+    val = str(email or "").strip()
+    if not val or "@" not in val:
+        return False
+    domain = val.rsplit("@", 1)[-1].lower().strip().rstrip(".")
+    return domain in ("flexir.ai", "fexr.io") or domain.endswith(".flexir.ai") or domain.endswith(".fexr.io")
 
 # ==============================================================================
 # LOCATION TABLES
@@ -390,11 +403,14 @@ def strip_white_label_artifacts(text: str) -> str:
 
     protected, tokens = _protect_tokens(str(text))
 
+    # Scrub full internal platform email addresses BEFORE stripping bare domain tokens
+    cleaned = _INTERNAL_PLATFORM_EMAIL_RE.sub("", protected)
+
     # Drop whole metadata/generator/watermark lines
     cleaned = re.sub(
         r"(?im)^.*(?:generated\s+(?:by|with)|powered\s+by|created\s+(?:by|with)|prepared\s+(?:by|with))\s+.*(?:fexr\.io|flexir\.ai|fexr|flexir).*$\n?",
         "",
-        protected,
+        cleaned,
     )
     cleaned = re.sub(r"(?im)^.*ats fit rating.*$\n?", "", cleaned)
     cleaned = re.sub(r"(?im)^.*career intelligence.*$\n?", "", cleaned)
@@ -426,8 +442,9 @@ def strip_white_label_artifacts(text: str) -> str:
     final_lines: list[str] = []
     for raw_line in cleaned.splitlines():
         line = re.sub(r"\s+([.,;:])", r"\1", raw_line)
-        line = re.sub(r"\|\s*\|", "|", line)
+        line = re.sub(r"(?:\s*\|\s*){2,}", " | ", line)
         line = re.sub(r"[ \t]{2,}", " ", line).strip()
+        line = re.sub(r"^\s*\|\s*|\s*\|\s*$", "", line).strip()
         # Strip empty standalone pipe/dash separators left over
         line = re.sub(r"^[\s|,\-]+$", "", line)
         if raw_line.strip() and not line:
@@ -761,6 +778,8 @@ def normalize_structured_cv(data: dict[str, Any]) -> dict[str, Any]:
     out["last_name"] = last_name
 
     email = str(out.get("email") or "").strip() or None
+    if email and is_internal_platform_email(email):
+        email = ""
     out["email"] = email
 
     phone = str(out.get("phone") or "").strip()

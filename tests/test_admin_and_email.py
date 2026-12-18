@@ -141,6 +141,7 @@ def test_email_application_package(client, test_user, auth_headers, db_session):
         user_id=test_user.id,
         job_posting_id=posting.id,
         fit_score=85,
+        is_unlocked=True,
     )
     db_session.add(application)
     db_session.commit()
@@ -168,6 +169,37 @@ def test_email_application_package(client, test_user, auth_headers, db_session):
         assert log_entry is not None
         assert log_entry.recipient_email == test_user.email
         assert log_entry.status == "sent"
+
+
+def test_email_application_package_locked_returns_402(client, test_user, auth_headers, db_session):
+    """Verifies POST /applications/{id}/email returns 402 Payment Required when application is locked."""
+    posting = JobPosting(
+        user_id=test_user.id,
+        source="paste",
+        job_title="Lead Architect",
+        company_name="TechCo",
+        description_text="Cloud role in Dubai",
+        extracted_keywords=["Cloud"],
+    )
+    db_session.add(posting)
+    db_session.commit()
+
+    application = JobApplication(
+        user_id=test_user.id,
+        job_posting_id=posting.id,
+        fit_score=85,
+        is_unlocked=False,
+    )
+    db_session.add(application)
+    db_session.commit()
+
+    with patch("api.v1.applications.EmailService.send_package_email") as mock_email:
+        resp = client.post(
+            f"/api/v1/applications/{application.id}/email",
+            headers=auth_headers,
+        )
+        assert resp.status_code == 402
+        assert not mock_email.called
 
 
 def test_email_service_resend_and_mock_fallback():

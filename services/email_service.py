@@ -328,6 +328,7 @@ def _build_package_html(
         </div>
         """
 
+    manager_info = manager_info if isinstance(manager_info, dict) else {}
     # Line Manager Teaser / Contact Section
     mgr_name = manager_info.get("name", "Hiring Manager / Department Head")
     mgr_title = manager_info.get("title", f"Director / Head of {job_title}")
@@ -380,20 +381,34 @@ def _build_package_html(
 
     # Assessment Q&A Snippets
     qa_html = ""
-    if qa_list:
+    if isinstance(qa_list, list) and qa_list:
         qa_items = []
         for i, qa in enumerate(qa_list[:3], 1):
-            q = qa.get("question", "")
-            ans = qa.get("situation", "") or qa.get("answer", "") or qa.get("task", "")
+            if isinstance(qa, dict):
+                q = str(qa.get("question") or "").strip()
+                ans = str(qa.get("situation") or qa.get("answer") or qa.get("task") or "").strip()
+            elif isinstance(qa, str):
+                q = qa.strip()
+                ans = ""
+            else:
+                continue
+            if not q:
+                continue
             q_clean = sanitize_email_text(q)
-            ans_clean = sanitize_email_text(ans[:220])
+            ans_html = (
+                f"<div style='color: #475569; font-size: 12px; margin-top: 4px; line-height: 1.5;'>"
+                f"<b>STAR Framework Strategy:</b> {sanitize_email_text(ans[:220])}...</div>"
+                if ans
+                else ""
+            )
             qa_items.append(
                 f"<div style='margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid #f1f5f9;'>"
                 f"<div style='font-weight: 700; color: #1e293b; font-size: 13px;'>Q{i}: {q_clean}</div>"
-                f"<div style='color: #475569; font-size: 12px; margin-top: 4px; line-height: 1.5;'><b>STAR Framework Strategy:</b> {ans_clean}...</div>"
+                f"{ans_html}"
                 f"</div>"
             )
-        qa_html = f"""
+        if qa_items:
+            qa_html = f"""
         <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 18px; margin: 20px 0;">
             <div style="font-weight: 700; color: #0f172a; font-size: 14px; margin-bottom: 10px;">🎯 Common Assessment & Interview Q&A Preview</div>
             {''.join(qa_items)}
@@ -608,8 +623,8 @@ def send_package_email(
     with binary PDF and DOCX attachments, direct application link, executive brief, assessment Q&A,
     and line manager teaser directly to the candidate's email.
     """
-    job_info = job_info or {}
-    manager_info = manager_info or {}
+    job_info = job_info if isinstance(job_info, dict) else {}
+    manager_info = manager_info if isinstance(manager_info, dict) else {}
     job_title = job_info.get("job_title", "Target Position")
     company_name = job_info.get("company_name", "Target Employer")
     source_url = job_info.get("source_url", "")
@@ -625,13 +640,15 @@ def send_package_email(
     )
 
     # Parse Q&A list for HTML preview
-    qa_list = []
+    qa_list: List[Any] = []
     prep_raw = assets_map.get("prep_pack", "")
     if prep_raw:
         try:
             parsed_prep = json.loads(prep_raw)
             if isinstance(parsed_prep, dict):
-                qa_list = parsed_prep.get("star_interview_answers", []) or parsed_prep.get("mock_assessment_questions", [])
+                raw_qa = parsed_prep.get("star_interview_answers") or parsed_prep.get("mock_assessment_questions") or []
+                if isinstance(raw_qa, list):
+                    qa_list = raw_qa
         except Exception:
             pass
 
@@ -760,8 +777,8 @@ def send_proxy_application_bundle(
     Attaches tailored white-label PDF + DOCX files with zero FLEXIR.AI, Fexr,
     or admin watermarks anywhere in the email body or attachments.
     """
-    job_info = job_info or {}
-    manager_info = manager_info or {}
+    job_info = job_info if isinstance(job_info, dict) else {}
+    manager_info = manager_info if isinstance(manager_info, dict) else {}
     job_title = job_info.get("job_title", "Target Position")
     company_name = job_info.get("company_name", "Target Employer")
     source_url = job_info.get("source_url", "")

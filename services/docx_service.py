@@ -25,6 +25,7 @@ from docx.shared import Inches, Pt, RGBColor
 
 from services.cv_normalizer import (
     clean_bullets,
+    is_internal_platform_email,
     is_placeholder_text,
     normalize_resume_text,
     normalize_structured_cv,
@@ -601,6 +602,8 @@ def generate_cover_letter_docx(
     if clean_phone == "+971 50 123 4567":
         clean_phone = ""
     clean_email = (candidate_email or "").strip()
+    if is_internal_platform_email(clean_email):
+        clean_email = ""
     contact_line = " | ".join(p for p in (resolved_loc, clean_phone, clean_email) if p)
 
     name_rtl = _contains_arabic(clean_name)

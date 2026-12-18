@@ -42,6 +42,7 @@ from models import CompanyBriefCache, JobApplication, PreparedAsset, Profile, Us
 from schemas import StructuredCVDocument
 from services.cv_normalizer import (
     clean_bullets,
+    is_internal_platform_email,
     is_placeholder_text,
     normalize_resume_text,
     normalize_structured_cv,
@@ -489,7 +490,10 @@ class PrepBot:
             user_email
             if user_email is not None
             else (getattr(getattr(profile, "user", None), "email", "") or "")
-        ).strip() or None
+        ).strip()
+        if is_internal_platform_email(resolved_email):
+            resolved_email = ""
+        resolved_email = resolved_email or None
 
         target_country = str(getattr(profile, "target_country", None) or "AE").strip().upper() or "AE"
         raw_loc = str(getattr(profile, "current_location", None) or "").strip()
