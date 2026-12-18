@@ -15,8 +15,11 @@ export default function SettingsPage() {
   // Notification Preferences checkboxes
   const [emailOnReady, setEmailOnReady] = useState(true);
   const [productUpdates, setProductUpdates] = useState(false);
+  const [gccMarketAlerts, setGccMarketAlerts] = useState(true);
 
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [savedToast, setSavedToast] = useState(false);
   const [error, setError] = useState("");
 
@@ -30,12 +33,13 @@ export default function SettingsPage() {
       try {
         const [me, prefs] = await Promise.all([
           api.getMe(),
-          api.getPreferences().catch(() => null),
+          api.getPreferences(),
         ]);
         setUser(me);
         if (prefs) {
           setEmailOnReady(Boolean(prefs.generation_complete_email));
           setProductUpdates(Boolean(prefs.product_updates_email));
+          setGccMarketAlerts(Boolean(prefs.gcc_market_alerts));
         }
       } catch (err: any) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -61,6 +65,7 @@ export default function SettingsPage() {
       await api.updatePreferences({
         generation_complete_email: emailOnReady,
         product_updates_email: productUpdates,
+        gcc_market_alerts: gccMarketAlerts,
       });
       setSavedToast(true);
       setTimeout(() => setSavedToast(false), 3000);
@@ -68,6 +73,19 @@ export default function SettingsPage() {
       setError(err instanceof Error ? err.message : "Failed to save preferences.");
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleDeleteAccount = async () => {
+    setDeleting(true);
+    setError("");
+    try {
+      await api.deleteAccount();
+      api.clearToken();
+      router.replace("/login");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not delete your account right now.");
+      setDeleting(false);
     }
   };
 
@@ -108,6 +126,7 @@ export default function SettingsPage() {
               ← Back to Dashboard
             </Link>
             <button
+              type="button"
               onClick={handleSignOut}
               className="px-3 py-1.5 bg-red-50 hover:bg-red-100 text-red-700 rounded-lg text-xs font-bold transition-all border border-red-200"
             >
@@ -126,15 +145,15 @@ export default function SettingsPage() {
         </div>
 
         {error && (
-          <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-xl text-xs flex justify-between items-center">
+          <div role="alert" className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-xl text-xs flex justify-between items-center">
             <span>{error}</span>
-            <button onClick={() => setError("")} className="font-bold ml-2">✕</button>
+            <button type="button" aria-label="Dismiss error" onClick={() => setError("")} className="font-bold ml-2">✕</button>
           </div>
         )}
 
         {/* User Identity / Verified Email Card */}
         <section className="bg-white p-6 rounded-3xl border border-gray-200 shadow-sm space-y-4">
-          <h2 className="text-sm font-bold text-gray-900 uppercase tracking-wider text-gray-500">
+          <h2 className="text-sm font-bold uppercase tracking-wider text-gray-500">
             Account Identity
           </h2>
 
@@ -194,6 +213,23 @@ export default function SettingsPage() {
                 </span>
               </div>
             </label>
+            {/* Checkbox 3: GCC Market Alerts */}
+            <label className="flex items-start gap-3 p-3.5 rounded-2xl border border-gray-200 hover:border-blue-400 hover:bg-blue-50/20 transition-all cursor-pointer">
+              <input
+                type="checkbox"
+                checked={gccMarketAlerts}
+                onChange={(e) => setGccMarketAlerts(e.target.checked)}
+                className="mt-0.5 w-4 h-4 text-blue-600 rounded border-gray-300 focus:ring-blue-500 cursor-pointer"
+              />
+              <div className="space-y-0.5">
+                <span className="text-xs font-bold text-gray-900 block">
+                  GCC market &amp; hiring alerts
+                </span>
+                <span className="text-[11px] text-gray-500 block">
+                  Receive curated UAE/GCC role market updates relevant to your saved career target.
+                </span>
+              </div>
+            </label>
           </div>
 
           {/* Action buttons */}
@@ -235,6 +271,51 @@ export default function SettingsPage() {
           >
             Sign Out
           </button>
+        </section>
+
+        <section className="bg-white p-6 rounded-3xl border border-red-200 shadow-sm space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <h3 className="text-xs font-bold text-red-900">Delete Account &amp; Data</h3>
+              <p className="text-[11px] text-gray-600">
+                Deactivate your account and remove access to your stored profile in accordance with UAE PDPL.
+              </p>
+            </div>
+            {!confirmDelete && (
+              <button
+                type="button"
+                onClick={() => setConfirmDelete(true)}
+                className="px-4 py-2 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-xl text-xs font-bold cursor-pointer"
+              >
+                Delete Account
+              </button>
+            )}
+          </div>
+          {confirmDelete && (
+            <div className="rounded-2xl border border-red-200 bg-red-50 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-semibold text-red-800">
+                This action immediately signs you out and deactivates your account. Continue?
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(false)}
+                  disabled={deleting}
+                  className="px-3 py-1.5 rounded-lg bg-white border border-gray-300 text-gray-700 font-semibold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDeleteAccount}
+                  disabled={deleting}
+                  className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold disabled:opacity-50 cursor-pointer"
+                >
+                  {deleting ? "Deleting..." : "Confirm Delete"}
+                </button>
+              </div>
+            </div>
+          )}
         </section>
 
         <footer className="pt-2 flex items-center justify-center gap-4 text-[11px] text-gray-500">

@@ -142,13 +142,28 @@ def resolve_support_ticket(
     if payload.refund:
         target_user = ticket.user or db.query(User).filter(User.id == ticket.user_id).first()
         if target_user:
-            credit_service.grant_credits(
-                db=db,
-                user=target_user,
-                amount=1,
-                reason="admin_support_refund",
-                reference_id=str(ticket.id),
+            is_manager_dispute = bool(
+                ticket.unlock_transaction_id
+                or ticket.application_id
+                or "manager" in (ticket.subject or "").lower()
             )
+            if is_manager_dispute:
+                credit_service.grant_credits_package(
+                    db=db,
+                    user=target_user,
+                    vacancy_amount=0,
+                    contact_amount=1,
+                    reason="admin_support_refund",
+                    reference_id=str(ticket.id),
+                )
+            else:
+                credit_service.grant_credits(
+                    db=db,
+                    user=target_user,
+                    amount=1,
+                    reason="admin_support_refund",
+                    reference_id=str(ticket.id),
+                )
 
         if ticket.unlock_transaction:
             ticket.unlock_transaction.status = "refunded"

@@ -1,12 +1,7 @@
 "use client";
 
-import React, { useEffect } from "react";
+import React from "react";
 import { MotionConfig, motion, type Variants } from "motion/react";
-import gsap from "gsap";
-import { ScrollTrigger } from "gsap/ScrollTrigger";
-import Lenis from "lenis";
-
-gsap.registerPlugin(ScrollTrigger);
 
 /**
  * Tactile precision spring (completes inside 140ms–200ms).
@@ -55,39 +50,4 @@ export function MotionSystemProvider({ children }: { children: React.ReactNode }
   return <MotionConfig reducedMotion="user">{children}</MotionConfig>;
 }
 
-/**
- * SmoothScrollController — binds Lenis directly to gsap.ticker
- * with ScrollTrigger synchronization and reduced-motion guard.
- * Mounts on editorial/landing routes where smooth scroll storytelling applies.
- */
-export function SmoothScrollController() {
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (reduced) return;
-
-    const lenis = new Lenis({
-      duration: 1.05,
-      easing: (t) => Math.min(1, 1.001 - Math.pow(2, -10 * t)),
-      smoothWheel: true,
-    });
-
-    lenis.on("scroll", ScrollTrigger.update);
-
-    const tick = (time: number) => {
-      lenis.raf(time * 1000);
-    };
-
-    gsap.ticker.add(tick);
-    gsap.ticker.lagSmoothing(0);
-
-    return () => {
-      gsap.ticker.remove(tick);
-      lenis.destroy();
-    };
-  }, []);
-
-  return null;
-}
-
-export { motion, gsap, ScrollTrigger };
+export { motion };

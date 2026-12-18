@@ -106,7 +106,11 @@ function SimulatorHubContent() {
         setUser(me);
         setApplications(apps);
 
-        const initialApp = queryAppId || apps[0]?.id || "";
+        const unlockedList = apps.filter(
+          (a) => a.is_unlocked || a.status === "package_ready" || a.status === "outreach_sent"
+        );
+        const visibleList = unlockedList.length > 0 ? unlockedList : apps;
+        const initialApp = queryAppId || visibleList[0]?.id || "";
         setSelectedAppId(initialApp);
 
         try {
@@ -144,6 +148,7 @@ function SimulatorHubContent() {
         }
       } catch (err) {
         if (!cancelled) {
+          setStarting(false);
           setErrorMsg(err instanceof Error ? err.message : "Failed to load simulator workspace.");
         }
       } finally {
@@ -316,7 +321,12 @@ function SimulatorHubContent() {
               <div className="text-xs text-slate-400 py-4">Loading your job applications...</div>
             ) : selectableApps.length > 0 ? (
               <div className="space-y-3">
+                <label htmlFor="simulator-app-select" className="sr-only">
+                  Select job application
+                </label>
                 <select
+                  id="simulator-app-select"
+                  name="application_id"
                   value={selectedAppId}
                   onChange={(e) => setSelectedAppId(e.target.value)}
                   className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-xs font-semibold text-slate-100 outline-none focus:border-blue-500"

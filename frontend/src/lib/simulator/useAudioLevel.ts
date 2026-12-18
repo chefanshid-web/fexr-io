@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 /**
  * Microphone amplitude for the living ring.
@@ -89,5 +89,5 @@ export function useAudioLevel() {
 
   useEffect(() => stop, [stop]);
 
-  return { level, active, start, stop };
+  return useMemo(() => ({ level, active, start, stop }), [level, active, start, stop]);
 }

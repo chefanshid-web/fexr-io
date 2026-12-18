@@ -1,7 +1,7 @@
 // frontend/src/components/SupportModal.tsx
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 
 interface SupportModalProps {
@@ -23,26 +23,68 @@ export default function SupportModal({
   const [message, setMessage] = useState("");
   const [statusState, setStatusState] = useState<"idle" | "sending" | "success">("idle");
   const [error, setError] = useState("");
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      setSubject(defaultSubject);
+      setError("");
+      setStatusState("idle");
+    }
+  }, [isOpen, defaultSubject]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && statusState !== "sending") {
+        onClose();
+      }
+    };
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [isOpen, statusState, onClose]);
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    };
+  }, []);
 
   if (!isOpen) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!message.trim() || statusState === "sending") return;
+    if (statusState === "sending") return;
+    const cleanSubject = (subject.trim() || "Candidate Support Request");
+    const cleanMessage = message.trim();
+    if (cleanSubject.length < 2) {
+      setError("Subject must be at least 2 characters.");
+      return;
+    }
+    if (cleanMessage.length < 5) {
+      setError("Please describe the issue in at least 5 characters.");
+      return;
+    }
 
     setError("");
     setStatusState("sending");
 
     try {
       await api.createSupportTicket({
-        subject: subject.trim() || "Candidate Support Request",
-        message: message.trim(),
+        subject: cleanSubject,
+        message: cleanMessage,
         application_id: applicationId,
         transaction_id: transactionId,
       });
 
       setStatusState("success");
-      setTimeout(() => {
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = setTimeout(() => {
         setStatusState("idle");
         setMessage("");
         onClose();
@@ -55,53 +97,66 @@ export default function SupportModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-in fade-in duration-200">
-      <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-gray-100 space-y-4 animate-in slide-in-from-bottom-4 duration-300">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Support and Dispute Ticket"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-in fade-in duration-200"
+    >
+      <div className="bg-white text-gray-900 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-gray-100 space-y-4 animate-in slide-in-from-bottom-4 duration-300">
         <div className="flex items-center justify-between border-b border-gray-100 pb-3">
           <div className="flex items-center gap-2">
-            <span className="text-xl">🛡️</span>
+            <span className="text-xl" aria-hidden="true">🛡️</span>
             <div>
-              <h3 className="text-base font-bold text-gray-900">Support & Dispute Ticket</h3>
+              <h3 className="text-base font-bold text-gray-900">Support &amp; Dispute Ticket</h3>
               <p className="text-[11px] text-gray-500">Report an issue with an application or line manager contact</p>
             </div>
           </div>
           <button
+            type="button"
+            aria-label="Close support dialog"
             onClick={onClose}
-            className="text-gray-400 hover:text-gray-700 font-bold p-1 hover:scale-105 active:scale-95 transition-transform"
+            className="text-gray-400 hover:text-gray-700 font-bold p-1 hover:scale-105 active:scale-95 transition-transform cursor-pointer"
           >
             ✕
           </button>
         </div>
 
         {error && (
-          <div className="bg-red-50 border border-red-200 text-red-700 text-xs p-3 rounded-lg flex items-center justify-between">
+          <div role="alert" className="bg-red-50 border border-red-200 text-red-700 text-xs p-3 rounded-lg flex items-center justify-between">
             <span>{error}</span>
-            <button onClick={() => setError("")} className="font-bold ml-2">✕</button>
+            <button type="button" aria-label="Dismiss error" onClick={() => setError("")} className="font-bold ml-2">✕</button>
           </div>
         )}
 
         <form onSubmit={handleSubmit} className="space-y-3.5">
           <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1">Subject</label>
+            <label htmlFor="support-modal-subject" className="block text-xs font-semibold text-gray-700 mb-1">Subject</label>
             <input
+              id="support-modal-subject"
+              name="subject"
               type="text"
+              minLength={2}
               value={subject}
               onChange={(e) => setSubject(e.target.value)}
               placeholder="e.g. Line Manager contact bounced or inaccurate"
               required
-              className="w-full px-3.5 py-2.5 border border-gray-300 rounded-xl text-xs focus:ring-2 focus:ring-blue-600 outline-none transition-all"
+              className="w-full px-3.5 py-2.5 border border-gray-300 rounded-xl text-xs text-gray-900 focus:ring-2 focus:ring-blue-600 outline-none transition-all"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1">Message / Details</label>
+            <label htmlFor="support-modal-message" className="block text-xs font-semibold text-gray-700 mb-1">Message / Details</label>
             <textarea
+              id="support-modal-message"
+              name="message"
               rows={4}
+              minLength={5}
               value={message}
               onChange={(e) => setMessage(e.target.value)}
               placeholder="Describe the issue in detail. If this is a line manager dispute, our admin team will review and refund your credit upon verification."
               required
-              className="w-full px-3.5 py-2.5 border border-gray-300 rounded-xl text-xs focus:ring-2 focus:ring-blue-600 outline-none resize-none font-sans transition-all"
+              className="w-full px-3.5 py-2.5 border border-gray-300 rounded-xl text-xs text-gray-900 focus:ring-2 focus:ring-blue-600 outline-none resize-none font-sans transition-all"
             />
           </div>
 

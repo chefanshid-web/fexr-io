@@ -17,7 +17,6 @@ import {
   DiscoveryGenerateResponse,
   HunterJob,
   JobApplication,
-  MatchedJobVacancy,
   ManagerPreviewResponse,
   ManagerUnlockResponse,
   UserResponse,
@@ -57,6 +56,7 @@ export default function DashboardPage() {
   const [emailToast, setEmailToast] = useState<string | null>(null);
   const [refundToast, setRefundToast] = useState(false);
   const [downloadingPdf, setDownloadingPdf] = useState<string | null>(null);
+  const [downloadingDocx, setDownloadingDocx] = useState<string | null>(null);
 
   const handleDownloadPdf = async (appId: string, assetType: string) => {
     setDownloadingPdf(assetType);
@@ -72,6 +72,21 @@ export default function DashboardPage() {
       setError(err instanceof Error ? err.message : "Failed to download PDF.");
     } finally {
       setDownloadingPdf(null);
+    }
+  };
+
+  const handleDownloadDocx = async (appId: string, assetType: "cv" | "cover_letter", fallbackTitle?: string) => {
+    setDownloadingDocx(`${appId}:${assetType}`);
+    setError("");
+    try {
+      const role = fallbackTitle || selectedApp?.job_posting?.job_title || "Role";
+      const cleanRole = role.replace(/[^a-zA-Z0-9]/g, "_");
+      const filename = `${cleanRole}_${assetType.toUpperCase()}.docx`;
+      await api.downloadAssetDocx(appId, assetType, filename);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to download DOCX.");
+    } finally {
+      setDownloadingDocx(null);
     }
   };
 
@@ -146,8 +161,8 @@ export default function DashboardPage() {
 
   const handleCreateReview = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!reviewComment.trim() || reviewComment.trim().length < 5) {
-      setReviewFeedback({ type: "error", text: "Please enter at least 5 characters for your review." });
+    if (!reviewComment.trim() || reviewComment.trim().length < 10) {
+      setReviewFeedback({ type: "error", text: "Please enter at least 10 characters for your review." });
       return;
     }
     setSubmittingReview(true);
@@ -255,16 +270,9 @@ export default function DashboardPage() {
   const [analyzing, setAnalyzing] = useState(false);
   const [preparingId, setPreparingId] = useState<string | null>(null);
 
-  // Bot 3 CV-Matched GCC Opportunities Board State
-  const [matchedVacancies, setMatchedVacancies] = useState<MatchedJobVacancy[]>([]);
-  const [loadingMatched, setLoadingMatched] = useState(false);
-  const [jobSearchQuery, setJobSearchQuery] = useState("");
-  const [selectedPlatform, setSelectedPlatform] = useState<string>("all");
-  const [selectedLocation, setSelectedLocation] = useState<string>("all");
-  const [opportunityMode, setOpportunityMode] = useState<"feed" | "custom">("feed");
-  const [oneClickStartingId, setOneClickStartingId] = useState<string | null>(null);
   const [appliedJobToast, setAppliedJobToast] = useState<string | null>(null);
-  const [candidateName, setCandidateName] = useState<string>("Muhammed Ansheed");
+  const [candidateName, setCandidateName] = useState<string>("");
+  const [pendingPacksScroll, setPendingPacksScroll] = useState(false);
 
   useEffect(() => {
     if (!api.isAuthenticated()) {
@@ -275,13 +283,9 @@ export default function DashboardPage() {
     async function loadData() {
       try {
         setLoadingReviews(true);
-        const [me, apps, matchedRes, profileRes, reviewList] = await Promise.all([
+        const [me, apps, profileRes, reviewList] = await Promise.all([
           api.getMe(),
           api.listApplications(),
-          api.getMatchedJobs().catch((err) => {
-            console.warn("Matched jobs load:", err);
-            return null;
-          }),
           api.getProfile().catch(() => null),
           api.listCommunityReviews(0, 25).catch(() => [] as UserReviewItem[]),
         ]);
@@ -289,14 +293,16 @@ export default function DashboardPage() {
         setApplications(apps);
         setReviews(reviewList);
         setLoadingReviews(false);
-        if (matchedRes?.vacancies) {
-          setMatchedVacancies(matchedRes.vacancies);
-          if (matchedRes.candidate_name) setCandidateName(matchedRes.candidate_name);
+        const profileFullName = [profileRes?.first_name, profileRes?.last_name]
+          .filter(Boolean)
+          .join(" ")
+          .trim();
+        if (profileFullName) {
+          setCandidateName(profileFullName);
+          setReviewDisplayName((prev) => prev || profileFullName);
         }
         if (profileRes) {
           setProfileSummary(profileRes);
-          const profileFullName = [profileRes.first_name, profileRes.last_name].filter(Boolean).join(" ").trim();
-          if (profileFullName) setReviewDisplayName((prev) => prev || profileFullName);
           if (profileRes.target_job_title) setReviewTargetRole((prev) => prev || profileRes.target_job_title || "");
         }
         const preferredRole = profileRes?.target_job_title?.trim() || profileRes?.target_industry?.trim() || "";
@@ -304,9 +310,11 @@ export default function DashboardPage() {
         const savedCountry = (profileRes?.target_country || "ae").trim().toLowerCase();
         let initialQuery = preferredRole;
         let initialLinkedIn = savedLinkedIn;
+        let initialCompany = "";
 
         if (typeof window !== "undefined") {
           const rawProxy = sessionStorage.getItem("flexir_proxy_candidate");
+          const rawMatchHandoff = sessionStorage.getItem("flexir_match_handoff");
           const meIsAdmin = Boolean(me.is_admin || me.is_super_admin || me.role === "admin");
           if (rawProxy && meIsAdmin) {
             try {
@@ -319,17 +327,34 @@ export default function DashboardPage() {
             } catch {
               sessionStorage.removeItem("flexir_proxy_candidate");
             }
+          } else if (rawMatchHandoff) {
+            sessionStorage.removeItem("flexir_match_handoff");
+            try {
+              const handoff = JSON.parse(rawMatchHandoff) as {
+                candidate_name?: string;
+                target_job_title?: string;
+                linkedin_url?: string;
+                company_name?: string;
+              };
+              if (handoff.target_job_title?.trim()) initialQuery = handoff.target_job_title.trim();
+              if (handoff.linkedin_url?.trim() && !initialLinkedIn) initialLinkedIn = handoff.linkedin_url.trim();
+              if (handoff.company_name?.trim()) initialCompany = handoff.company_name.trim();
+              if (handoff.candidate_name?.trim()) setCandidateName((prev) => prev || handoff.candidate_name!.trim());
+            } catch {
+              /* ignore invalid handoff */
+            }
           }
         }
 
         setTargetJobTitle(initialQuery);
         setTargetCountry(savedCountry);
         if (initialLinkedIn) setLinkedInSearchId(initialLinkedIn);
+        if (initialCompany) setTargetCompanyFilter(initialCompany);
         api.searchJobs(
           initialQuery,
           savedCountry,
           initialLinkedIn || undefined,
-          undefined,
+          initialCompany || undefined,
           "all",
           "all"
         )
@@ -392,7 +417,37 @@ export default function DashboardPage() {
       );
       window.history.replaceState({}, "", "/dashboard");
     }
+
+    if (params.get("tab") === "packs") {
+      setMainTab("analyze");
+      setPendingPacksScroll(true);
+      window.history.replaceState({}, "", "/dashboard");
+    }
   }, []);
+
+  useEffect(() => {
+    if (loading || !pendingPacksScroll) return;
+    setPendingPacksScroll(false);
+    const el = document.getElementById("my-packs-section");
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [loading, pendingPacksScroll]);
+
+  useEffect(() => {
+    if ((!selectedApp && !packPreviewTarget) || showPaymentModal || showSupportModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (packPreviewTarget) {
+          setPackPreviewTarget(null);
+        } else if (selectedApp) {
+          setSelectedApp(null);
+        }
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [selectedApp, packPreviewTarget, showPaymentModal, showSupportModal]);
 
   // Polling for asset preparation & analysis
   useEffect(() => {
@@ -420,71 +475,6 @@ export default function DashboardPage() {
 
     return () => clearInterval(interval);
   }, [applications, selectedApp]);
-
-  const handleOneClickApply = async (v: MatchedJobVacancy) => {
-    setOneClickStartingId(v.id);
-    setError("");
-    try {
-      const newApp = await api.analyzeJob({
-        job_title: v.job_title,
-        company: v.company_name,
-        jd_text: v.full_description,
-        source_url: v.source_url,
-      });
-      setApplications((prev) => [newApp, ...prev]);
-
-      // Automatically trigger Bot 4 PrepBot for instant tailored CV & prep package
-      try {
-        await api.prepareApplication(newApp.id);
-        setApplications((prev) =>
-          prev.map((a) => (a.id === newApp.id ? { ...a, status: "preparing" } : a))
-        );
-      } catch (prepErr) {
-        console.warn("Auto-prep error:", prepErr);
-      }
-
-      setAppliedJobToast(
-        `Application package initiated for ${v.job_title} at ${v.company_name}. Bot 3 analyzed match (${v.ats_fit_score}%) and Bot 4 is synthesizing your tailored CV, STAR cover letter, and interview pack.`
-      );
-      setTimeout(() => setAppliedJobToast(null), 8000);
-
-      const me = await api.getMe();
-      setUser(me);
-      triggerWalletPulse();
-    } catch (err: any) {
-      let msg = "1-Click Match & Prep failed. Please check your credit balance or try again.";
-      if (err instanceof Error) {
-        msg = err.message;
-      } else if (typeof err === "string") {
-        msg = err;
-      } else if (err && typeof err === "object") {
-        msg = err.message || err.detail || JSON.stringify(err);
-      }
-      setError(msg);
-    } finally {
-      setOneClickStartingId(null);
-    }
-  };
-
-  const filteredVacancies = matchedVacancies.filter((v) => {
-    const q = jobSearchQuery.toLowerCase().trim();
-    const matchesQuery =
-      !q ||
-      v.job_title.toLowerCase().includes(q) ||
-      v.company_name.toLowerCase().includes(q) ||
-      v.location.toLowerCase().includes(q) ||
-      v.required_skills.some((s) => s.toLowerCase().includes(q));
-
-    const matchesPlatform =
-      selectedPlatform === "all" ||
-      v.platform.toLowerCase() === selectedPlatform.toLowerCase();
-
-    const matchesLocation =
-      selectedLocation === "all" ||
-      v.location.toLowerCase().includes(selectedLocation.toLowerCase());
-
-    return matchesQuery && matchesPlatform && matchesLocation;
-  });
 
   const executeJobSearch = async (
     queryOverride?: string,
@@ -741,7 +731,7 @@ export default function DashboardPage() {
     }
   };
 
-  const viewDetail = async (appId: string) => {
+  const viewDetail = async (appId: string): Promise<boolean> => {
     try {
       setDraftedMessage(null);
       setCopiedLinkedIn(false);
@@ -780,8 +770,10 @@ export default function DashboardPage() {
       if (detail.assets?.length > 0) {
         setActiveAssetTab(detail.assets[0].asset_type);
       }
+      return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to retrieve package assets.");
+      return false;
     }
   };
 
@@ -789,47 +781,29 @@ export default function DashboardPage() {
     setPreviewingManager(true);
     setError("");
     try {
-      const res = await api.findLineManager(appId);
-      if (res.linkedin_url) {
-        setManagerUnlocked({
-          name: res.name,
-          title: res.title,
-          linkedin_url: res.linkedin_url,
-          linkedin_search_url: res.linkedin_search_url || null,
-          email: res.email || "",
-          mx_valid: res.mx_valid ?? null,
-          email_pattern: res.email_pattern || null,
-          verification_status: res.verification_status || null,
-          drafted_message: draftedMessage || "",
-          is_fallback: Boolean(res.is_fallback),
-        });
-      } else {
-        setManagerPreview({
-          name: res.name,
-          title: res.title,
-          is_fallback: Boolean(res.is_fallback),
-          note: res.note || (res.is_fallback ? "(Fallback: Executive level)" : null),
-          has_unlocked_manager: false,
-        });
-      }
+      const res = await api.previewLineManager(appId);
+      setManagerPreview({
+        name: res.name,
+        title: res.title,
+        is_fallback: Boolean(res.is_fallback),
+        note: res.note || (res.is_fallback ? "(Fallback: Executive level)" : null),
+        has_unlocked_manager: Boolean(res.has_unlocked_manager),
+      });
       if (selectedApp) {
         setSelectedApp({
           ...selectedApp,
           line_manager_info: {
+            ...(selectedApp.line_manager_info || {}),
             name: res.name,
             title: res.title,
-            linkedin_url: res.linkedin_url,
-            email: res.email,
             is_fallback: res.is_fallback,
             note: res.note,
           },
-          has_unlocked_manager: Boolean(res.linkedin_url),
+          has_unlocked_manager: Boolean(res.has_unlocked_manager),
         });
       }
     } catch (err) {
-      setRefundToast(true);
-      setTimeout(() => setRefundToast(false), 4000);
-      setError("Search failed. Credit refunded.");
+      setError(err instanceof Error ? err.message : "Could not preview hiring manager details.");
     } finally {
       setPreviewingManager(false);
     }
@@ -957,15 +931,19 @@ export default function DashboardPage() {
     }
   };
 
-  const copyToClipboard = (text: string) => {
+  const copyToClipboard = (text: string, onCopied?: () => void) => {
     if (!navigator.clipboard) {
       setError("Clipboard is not available in this browser.");
       return;
     }
     navigator.clipboard.writeText(text)
       .then(() => {
-        setCopied(true);
-        setTimeout(() => setCopied(false), 2000);
+        if (onCopied) {
+          onCopied();
+        } else {
+          setCopied(true);
+          setTimeout(() => setCopied(false), 2000);
+        }
       })
       .catch(() => {
         setError("Copy failed. Your browser blocked clipboard access.");
@@ -978,9 +956,7 @@ export default function DashboardPage() {
   };
 
   const isAdmin = Boolean(
-    user?.is_admin ||
-      user?.role === "admin" ||
-      (user?.email && (user.email.startsWith("admin") || user.email.endsWith("@fexr.io") || user.email.endsWith("@flexir.ai")))
+    user?.is_admin || user?.is_super_admin || user?.role === "admin"
   );
 
   const vacancyCreditsLeft = user?.vacancy_credits ?? user?.credits ?? 0;
@@ -1251,9 +1227,10 @@ export default function DashboardPage() {
               <button
                 type="button"
                 onClick={() => {
-                  navigator.clipboard.writeText(refLink);
-                  setCopiedReferral(true);
-                  setTimeout(() => setCopiedReferral(false), 2500);
+                  copyToClipboard(refLink, () => {
+                    setCopiedReferral(true);
+                    setTimeout(() => setCopiedReferral(false), 2500);
+                  });
                 }}
                 className="slate-ghost"
               >
@@ -1343,10 +1320,12 @@ export default function DashboardPage() {
               {/* Search Form */}
               <form onSubmit={handleSearchJobs} className="grid grid-cols-1 md:grid-cols-12 gap-3 pt-1">
                 <div className="md:col-span-4 space-y-1">
-                  <label className="font-mono text-[11px] font-semibold text-[var(--ink-muted)] uppercase tracking-wider block">
+                  <label htmlFor="dash-target-job" className="font-mono text-[11px] font-semibold text-[var(--ink-muted)] uppercase tracking-wider block">
                     Target Job Title
                   </label>
                   <input
+                    id="dash-target-job"
+                    name="targetJobTitle"
                     type="text"
                     placeholder="e.g. Software Engineer, Accountant, Nurse..."
                     value={targetJobTitle}
@@ -1356,10 +1335,12 @@ export default function DashboardPage() {
                 </div>
 
                 <div className="md:col-span-3 space-y-1">
-                  <label className="font-mono text-[11px] font-semibold text-[var(--ink-muted)] uppercase tracking-wider block">
+                  <label htmlFor="dash-linkedin-id" className="font-mono text-[11px] font-semibold text-[var(--ink-muted)] uppercase tracking-wider block">
                     LinkedIn ID / URL
                   </label>
                   <input
+                    id="dash-linkedin-id"
+                    name="linkedInSearchId"
                     type="text"
                     placeholder="linkedin.com/in/your-id"
                     value={linkedInSearchId}
@@ -1369,10 +1350,12 @@ export default function DashboardPage() {
                 </div>
 
                 <div className="md:col-span-2 space-y-1">
-                  <label className="font-mono text-[11px] font-semibold text-[var(--ink-muted)] uppercase tracking-wider block">
+                  <label htmlFor="dash-company-filter" className="font-mono text-[11px] font-semibold text-[var(--ink-muted)] uppercase tracking-wider block">
                     Company (Optional)
                   </label>
                   <input
+                    id="dash-company-filter"
+                    name="targetCompanyFilter"
                     type="text"
                     placeholder="e.g. Shipa, Careem"
                     value={targetCompanyFilter}
@@ -1382,11 +1365,13 @@ export default function DashboardPage() {
                 </div>
 
                 <div className="md:col-span-3 space-y-1">
-                  <label className="font-mono text-[11px] font-semibold text-[var(--ink-muted)] uppercase tracking-wider block">
+                  <label htmlFor="dash-target-country" className="font-mono text-[11px] font-semibold text-[var(--ink-muted)] uppercase tracking-wider block">
                     Target Country
                   </label>
                   <div className="relative">
                     <select
+                      id="dash-target-country"
+                      name="targetCountry"
                       value={targetCountry}
                       onChange={(e) => setTargetCountry(e.target.value)}
                       className="ledger-input pr-8 cursor-pointer appearance-none"
@@ -1817,19 +1802,11 @@ export default function DashboardPage() {
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() =>
-                                    api.downloadAssetDocx(
-                                      activeAppId,
-                                      "cv",
-                                      `${job.job_title.replace(/[^a-zA-Z0-9]/g, "_")}_CV.docx`
-                                    ).catch((err: unknown) => {
-                                      console.warn("DOCX download failed:", err);
-                                      setError(err instanceof Error ? err.message : "CV DOCX download failed. Please try again.");
-                                    })
-                                  }
+                                  disabled={downloadingDocx === `${activeAppId}:cv`}
+                                  onClick={() => void handleDownloadDocx(activeAppId, "cv", job.job_title)}
                                   className="slate-ghost"
                                 >
-                                  CV (DOCX)
+                                  {downloadingDocx === `${activeAppId}:cv` ? "Downloading DOCX..." : "CV (DOCX)"}
                                 </button>
                                 <button
                                   type="button"
@@ -1851,16 +1828,9 @@ export default function DashboardPage() {
                               <button
                                 type="button"
                                 onClick={async () => {
-                                  try {
-                                    await viewDetail(activeAppId);
+                                  const ok = await viewDetail(activeAppId);
+                                  if (ok) {
                                     setActiveAssetTab("direct_contact");
-                                  } catch (err: unknown) {
-                                    console.warn("Line manager view failed:", err);
-                                    setError(
-                                      err instanceof Error
-                                        ? err.message
-                                        : "Could not load line manager details. Please try again."
-                                    );
                                   }
                                 }}
                                 className="slate-ghost border-[var(--accent-brass)]/40 text-[var(--accent-brass)]"
@@ -1973,7 +1943,7 @@ export default function DashboardPage() {
             </section>
 
             {/* Application Cards List ("My Packs") */}
-            <section className="space-y-4">
+            <section id="my-packs-section" className="space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b hairline pb-3">
                 <div>
                   <h2 className="font-display text-2xl text-[var(--ink-primary)]">Your Application Pipeline &amp; My Packs</h2>
@@ -1982,12 +1952,14 @@ export default function DashboardPage() {
                 <div className="flex flex-wrap items-center gap-2">
                   <input
                     type="text"
+                    aria-label="Filter My Packs by company or role"
                     value={packSearchQuery}
                     onChange={(e) => setPackSearchQuery(e.target.value)}
                     placeholder="Filter My Packs (company or role)..."
                     className="ledger-input w-52 py-1.5"
                   />
                   <select
+                    aria-label="Filter My Packs by date window"
                     value={packDateFilter}
                     onChange={(e) => setPackDateFilter(e.target.value as "all" | "7d" | "30d")}
                     className="ledger-input w-auto py-1.5"
@@ -2307,8 +2279,9 @@ export default function DashboardPage() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block font-mono text-[11px] font-semibold text-[var(--ink-muted)] mb-1">Display Name</label>
+                    <label htmlFor="review-display-name" className="block font-mono text-[11px] font-semibold text-[var(--ink-muted)] mb-1">Display Name</label>
                     <input
+                      id="review-display-name"
                       type="text"
                       value={reviewDisplayName}
                       onChange={(e) => setReviewDisplayName(e.target.value)}
@@ -2318,8 +2291,9 @@ export default function DashboardPage() {
                     />
                   </div>
                   <div>
-                    <label className="block font-mono text-[11px] font-semibold text-[var(--ink-muted)] mb-1">City</label>
+                    <label htmlFor="review-city" className="block font-mono text-[11px] font-semibold text-[var(--ink-muted)] mb-1">City</label>
                     <input
+                      id="review-city"
                       type="text"
                       value={reviewCity}
                       onChange={(e) => setReviewCity(e.target.value)}
@@ -2332,8 +2306,9 @@ export default function DashboardPage() {
                 </div>
 
                 <div>
-                  <label className="block font-mono text-[11px] font-semibold text-[var(--ink-muted)] mb-1">Target Role</label>
+                  <label htmlFor="review-target-role" className="block font-mono text-[11px] font-semibold text-[var(--ink-muted)] mb-1">Target Role</label>
                   <input
+                    id="review-target-role"
                     type="text"
                     value={reviewTargetRole}
                     onChange={(e) => setReviewTargetRole(e.target.value)}
@@ -2345,15 +2320,16 @@ export default function DashboardPage() {
                 </div>
 
                 <div>
-                  <label className="block font-mono text-[11px] font-semibold text-[var(--ink-muted)] mb-1">Your Review</label>
+                  <label htmlFor="review-comment" className="block font-mono text-[11px] font-semibold text-[var(--ink-muted)] mb-1">Your Review</label>
                   <textarea
+                    id="review-comment"
                     rows={4}
                     value={reviewComment}
                     onChange={(e) => setReviewComment(e.target.value)}
                     placeholder="Share how ATS tailoring, HR contacts, or mock interviews helped your GCC search..."
                     required
-                    minLength={5}
-                    maxLength={1200}
+                    minLength={10}
+                    maxLength={2000}
                     className="ledger-input resize-y"
                   />
                 </div>
@@ -2593,7 +2569,12 @@ export default function DashboardPage() {
           selectedApp.status === "preparing" || selectedApp.status === "analyzing";
 
         return (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`${selectedApp.job_posting?.job_title || "Target Application"} Package`}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
+          >
             <div className="ledger-panel rounded-panel max-w-4xl w-full max-h-[88vh] flex flex-col shadow-room overflow-hidden">
               {/* Modal Header */}
               <div className="px-6 py-4 border-b hairline flex items-center justify-between bg-[var(--surface-recessed)]">
@@ -2810,9 +2791,10 @@ export default function DashboardPage() {
                             <button
                               type="button"
                               onClick={() => {
-                                navigator.clipboard.writeText(activeUnlocked.linkedin_url);
-                                setCopiedLinkedIn(true);
-                                setTimeout(() => setCopiedLinkedIn(false), 2000);
+                                copyToClipboard(activeUnlocked.linkedin_url, () => {
+                                  setCopiedLinkedIn(true);
+                                  setTimeout(() => setCopiedLinkedIn(false), 2000);
+                                });
                               }}
                               className="text-[11px] text-[var(--ink-muted)] hover:text-[var(--ink-primary)] font-medium block pt-1 cursor-pointer"
                             >
@@ -2822,16 +2804,23 @@ export default function DashboardPage() {
 
                           <div className="ledger-recessed p-3.5 rounded-control space-y-1">
                             <span className="font-mono text-[10px] uppercase text-[var(--ink-muted)] block">Target Work Email</span>
-                            <a href={`mailto:${activeUnlocked.email || ''}`} className="text-[var(--status-verified)] font-mono text-[11px] break-all hover:underline">
-                              {activeUnlocked.email || "Available via LinkedIn"}
-                            </a>
+                            {activeUnlocked.email ? (
+                              <a href={`mailto:${activeUnlocked.email}`} className="text-[var(--status-verified)] font-mono text-[11px] break-all hover:underline">
+                                {activeUnlocked.email}
+                              </a>
+                            ) : (
+                              <span className="text-[var(--ink-muted)] font-mono text-[11px] block">
+                                Available via LinkedIn
+                              </span>
+                            )}
                             {activeUnlocked.email && (
                               <button
                                 type="button"
                                 onClick={() => {
-                                  navigator.clipboard.writeText(activeUnlocked.email);
-                                  setCopiedEmail(true);
-                                  setTimeout(() => setCopiedEmail(false), 2000);
+                                  copyToClipboard(activeUnlocked.email, () => {
+                                    setCopiedEmail(true);
+                                    setTimeout(() => setCopiedEmail(false), 2000);
+                                  });
                                 }}
                                 className="text-[11px] text-[var(--ink-muted)] hover:text-[var(--ink-primary)] font-medium block pt-1 cursor-pointer"
                               >
@@ -3107,9 +3096,10 @@ ${user?.email?.split("@")[0] || "Candidate"}`;
                             <button
                               type="button"
                               onClick={() => {
-                                navigator.clipboard.writeText(whatsappDraft);
-                                setCopiedDraft("whatsapp");
-                                setTimeout(() => setCopiedDraft(null), 2000);
+                                copyToClipboard(whatsappDraft, () => {
+                                  setCopiedDraft("whatsapp");
+                                  setTimeout(() => setCopiedDraft(null), 2000);
+                                });
                               }}
                               className="slate-ghost"
                             >
@@ -3155,9 +3145,10 @@ ${user?.email?.split("@")[0] || "Candidate"}`;
                             <button
                               type="button"
                               onClick={() => {
-                                navigator.clipboard.writeText(linkedinDraft);
-                                setCopiedDraft("linkedin");
-                                setTimeout(() => setCopiedDraft(null), 2000);
+                                copyToClipboard(linkedinDraft, () => {
+                                  setCopiedDraft("linkedin");
+                                  setTimeout(() => setCopiedDraft(null), 2000);
+                                });
                               }}
                               className="slate-ghost"
                             >
@@ -3203,9 +3194,10 @@ ${user?.email?.split("@")[0] || "Candidate"}`;
                             <button
                               type="button"
                               onClick={() => {
-                                navigator.clipboard.writeText(`Subject: ${emailSubject}\n\n${emailBody}`);
-                                setCopiedDraft("email");
-                                setTimeout(() => setCopiedDraft(null), 2000);
+                                copyToClipboard(`Subject: ${emailSubject}\n\n${emailBody}`, () => {
+                                  setCopiedDraft("email");
+                                  setTimeout(() => setCopiedDraft(null), 2000);
+                                });
                               }}
                               className="slate-ghost"
                             >
@@ -3219,12 +3211,14 @@ ${user?.email?.split("@")[0] || "Candidate"}`;
                             >
                               Review &amp; Send in Gmail ↗
                             </a>
-                            <a
-                              href={`mailto:${email || "hiring@company.com"}?subject=${encodeURIComponent(emailSubject)}&body=${encodeURIComponent(emailBody)}`}
-                              className="slate-ghost"
-                            >
-                              Mail App
-                            </a>
+                            {email && (
+                              <a
+                                href={`mailto:${email}?subject=${encodeURIComponent(emailSubject)}&body=${encodeURIComponent(emailBody)}`}
+                                className="slate-ghost"
+                              >
+                                Mail App
+                              </a>
+                            )}
                           </div>
                         </div>
 
@@ -3245,9 +3239,10 @@ ${user?.email?.split("@")[0] || "Candidate"}`;
                             <button
                               type="button"
                               onClick={() => {
-                                navigator.clipboard.writeText(`Subject: ${followUpSubject}\n\n${followUpBody}`);
-                                setCopiedDraft("followup");
-                                setTimeout(() => setCopiedDraft(null), 2000);
+                                copyToClipboard(`Subject: ${followUpSubject}\n\n${followUpBody}`, () => {
+                                  setCopiedDraft("followup");
+                                  setTimeout(() => setCopiedDraft(null), 2000);
+                                });
                               }}
                               className="slate-ghost"
                             >
@@ -3419,7 +3414,12 @@ ${user?.email?.split("@")[0] || "Candidate"}`;
 
       {/* Pre-Generation "What Your Pack Includes" Transparency Modal */}
       {packPreviewTarget && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="What Your Pack Includes"
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+        >
           <div className="ledger-panel rounded-panel shadow-room max-w-lg w-full p-6 space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div>
@@ -3618,7 +3618,11 @@ ${user?.email?.split("@")[0] || "Candidate"}`;
         isOpen={showSupportModal}
         onClose={() => setShowSupportModal(false)}
         applicationId={selectedApp?.id}
-        defaultSubject={`Dispute Line Manager for ${selectedApp?.job_posting?.job_title} at ${selectedApp?.job_posting?.company_name}`}
+        defaultSubject={
+          selectedApp?.job_posting
+            ? `Dispute Line Manager for ${selectedApp.job_posting.job_title} at ${selectedApp.job_posting.company_name}`
+            : "Line Manager Lookup Support"
+        }
       />
     </div>
   );

@@ -343,7 +343,7 @@ def run_linkedin_automated_pipeline(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
 
     is_admin = bool(getattr(current_user, "is_admin", False) or getattr(current_user, "role", "") == "admin")
-    has_sub = bool(getattr(current_user, "has_active_subscription", False))
+    has_sub = credit_service.has_active_subscription(current_user)
     inferred_role = profile_data["inferred_role"]
     search_query = inferred_role
     if payload.company_name and payload.company_name.strip():
@@ -464,7 +464,12 @@ def get_matched_jobs(
     Must be registered before GET /{application_id} so 'matched-jobs' is never parsed as a UUID.
     """
     profile = db.query(Profile).filter(Profile.user_id == current_user.id).first()
-    candidate_name = getattr(current_user, "full_name", None) or "Candidate"
+    profile_name = (
+        f"{getattr(profile, 'first_name', '') or ''} {getattr(profile, 'last_name', '') or ''}".strip()
+        if profile
+        else ""
+    )
+    candidate_name = profile_name or (current_user.email.split("@")[0] if current_user.email else "Candidate")
     target_title = (getattr(profile, "target_job_title", None) or "").strip()
     target_industry = (getattr(profile, "target_industry", None) or "").strip()
     candidate_headline = (
@@ -571,8 +576,9 @@ def generate_discovery_application(
     is_first_free = (current_user.free_unlocks_used or 0) == 0
     wallet_credits = current_user.vacancy_credits or 0
 
-    # Payment gate for post-free non-admin users without subscription or >= 10 wallet credits
-    if not is_admin and not has_sub and not is_first_free and wallet_credits < 10:
+    # Payment gate for post-free non-admin users without sufficient credits
+    required_vac = 20 if (payload.add_manager and (current_user.contact_credits or 0) < 1) else 10
+    if not is_admin and not has_sub and not is_first_free and wallet_credits < required_vac:
         gateway = PaymentGateway(db)
         provider = payload.provider or PaymentProvider.STRIPE
         if payload.add_manager:
@@ -589,6 +595,7 @@ def generate_discovery_application(
             credits=10,
             currency="AED",
             purchase_tier=tier_key,
+            add_manager=bool(payload.add_manager),
         )
         return DiscoveryGenerateResponse(
             application_id="",
@@ -722,13 +729,26 @@ def generate_discovery_application(
 
     # Apply unlock billing rules
     is_free_unlock = False
+    manager_addon_authorized = False
     if is_admin:
         is_free_unlock = True
         if payload.add_manager:
             application.has_manager_addon = True
+            manager_addon_authorized = True
     elif is_first_free:
         current_user.free_unlocks_used = 1
         is_free_unlock = True
+        if payload.add_manager:
+            if (current_user.contact_credits or 0) >= 1 and credit_service.deduct_contact_credits(
+                db=db, user=current_user, amount=1, reason="unlock_manager_addon", reference_id=str(application.id)
+            ):
+                application.has_manager_addon = True
+                manager_addon_authorized = True
+            elif not has_sub and (current_user.vacancy_credits or 0) >= 10 and credit_service.deduct_vacancy_credits(
+                db=db, user=current_user, amount=10, reason="unlock_manager_addon", reference_id=str(application.id)
+            ):
+                application.has_manager_addon = True
+                manager_addon_authorized = True
         record_activity_event(
             db,
             "first_pack_generated",
@@ -736,20 +756,42 @@ def generate_discovery_application(
             page_path="/dashboard",
         )
     elif not has_sub:
-        credit_service.deduct_vacancy_credits(
+        deducted_ok = credit_service.deduct_vacancy_credits(
             db=db,
             user=current_user,
             amount=10,
             reason="unlock_application_bundle",
             reference_id=str(application.id),
         )
+        if not deducted_ok:
+            raise HTTPException(
+                status_code=status.HTTP_402_PAYMENT_REQUIRED,
+                detail="Insufficient vacancy credits to unlock this application bundle.",
+            )
+        if payload.add_manager:
+            if (current_user.contact_credits or 0) >= 1 and credit_service.deduct_contact_credits(
+                db=db, user=current_user, amount=1, reason="unlock_manager_addon", reference_id=str(application.id)
+            ):
+                application.has_manager_addon = True
+                manager_addon_authorized = True
+            elif credit_service.deduct_vacancy_credits(
+                db=db, user=current_user, amount=10, reason="unlock_manager_addon", reference_id=str(application.id)
+            ):
+                application.has_manager_addon = True
+                manager_addon_authorized = True
+    elif payload.add_manager:
+        if (current_user.contact_credits or 0) >= 1 and credit_service.deduct_contact_credits(
+            db=db, user=current_user, amount=1, reason="unlock_manager_addon", reference_id=str(application.id)
+        ):
+            application.has_manager_addon = True
+            manager_addon_authorized = True
 
     line_manager_payload = None
     drafted_intro = None
     followup_intro = None
     candidate_display_name = f"{profile.first_name} {profile.last_name}".strip() or "Candidate"
 
-    if is_admin and payload.add_manager:
+    if payload.add_manager and (is_admin or manager_addon_authorized):
         network_bot = NetworkBot(db)
         line_manager_payload = network_bot.find_line_manager(
             company_name=payload.company_name,
@@ -1202,30 +1244,16 @@ def unlock_line_manager_endpoint(
             status_code=status.HTTP_404_NOT_FOUND, detail="Application not found."
         )
 
-    # 1. Micro-transaction deduction if not already unlocked
+    # 1. Micro-transaction deduction if not already unlocked (never bypassed by PRO_MONTHLY)
     has_deducted = False
-    deducted_wallet = "contact"
     if not application.has_unlocked_manager and not is_admin:
-        if (current_user.contact_credits or 0) >= 1:
-            success = credit_service.deduct_contact_credits(
-                db=db,
-                user=current_user,
-                amount=1,
-                reason="unlock_line_manager",
-                reference_id=str(application.id),
-            )
-            deducted_wallet = "contact"
-        elif (current_user.credits or 0) >= 1:
-            success = credit_service.deduct_vacancy_credits(
-                db=db,
-                user=current_user,
-                amount=1,
-                reason="unlock_line_manager",
-                reference_id=str(application.id),
-            )
-            deducted_wallet = "vacancy"
-        else:
-            success = False
+        success = credit_service.deduct_contact_credits(
+            db=db,
+            user=current_user,
+            amount=1,
+            reason="unlock_line_manager",
+            reference_id=str(application.id),
+        )
 
         if not success:
             raise HTTPException(
@@ -1262,22 +1290,13 @@ def unlock_line_manager_endpoint(
         db.commit()
 
         if has_deducted:
-            if deducted_wallet == "contact":
-                credit_service.grant_credits_package(
-                    db=db,
-                    user=current_user,
-                    contact_amount=1,
-                    reason="unlock_refund",
-                    reference_id=str(tx.id),
-                )
-            else:
-                credit_service.grant_credits_package(
-                    db=db,
-                    user=current_user,
-                    vacancy_amount=1,
-                    reason="unlock_refund",
-                    reference_id=str(tx.id),
-                )
+            credit_service.grant_credits_package(
+                db=db,
+                user=current_user,
+                contact_amount=1,
+                reason="unlock_refund",
+                reference_id=str(tx.id),
+            )
 
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -1497,7 +1516,10 @@ def unlock_application_bundle(
 
     # 2. Subsequent Unlocks: Check Wallet Credits (10 Credits = 10 AED)
     user_credits = current_user.vacancy_credits or 0
-    if user_credits >= 10:
+    has_sufficient_for_request = user_credits >= (
+        20 if (payload.add_manager and (current_user.contact_credits or 0) < 1) else 10
+    )
+    if has_sufficient_for_request:
         credit_service.deduct_vacancy_credits(
             db=db,
             user=current_user,
@@ -1519,7 +1541,7 @@ def unlock_application_bundle(
                     reference_id=str(application.id),
                 )
                 application.has_manager_addon = True
-            elif user_credits >= 20: # 10 for job + 10 for manager
+            elif user_credits >= 20:  # 10 for job + 10 for manager
                 credit_service.deduct_vacancy_credits(
                     db=db,
                     user=current_user,
@@ -1710,29 +1732,32 @@ def download_asset_pdf_endpoint(
             status_code=status.HTTP_404_NOT_FOUND, detail="Application not found."
         )
 
-    # Paywall: asset downloads require an unlocked application or a purchased CV-download entitlement
-    if not is_admin:
-        owner_profile = db.query(Profile).filter(Profile.user_id == application.user_id).first()
-        if (
-            not application.is_unlocked
-            and not bool(getattr(owner_profile, "cv_download_unlocked", False))
-        ):
-            raise HTTPException(
-                status_code=status.HTTP_402_PAYMENT_REQUIRED,
-                detail={
-                    "payment_required": True,
-                    "tier": "tier_cv_download_10",
-                    "message": "Unlock this application or purchase the CV download to export ATS documents.",
-                },
-            )
+    # Paywall: job-pack PDF downloads require an unlocked application
+    if not is_admin and not application.is_unlocked:
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            detail={
+                "payment_required": True,
+                "tier": "tier_single_unlock_10",
+                "message": "Unlock this application pack to export ATS documents.",
+            },
+        )
 
     asset_type_clean = asset_type.lower().strip()
-    target_asset = None
-    for a in application.assets:
-        a_type = a.asset_type.value if hasattr(a.asset_type, "value") else str(a.asset_type)
-        if a_type.lower() == asset_type_clean:
-            target_asset = a
-            break
+    matching_assets = [
+        a for a in application.assets
+        if (a.asset_type.value if hasattr(a.asset_type, "value") else str(a.asset_type)).lower() == asset_type_clean
+        and getattr(a, "is_current", True)
+        and a.content_text
+    ]
+    if not matching_assets:
+        matching_assets = [
+            a for a in application.assets
+            if (a.asset_type.value if hasattr(a.asset_type, "value") else str(a.asset_type)).lower() == asset_type_clean
+            and a.content_text
+        ]
+    matching_assets.sort(key=lambda a: int(getattr(a, "version", 1) or 1), reverse=True)
+    target_asset = matching_assets[0] if matching_assets else None
 
     if not target_asset or not target_asset.content_text:
         raise HTTPException(
@@ -1804,34 +1829,35 @@ def download_asset_docx_endpoint(
     if not application:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Application not found.")
 
-    # Paywall: asset downloads require an unlocked application or a purchased CV-download entitlement
-    if not is_admin:
-        owner_profile = db.query(Profile).filter(Profile.user_id == application.user_id).first()
-        if (
-            not application.is_unlocked
-            and not bool(getattr(owner_profile, "cv_download_unlocked", False))
-        ):
-            raise HTTPException(
-                status_code=status.HTTP_402_PAYMENT_REQUIRED,
-                detail={
-                    "payment_required": True,
-                    "tier": "tier_cv_download_10",
-                    "message": "Unlock this application or purchase the CV download to export ATS documents.",
-                },
-            )
+    # Paywall: job-pack DOCX downloads require an unlocked application
+    if not is_admin and not application.is_unlocked:
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            detail={
+                "payment_required": True,
+                "tier": "tier_single_unlock_10",
+                "message": "Unlock this application pack to export ATS documents.",
+            },
+        )
 
     asset_type_clean = asset_type.lower().strip()
     if asset_type_clean not in ("cv", "cover_letter"):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="DOCX supported for 'cv' and 'cover_letter'.")
 
-    target_asset = next(
-        (
+    matching_docx = [
+        a for a in application.assets
+        if (a.asset_type.value if hasattr(a.asset_type, "value") else str(a.asset_type)).lower() == asset_type_clean
+        and getattr(a, "is_current", True)
+        and a.content_text
+    ]
+    if not matching_docx:
+        matching_docx = [
             a for a in application.assets
             if (a.asset_type.value if hasattr(a.asset_type, "value") else str(a.asset_type)).lower() == asset_type_clean
             and a.content_text
-        ),
-        None,
-    )
+        ]
+    matching_docx.sort(key=lambda a: int(getattr(a, "version", 1) or 1), reverse=True)
+    target_asset = matching_docx[0] if matching_docx else None
     if not target_asset:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Asset '{asset_type}' not found.")
 
@@ -2136,21 +2162,23 @@ def email_application_package(
             logger.warning(f"Failed to auto-lookup line manager for email: {e}")
             mgr_info = {"name": "Hiring Manager", "title": f"Head of {job_title}"}
 
-    profile = db.query(Profile).filter(Profile.user_id == current_user.id).first()
+    owner_user = application.user or db.query(User).filter(User.id == application.user_id).first() or current_user
+    profile = db.query(Profile).filter(Profile.user_id == application.user_id).first()
     proxy_meta = (application.line_manager_info or {}).get("proxy_candidate") if isinstance(application.line_manager_info, dict) else {}
     if not isinstance(proxy_meta, dict):
         proxy_meta = {}
     candidate_name = (
         (proxy_meta.get("full_name") or "").strip()
-        or (f"{profile.first_name} {profile.last_name}".strip() if profile else current_user.email.split("@")[0])
+        or (f"{profile.first_name} {profile.last_name}".strip() if profile else owner_user.email.split("@")[0])
     )
-    recipient_addr = (proxy_meta.get("delivery_email") or current_user.email).strip()
+    recipient_addr = (proxy_meta.get("delivery_email") or owner_user.email).strip()
     photo_val = proxy_meta.get("photo_data") if proxy_meta.get("photo_data") is not None else (profile.photo_data if profile else None)
+    current_assets = [a for a in application.assets if getattr(a, "is_current", True)] or list(application.assets)
 
     EmailService.send_package_email(
         email=recipient_addr,
         application_id=str(application.id),
-        assets=application.assets,
+        assets=current_assets,
         job_info={
             "job_title": job_title,
             "company_name": company_name,
@@ -2166,9 +2194,9 @@ def email_application_package(
     try:
         from models import EmailDeliveryLog
         log_entry = EmailDeliveryLog(
-            user_id=current_user.id,
+            user_id=application.user_id,
             application_id=application.id,
-            recipient_email=current_user.email,
+            recipient_email=recipient_addr,
             status="sent",
             attempt_count=1,
         )
@@ -2179,7 +2207,7 @@ def email_application_package(
 
     return {
         "status": "success",
-        "message": f"Application package with attached PDFs dispatched to {current_user.email}",
+        "message": f"Application package with attached PDFs dispatched to {recipient_addr}",
         "application_id": str(application.id),
     }
 

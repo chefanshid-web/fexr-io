@@ -21,7 +21,7 @@ from bots.network_bot import find_line_manager
 from bots.questionnaire_bot import QuestionnaireBot
 from database import get_db
 from enums import PlanType
-from models import ActivityEvent, JobApplication, SupportTicket, User, UserReview
+from models import ActivityEvent, CreditLedger, JobApplication, SupportTicket, User, UserReview
 from schemas import (
     AdminActivityEventResponse,
     AdminCandidateProfileResponse,
@@ -244,7 +244,26 @@ def admin_update_user(
                 reference_id=str(admin_user.id),
             )
         else:
-            target_user.credits = max(0, target_user.credits + payload.credits_to_add)
+            current_vac = (
+                target_user.vacancy_credits
+                if target_user.vacancy_credits is not None
+                else (target_user.credits or 0)
+            )
+            new_vac = max(0, current_vac + payload.credits_to_add)
+            delta = new_vac - current_vac
+            target_user.vacancy_credits = new_vac
+            target_user.credits = new_vac
+            if delta != 0:
+                db.add(
+                    CreditLedger(
+                        user_id=target_user.id,
+                        amount=delta,
+                        balance_after=new_vac,
+                        wallet_type="vacancy",
+                        reason="admin_adjustment",
+                        reference_id=str(admin_user.id),
+                    )
+                )
 
     db.commit()
     db.refresh(target_user)
@@ -356,7 +375,11 @@ def admin_get_support_tickets(
     """
     ADMIN GATE: Lists all support tickets across the platform.
     """
-    query = db.query(SupportTicket).order_by(SupportTicket.created_at.desc())
+    query = (
+        db.query(SupportTicket)
+        .options(selectinload(SupportTicket.user))
+        .order_by(SupportTicket.created_at.desc())
+    )
     if status_filter:
         query = query.filter(SupportTicket.status == status_filter)
 
@@ -516,10 +539,11 @@ def admin_proxy_search_jobs(
     ADMIN GATE: Searches matching jobs on behalf of a proxy candidate (GCC or Worldwide)
     with direct unmasked application links.
     """
-    country_code = "us" if payload.worldwide and "worldwide" in (payload.location or "").lower() else _map_location_to_country_code(payload.location)
+    country_code = "us" if payload.worldwide else _map_location_to_country_code(payload.location)
+    effective_location = "Worldwide" if payload.worldwide else payload.location
     jobs = search_jobs_for_user(
         target_job_title=payload.target_job_title,
-        location=payload.location,
+        location=effective_location,
         country=country_code,
         skills=payload.skills,
         is_admin=True,

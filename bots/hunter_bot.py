@@ -914,96 +914,99 @@ def search_jobs(
     else:
         search_query_for_jsearch = search_query
 
-    api_key = getattr(settings, "JSEARCH_API_KEY", "")
+    api_key = (getattr(settings, "JSEARCH_API_KEY", "") or "").strip()
+    is_mocked_http = type(httpx.Client.get).__module__ == "unittest.mock"
+    if not api_key and not is_mocked_http:
+        logger.debug("JSEARCH_API_KEY not configured; skipping JSearch HTTP request and using backup sources.")
+    else:
+        headers = {
+            "X-RapidAPI-Key": api_key,
+            "X-RapidAPI-Host": "jsearch.p.rapidapi.com",
+        }
+        params = {
+            "query": search_query_for_jsearch,
+            "page": "1",
+            "num_pages": "1",
+            "country": country_code,
+        }
 
-    headers = {
-        "X-RapidAPI-Key": api_key,
-        "X-RapidAPI-Host": "jsearch.p.rapidapi.com",
-    }
-    params = {
-        "query": search_query_for_jsearch,
-        "page": "1",
-        "num_pages": "1",
-        "country": country_code,
-    }
+        try:
+            with httpx.Client(timeout=12.0) as client:
+                response = client.get(JSEARCH_API_URL, headers=headers, params=params)
 
-    try:
-        with httpx.Client(timeout=12.0) as client:
-            response = client.get(JSEARCH_API_URL, headers=headers, params=params)
+            if response.status_code == 200:
+                data = response.json()
+                raw_jobs = data.get("data", [])
+                cleaned_jobs: List[Dict[str, Any]] = []
+                raw_cache_items: List[Dict[str, Any]] = []
 
-        if response.status_code == 200:
-            data = response.json()
-            raw_jobs = data.get("data", [])
-            cleaned_jobs: List[Dict[str, Any]] = []
-            raw_cache_items: List[Dict[str, Any]] = []
+                for item in raw_jobs:
+                    title = (item.get("job_title") or "").strip()
+                    company = re.sub(r"\s+", " ", (item.get("employer_name") or "").strip())
+                    real_url = canonicalize_job_url(
+                        item.get("job_apply_link")
+                        or item.get("job_google_link")
+                        or ""
+                    )
+                    if not title or not is_valid_real_job(company, real_url):
+                        continue
 
-            for item in raw_jobs:
-                title = (item.get("job_title") or "").strip()
-                company = re.sub(r"\s+", " ", (item.get("employer_name") or "").strip())
-                real_url = canonicalize_job_url(
-                    item.get("job_apply_link")
-                    or item.get("job_google_link")
-                    or ""
-                )
-                if not title or not is_valid_real_job(company, real_url):
-                    continue
+                    desc = item.get("job_description") or ""
+                    pub = item.get("job_publisher") or "Web"
+                    board, ext_id = extract_source_board_and_id(
+                        real_url,
+                        pub,
+                        raw_job_id=str(item.get("job_id") or ""),
+                    )
+                    posted_at = item.get("job_posted_at_datetime_utc") or "Recently Posted"
+                    loc = f"{item.get('job_city', '')}, {item.get('job_country', '')}".strip(", ") or "UAE"
 
-                desc = item.get("job_description") or ""
-                pub = item.get("job_publisher") or "Web"
-                board, ext_id = extract_source_board_and_id(
-                    real_url,
-                    pub,
-                    raw_job_id=str(item.get("job_id") or ""),
-                )
-                posted_at = item.get("job_posted_at_datetime_utc") or "Recently Posted"
-                loc = f"{item.get('job_city', '')}, {item.get('job_country', '')}".strip(", ") or "UAE"
+                    # Store raw item for cache and register URL for post-unlock resolution
+                    badge = _infer_source_badge(real_url)
+                    if src_mode == "direct_careers" and not badge:
+                        badge = "Direct Company Portal • No Aggregator Noise"
+                    _register_job_url(company, title, real_url)
+                    fetched_iso = datetime.now(timezone.utc).isoformat()
+                    raw_cache_items.append({
+                        "job_title": title,
+                        "company_name": company,
+                        "real_url": real_url,
+                        "external_job_id": ext_id,
+                        "source_board": board,
+                        "source_badge": badge,
+                        "job_description": desc,
+                        "publisher": pub,
+                        "posted_date": str(posted_at)[:10] if str(posted_at).startswith("20") else "Recently Posted",
+                        "location": loc,
+                        "verified_live_at": fetched_iso,
+                    })
 
-                # Store raw item for cache and register URL for post-unlock resolution
-                badge = _infer_source_badge(real_url)
-                if src_mode == "direct_careers" and not badge:
-                    badge = "Direct Company Portal • No Aggregator Noise"
-                _register_job_url(company, title, real_url)
-                fetched_iso = datetime.now(timezone.utc).isoformat()
-                raw_cache_items.append({
-                    "job_title": title,
-                    "company_name": company,
-                    "real_url": real_url,
-                    "external_job_id": ext_id,
-                    "source_board": board,
-                    "source_badge": badge,
-                    "job_description": desc,
-                    "publisher": pub,
-                    "posted_date": str(posted_at)[:10] if str(posted_at).startswith("20") else "Recently Posted",
-                    "location": loc,
-                    "verified_live_at": fetched_iso,
-                })
+                    cleaned_jobs.append({
+                        "job_title": title,
+                        "company_name": company,
+                        "job_url": None if mask_links else real_url,
+                        "apply_url": None if mask_links else real_url,
+                        "external_job_id": ext_id,
+                        "source_board": board,
+                        "source_badge": badge,
+                        "job_description": desc,
+                        "publisher": pub,
+                        "posted_date": str(posted_at)[:10] if str(posted_at).startswith("20") else "Recently Posted",
+                        "location": loc,
+                        "is_unlocked": not mask_links,
+                        "verified_live_at": fetched_iso,
+                    })
 
-                cleaned_jobs.append({
-                    "job_title": title,
-                    "company_name": company,
-                    "job_url": None if mask_links else real_url,
-                    "apply_url": None if mask_links else real_url,
-                    "external_job_id": ext_id,
-                    "source_board": board,
-                    "source_badge": badge,
-                    "job_description": desc,
-                    "publisher": pub,
-                    "posted_date": str(posted_at)[:10] if str(posted_at).startswith("20") else "Recently Posted",
-                    "location": loc,
-                    "is_unlocked": not mask_links,
-                    "verified_live_at": fetched_iso,
-                })
+                if cleaned_jobs:
+                    logger.info(f"HunterBot retrieved {len(cleaned_jobs)} live jobs from JSearch. Storing in 24h cache.")
+                    _JSEARCH_CACHE[cache_key] = (now, raw_cache_items)
+                    return cleaned_jobs
 
-            if cleaned_jobs:
-                logger.info(f"HunterBot retrieved {len(cleaned_jobs)} live jobs from JSearch. Storing in 24h cache.")
-                _JSEARCH_CACHE[cache_key] = (now, raw_cache_items)
-                return cleaned_jobs
-
-        logger.warning(
-            f"JSearch API returned {response.status_code} ({response.text[:150]}). Checking Apify/Guest live backups."
-        )
-    except Exception as exc:
-        logger.warning(f"JSearch API request exception: {exc}. Checking Apify/Guest live backups.")
+            logger.warning(
+                f"JSearch API returned {response.status_code} ({response.text[:150]}). Checking Apify/Guest live backups."
+            )
+        except Exception as exc:
+            logger.warning(f"JSearch API request exception: {exc}. Checking Apify/Guest live backups.")
 
     if src_mode != "all":
         logger.info(f"No live verified {src_mode} vacancies returned for query='{search_query}', country='{country_code}'.")

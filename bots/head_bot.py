@@ -65,11 +65,12 @@ class HeadBot:
         try:
             from services.email_service import send_package_email, send_proxy_application_bundle
             profile = getattr(user, "profile", None)
-            default_name = (
-                f"{profile.first_name} {profile.last_name}".strip()
+            profile_name = (
+                f"{getattr(profile, 'first_name', '') or ''} {getattr(profile, 'last_name', '') or ''}".strip()
                 if profile
-                else (user.full_name or user.email.split("@")[0])
+                else ""
             )
+            default_name = profile_name or (user.email.split("@")[0] if user.email else "Candidate")
             is_proxy = bool(proxy_meta or candidate_name_override)
             candidate_name = (
                 (candidate_name_override or "").strip()
@@ -103,7 +104,7 @@ class HeadBot:
                     assets=list(assets.values()),
                     job_info=job_meta,
                     manager_info=lm_raw,
-                    has_unlocked_manager=bool(lm_raw and lm_raw.get("linkedin_url")),
+                    has_unlocked_manager=bool(application.has_unlocked_manager),
                     candidate_name=candidate_name,
                     photo_data=photo_data,
                 )

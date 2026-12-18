@@ -132,12 +132,14 @@ export default function SimulationChat({
         setIsListening(true);
       };
 
+      const baseline = currentTranscript.trim();
       recognition.onresult = (event: any) => {
-        let transcript = "";
+        let spoken = "";
         for (let i = 0; i < event.results.length; i++) {
-          transcript += event.results[i][0].transcript;
+          spoken += (i > 0 ? " " : "") + (event.results[i][0]?.transcript || "").trim();
         }
-        setCurrentTranscript(transcript);
+        const combined = [baseline, spoken.trim()].filter(Boolean).join(" ").trim();
+        setCurrentTranscript(combined);
       };
 
       recognition.onerror = (event: any) => {
@@ -210,6 +212,8 @@ export default function SimulationChat({
         },
       ]);
     } catch (err) {
+      setMessages((prev) => prev.slice(0, -1));
+      setCurrentTranscript(candidateAnswer);
       setErrorMsg(err instanceof Error ? err.message : "Failed to receive follow-up question.");
     } finally {
       setIsSubmitting(false);

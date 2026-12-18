@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 
 interface SamplePackModalProps {
@@ -17,6 +17,20 @@ export default function SamplePackModal({
   ctaLabel = "Check My CV Free",
 }: SamplePackModalProps) {
   const [activeTab, setActiveTab] = useState<"cv" | "cover_letter" | "prep">("cv");
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -47,7 +61,7 @@ export default function SamplePackModal({
           </button>
         </div>
 
-        <div className="px-6 pt-4 border-b border-gray-200 flex gap-2 overflow-x-auto">
+        <div role="tablist" aria-label="Sample pack sections" className="px-6 pt-4 border-b border-gray-200 flex gap-2 overflow-x-auto">
           {[
             { id: "cv" as const, label: "Before vs. After CV (PDF & DOCX)" },
             { id: "cover_letter" as const, label: "Photo-Header Cover Letter" },
@@ -56,6 +70,8 @@ export default function SamplePackModal({
             <button
               key={tab.id}
               type="button"
+              role="tab"
+              aria-selected={activeTab === tab.id}
               onClick={() => setActiveTab(tab.id)}
               className={`px-3.5 py-2 text-xs font-bold border-b-2 whitespace-nowrap cursor-pointer transition-colors ${
                 activeTab === tab.id

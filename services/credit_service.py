@@ -121,11 +121,14 @@ def deduct_contact_credits(
 
     # Fallback for legacy tests where user.credits was explicitly set to 1
     if (locked_user.credits or 0) >= amount:
-        locked_user.credits -= amount
+        new_legacy_balance = locked_user.credits - amount
+        locked_user.credits = new_legacy_balance
+        if locked_user.vacancy_credits is not None:
+            locked_user.vacancy_credits = max(0, locked_user.vacancy_credits - amount)
         ledger_entry = CreditLedger(
             user_id=locked_user.id,
             amount=-amount,
-            balance_after=locked_user.credits,
+            balance_after=new_legacy_balance,
             wallet_type="contact",
             reason=reason,
             reference_id=reference_id,

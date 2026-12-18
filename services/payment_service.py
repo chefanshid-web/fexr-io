@@ -199,17 +199,16 @@ class PaymentGateway:
         """Creates a payment session and returns checkout redirect URL."""
         idempotency_key = f"{provider.value}_{user.id}_{uuid.uuid4().hex[:12]}"
 
-        vacancy_credits_to_grant = credits
-        contact_credits_to_grant = 0
+        # Enforce server-authoritative pricing from PRICING_TIERS (never trust client price/credits).
+        if not purchase_tier or purchase_tier not in PRICING_TIERS:
+            raise ValueError(f"Invalid or unsupported purchase_tier: {purchase_tier!r}")
 
-        # Resolve tier details if provided
-        if purchase_tier and purchase_tier in PRICING_TIERS:
-            tier_meta = PRICING_TIERS[purchase_tier]
-            plan_type = tier_meta["plan_type"]
-            amount = tier_meta["amount"]
-            currency = tier_meta["currency"]
-            vacancy_credits_to_grant = tier_meta["vacancy_credits"]
-            contact_credits_to_grant = tier_meta["contact_credits"]
+        tier_meta = PRICING_TIERS[purchase_tier]
+        plan_type = tier_meta["plan_type"]
+        amount = tier_meta["amount"]
+        currency = tier_meta["currency"]
+        vacancy_credits_to_grant = tier_meta["vacancy_credits"]
+        contact_credits_to_grant = tier_meta["contact_credits"]
 
         # Gateway Fee Pass-Through for paid checkouts in AED: add 1.50 AED processing fee line item
         fee_to_charge = Decimal("0.00")
@@ -239,7 +238,7 @@ class PaymentGateway:
             provider=provider,
             amount=total_amount,
             currency=currency,
-            credits_granted=vacancy_credits_to_grant if vacancy_credits_to_grant > 0 else credits,
+            credits_granted=vacancy_credits_to_grant,
             purchase_tier=purchase_tier,
             vacancy_credits_granted=vacancy_credits_to_grant,
             contact_credits_granted=contact_credits_to_grant,
@@ -333,11 +332,12 @@ class PaymentGateway:
             self.db.commit()
             return session.url or f"{frontend_base}/dashboard"
         except Exception as exc:
-            if not (settings.STRIPE_SECRET_KEY or "").strip() or (settings.STRIPE_SECRET_KEY or "").startswith("sk_test_mock"):
-                logger.warning("Stripe mock/sandbox mode active (no live key configured); returning sandbox checkout URL.")
-            else:
-                logger.exception(f"Stripe session creation failed: {exc}")
-            # Mock fallback for development if live key is unconfigured
+            stripe_key = (settings.STRIPE_SECRET_KEY or "").strip()
+            if stripe_key and not stripe_key.startswith("sk_test_mock"):
+                logger.exception(f"Stripe session creation failed with live key: {exc}")
+                raise RuntimeError("Stripe checkout session creation failed.") from exc
+            logger.warning("Stripe mock/sandbox mode active (no live key configured); returning sandbox checkout URL.")
+            # Mock fallback for development when live key is unconfigured
             tx.provider_transaction_id = f"cs_mock_{uuid.uuid4().hex[:8]}"
             self.db.commit()
             return f"{frontend_base}/dashboard?mock_payment={tx.id}"
@@ -361,7 +361,9 @@ class PaymentGateway:
             "customer": {"email": user.email},
             "source": {"id": "src_all"},
             "redirect": {
-                "url": f"{frontend_base}/dashboard?payment=success&tx={tx.id}"
+                "url": self._checkout_return_url(
+                    frontend_base, pending_ctx, f"/dashboard?payment=success&tx={tx.id}"
+                )
             },
             "post": {
                 "url": f"{api_base}/api/v1/payments/webhook/tap"
@@ -375,6 +377,8 @@ class PaymentGateway:
             },
         }
 
+        tap_key = (settings.TAP_API_KEY or "").strip()
+        is_tap_live = bool(tap_key) and not tap_key.startswith("sk_test_mock")
         try:
             resp = requests.post(url, json=payload, headers=headers, timeout=10)
             if resp.status_code in (200, 201):
@@ -382,13 +386,15 @@ class PaymentGateway:
                 tx.provider_transaction_id = data.get("id")
                 self.db.commit()
                 return data.get("transaction", {}).get("url") or f"{frontend_base}/dashboard"
+            if is_tap_live:
+                raise RuntimeError(f"Tap API returned HTTP {resp.status_code}")
         except Exception as exc:
-            if not (settings.TAP_API_KEY or "").strip() or (settings.TAP_API_KEY or "").startswith("sk_test_mock"):
-                logger.warning("Tap mock/sandbox mode active (no live key configured); returning sandbox checkout URL.")
-            else:
-                logger.exception(f"Tap API request failed: {exc}")
+            if is_tap_live:
+                logger.exception(f"Tap API request failed with live key: {exc}")
+                raise RuntimeError("Tap checkout creation failed.") from exc
+            logger.warning("Tap mock/sandbox mode active (no live key configured); returning sandbox checkout URL.")
 
-        # Fallback redirect for testing
+        # Fallback redirect for unconfigured sandbox/dev
         tx.provider_transaction_id = f"chg_tap_mock_{uuid.uuid4().hex[:8]}"
         self.db.commit()
         return f"{frontend_base}/dashboard?mock_tap={tx.id}"
@@ -439,7 +445,9 @@ class PaymentGateway:
                     "include_manager": bool(pending_ctx.get("add_manager")),
                 },
                 "checkout": {
-                    "url": f"{frontend_base}/dashboard?payment=success&tx={tx.id}"
+                    "url": self._checkout_return_url(
+                        frontend_base, pending_ctx, f"/dashboard?payment=success&tx={tx.id}"
+                    )
                 },
             }
             try:
@@ -451,11 +459,13 @@ class PaymentGateway:
                         tx.provider_transaction_id = tx_data.get("id")
                         self.db.commit()
                         checkout_url = (tx_data.get("checkout") or {}).get("url")
-                        return checkout_url or f"{frontend_base}/dashboard?payment=success&tx={tx.id}"
-                else:
-                    logger.warning(f"Paddle transaction creation returned HTTP {resp.status_code}: {resp.text[:250]}")
+                        return checkout_url or self._checkout_return_url(
+                            frontend_base, pending_ctx, f"/dashboard?payment=success&tx={tx.id}"
+                        )
+                raise RuntimeError(f"Paddle transaction creation returned HTTP {resp.status_code}")
             except Exception as exc:
                 logger.exception(f"Paddle API request failed: {exc}")
+                raise RuntimeError("Paddle checkout creation failed.") from exc
 
         # Clean sandbox/mock fallback when live Paddle API key or price ID is unset
         tx.provider_transaction_id = f"txn_paddle_mock_{uuid.uuid4().hex[:8]}"
@@ -526,11 +536,13 @@ class PaymentGateway:
                             tx.provider_transaction_id = sess_id
                             self.db.commit()
                         checkout_url = tx_data.get("checkout_url") or tx_data.get("url")
-                        return checkout_url or f"{frontend_base}/dashboard?payment=success&tx={tx.id}"
-                else:
-                    logger.warning(f"Dodo checkout creation returned HTTP {resp.status_code}: {resp.text[:250]}")
+                        return checkout_url or self._checkout_return_url(
+                            frontend_base, pending_ctx, f"/dashboard?payment=success&tx={tx.id}"
+                        )
+                raise RuntimeError(f"Dodo checkout creation returned HTTP {resp.status_code}")
             except Exception as exc:
                 logger.exception(f"Dodo Payments API request failed: {exc}")
+                raise RuntimeError("Dodo checkout creation failed.") from exc
 
         # Clean sandbox/mock fallback when live Dodo API key or product ID is unset
         tx.provider_transaction_id = f"dodo_mock_{uuid.uuid4().hex[:8]}"
@@ -723,15 +735,11 @@ class PaymentGateway:
         return True
 
     def _verify_tap_signature(self, data: dict[str, Any], raw_body: bytes, headers: dict[str, Any]) -> bool:
-        """Verifies Tap webhook hashstring header via HMAC-SHA256 when non-mock TAP_WEBHOOK_SECRET is configured."""
+        """Verifies Tap webhook hashstring header via HMAC-SHA256. Never honors missing/mock secrets."""
         secret = (settings.TAP_WEBHOOK_SECRET or "").strip()
-        is_live = getattr(settings, "ENVIRONMENT", "development") != "development"
         if not secret or secret.startswith("mock_"):
-            # Mock/missing secrets must never be honored in a live deployment.
-            if is_live:
-                logger.error("Tap webhook rejected: TAP_WEBHOOK_SECRET is missing or mock in a live environment.")
-                return False
-            return True
+            logger.error("Tap webhook rejected: TAP_WEBHOOK_SECRET is missing or mock.")
+            return False
 
         lower_headers = {str(k).lower(): str(v) for k, v in (headers or {}).items()}
         sig = (lower_headers.get("hashstring") or lower_headers.get("x-tap-signature") or "").strip()
@@ -796,7 +804,7 @@ class PaymentGateway:
         fallback_tx_id: Optional[str] = None,
     ) -> bool:
         """Fulfills target application unlocks (+ 5-file HeadBot dispatch) or wallet credits idempotently."""
-        query = self.db.query(PaymentTransaction)
+        query = self.db.query(PaymentTransaction).with_for_update()
         tx = None
         if provider_tx_id:
             tx = query.filter(PaymentTransaction.provider_transaction_id == provider_tx_id).first()

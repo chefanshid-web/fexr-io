@@ -40,6 +40,9 @@ export default function AdminDashboardPage() {
   const [loadingActivity, setLoadingActivity] = useState(false);
   const [selectedCandidateProfile, setSelectedCandidateProfile] = useState<AdminCandidateProfile | null>(null);
   const [loadingCandidateId, setLoadingCandidateId] = useState<string | null>(null);
+  const [resolvingTicketId, setResolvingTicketId] = useState<string | null>(null);
+  const [addingCreditsUserId, setAddingCreditsUserId] = useState<string | null>(null);
+  const [downloadingProxyAsset, setDownloadingProxyAsset] = useState<string | null>(null);
 
   // Candidate Proxy Mode state
   const cvFileInputRef = useRef<HTMLInputElement>(null);
@@ -161,18 +164,23 @@ export default function AdminDashboardPage() {
         // Fetch live users and support tickets concurrently
         setLoadingUsers(true);
         setLoadingTickets(true);
+        setAdminError(null);
 
+        const loadFailures: string[] = [];
         const [userList, ticketList, reviewList, funnelData] = await Promise.all([
           api.adminGetUsers().catch((e) => {
             console.error("Failed to load admin users:", e);
+            loadFailures.push("users");
             return [] as AdminUserItem[];
           }),
           api.adminGetTickets().catch((e) => {
             console.error("Failed to load admin tickets:", e);
+            loadFailures.push("tickets");
             return [] as SupportTicket[];
           }),
           api.adminListReviews().catch((e) => {
             console.error("Failed to load admin reviews:", e);
+            loadFailures.push("reviews");
             return [] as UserReviewItem[];
           }),
           api.adminGetFunnelSummary(30).catch(() => null),
@@ -182,8 +190,12 @@ export default function AdminDashboardPage() {
         setTickets(ticketList);
         setAdminReviews(reviewList);
         if (funnelData) setFunnelSummary(funnelData);
+        if (loadFailures.length > 0) {
+          setAdminError(`Some admin data failed to load (${loadFailures.join(", ")}). Try refreshing.`);
+        }
       } catch (err) {
         console.warn("Could not load admin data:", err);
+        setAdminError(err instanceof Error ? err.message : "Could not load admin dashboard.");
       } finally {
         setLoadingUsers(false);
         setLoadingTickets(false);
@@ -194,6 +206,8 @@ export default function AdminDashboardPage() {
   }, [router]);
 
   const handleAddCredits = async (userId: string) => {
+    setAddingCreditsUserId(userId);
+    setAdminError(null);
     try {
       const updated = await api.adminUpdateUser(userId, { credits_to_add: 100 });
       setUsers((prev) =>
@@ -208,6 +222,7 @@ export default function AdminDashboardPage() {
           return u;
         })
       );
+      setAdminToast(`Added 100 credits to ${updated.email}.`);
 
       // Remove green flash after 1.5s
       setTimeout(() => {
@@ -217,6 +232,9 @@ export default function AdminDashboardPage() {
       }, 1500);
     } catch (err) {
       console.error("Failed to add credits via admin API:", err);
+      setAdminError(err instanceof Error ? err.message : "Failed to add credits to user.");
+    } finally {
+      setAddingCreditsUserId(null);
     }
   };
 
@@ -276,15 +294,46 @@ export default function AdminDashboardPage() {
   };
 
   const handleRefundAndResolve = async (ticketId: string) => {
+    setResolvingTicketId(ticketId);
+    setAdminError(null);
     try {
       await api.resolveSupportTicket(ticketId, {
         refund: true,
         admin_notes: "Admin God Mode instant refund & resolved.",
       });
       setResolvedTickets((prev) => ({ ...prev, [ticketId]: true }));
-    } catch {
-      // Optimistic update
-      setResolvedTickets((prev) => ({ ...prev, [ticketId]: true }));
+      setTickets((prev) =>
+        prev.map((t) => (t.id === ticketId ? { ...t, status: "resolved" } : t))
+      );
+      setAdminToast("Support ticket resolved and 1 credit refunded.");
+    } catch (err) {
+      setAdminError(
+        err instanceof Error ? err.message : "Failed to refund and resolve support ticket."
+      );
+    } finally {
+      setResolvingTicketId(null);
+    }
+  };
+
+  const handleProxyDownload = async (
+    applicationId: string,
+    assetType: "cv" | "cover_letter" | "prep_pack",
+    format: "pdf" | "docx",
+    filename: string
+  ) => {
+    const key = `${applicationId}-${assetType}-${format}`;
+    setDownloadingProxyAsset(key);
+    setProxyErrorMsg(null);
+    try {
+      if (format === "docx" && (assetType === "cv" || assetType === "cover_letter")) {
+        await api.downloadAssetDocx(applicationId, assetType, filename);
+      } else {
+        await api.downloadAssetPdf(applicationId, assetType, filename);
+      }
+    } catch (err) {
+      setProxyErrorMsg(err instanceof Error ? err.message : "Failed to download bundle file.");
+    } finally {
+      setDownloadingProxyAsset(null);
     }
   };
 
@@ -695,9 +744,11 @@ export default function AdminDashboardPage() {
 
               {/* Upload Row: CV PDF/DOCX + Optional Headshot */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div
+                <button
+                  type="button"
+                  disabled={parsingProxyCv}
                   onClick={() => cvFileInputRef.current?.click()}
-                  className="border-2 border-dashed border-blue-300 hover:border-blue-500 bg-blue-50/40 rounded-2xl p-5 text-center cursor-pointer transition-colors"
+                  className="border-2 border-dashed border-blue-300 hover:border-blue-500 bg-blue-50/40 rounded-2xl p-5 text-center cursor-pointer transition-colors disabled:opacity-60"
                 >
                   <input
                     ref={cvFileInputRef}
@@ -716,9 +767,10 @@ export default function AdminDashboardPage() {
                   <p className="text-[11px] text-gray-500 mt-1">
                     Auto-extracts Name, Email, Phone, LinkedIn, Skills, and Experience.
                   </p>
-                </div>
+                </button>
 
-                <div
+                <button
+                  type="button"
                   onClick={() => photoInputRef.current?.click()}
                   className="border-2 border-dashed border-gray-300 hover:border-gray-400 bg-gray-50 rounded-2xl p-5 text-center cursor-pointer transition-colors"
                 >
@@ -739,7 +791,7 @@ export default function AdminDashboardPage() {
                   <p className="text-[11px] text-gray-500 mt-1">
                     Never added to ATS CV. Included only in white-label STAR Cover Letter header.
                   </p>
-                </div>
+                </button>
               </div>
 
               {/* Editable Candidate Fields */}
@@ -844,8 +896,30 @@ export default function AdminDashboardPage() {
                   </select>
                 </div>
 
-                {deliveryMode === "custom" ? (
-                  <div className="md:col-span-3 space-y-1">
+                <div className="md:col-span-3 space-y-1">
+                  <label className="font-bold text-gray-700 block">Search Region</label>
+                  <select
+                    value={proxyWorldwide ? "worldwide" : proxyRegionLabel}
+                    onChange={(e) => {
+                      if (e.target.value === "worldwide") {
+                        setProxyWorldwide(true);
+                      } else {
+                        setProxyWorldwide(false);
+                        setProxyRegionLabel(e.target.value);
+                      }
+                    }}
+                    className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl outline-none"
+                  >
+                    <option value="United Arab Emirates">UAE / GCC (Abu Dhabi / Dubai)</option>
+                    <option value="Saudi Arabia">Saudi Arabia (KSA)</option>
+                    <option value="Qatar">Qatar (Doha)</option>
+                    <option value="United Kingdom">United Kingdom</option>
+                    <option value="worldwide">Worldwide</option>
+                  </select>
+                </div>
+
+                {deliveryMode === "custom" && (
+                  <div className="md:col-span-12 space-y-1">
                     <label className="font-bold text-gray-700 block">Custom Recipient Email</label>
                     <input
                       type="email"
@@ -854,28 +928,6 @@ export default function AdminDashboardPage() {
                       placeholder="recipient@gmail.com"
                       className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl outline-none"
                     />
-                  </div>
-                ) : (
-                  <div className="md:col-span-3 space-y-1">
-                    <label className="font-bold text-gray-700 block">Search Region</label>
-                    <select
-                      value={proxyWorldwide ? "worldwide" : proxyRegionLabel}
-                      onChange={(e) => {
-                        if (e.target.value === "worldwide") {
-                          setProxyWorldwide(true);
-                        } else {
-                          setProxyWorldwide(false);
-                          setProxyRegionLabel(e.target.value);
-                        }
-                      }}
-                      className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl outline-none"
-                    >
-                      <option value="United Arab Emirates">UAE / GCC (Abu Dhabi / Dubai)</option>
-                      <option value="Saudi Arabia">Saudi Arabia (KSA)</option>
-                      <option value="Qatar">Qatar (Doha)</option>
-                      <option value="United Kingdom">United Kingdom</option>
-                      <option value="worldwide">Worldwide</option>
-                    </select>
                   </div>
                 )}
 
@@ -1001,31 +1053,35 @@ export default function AdminDashboardPage() {
                             <div className="flex flex-wrap gap-2">
                               <button
                                 type="button"
-                                onClick={() => api.downloadAssetPdf(bundle.application_id, "cv", `${proxyForm.full_name.replace(/\s+/g, "_")}_CV.pdf`)}
-                                className="px-2.5 py-1 bg-white border border-emerald-300 rounded-lg font-bold text-emerald-800 cursor-pointer"
+                                disabled={downloadingProxyAsset === `${bundle.application_id}-cv-pdf`}
+                                onClick={() => void handleProxyDownload(bundle.application_id, "cv", "pdf", `${proxyForm.full_name.replace(/\s+/g, "_")}_CV.pdf`)}
+                                className="px-2.5 py-1 bg-white border border-emerald-300 rounded-lg font-bold text-emerald-800 cursor-pointer disabled:opacity-50"
                               >
-                                Download CV (PDF)
+                                {downloadingProxyAsset === `${bundle.application_id}-cv-pdf` ? "Downloading..." : "Download CV (PDF)"}
                               </button>
                               <button
                                 type="button"
-                                onClick={() => api.downloadAssetDocx(bundle.application_id, "cv", `${proxyForm.full_name.replace(/\s+/g, "_")}_CV.docx`)}
-                                className="px-2.5 py-1 bg-white border border-emerald-300 rounded-lg font-bold text-emerald-800 cursor-pointer"
+                                disabled={downloadingProxyAsset === `${bundle.application_id}-cv-docx`}
+                                onClick={() => void handleProxyDownload(bundle.application_id, "cv", "docx", `${proxyForm.full_name.replace(/\s+/g, "_")}_CV.docx`)}
+                                className="px-2.5 py-1 bg-white border border-emerald-300 rounded-lg font-bold text-emerald-800 cursor-pointer disabled:opacity-50"
                               >
-                                CV (DOCX)
+                                {downloadingProxyAsset === `${bundle.application_id}-cv-docx` ? "Downloading..." : "CV (DOCX)"}
                               </button>
                               <button
                                 type="button"
-                                onClick={() => api.downloadAssetPdf(bundle.application_id, "cover_letter", `${proxyForm.full_name.replace(/\s+/g, "_")}_Cover_Letter.pdf`)}
-                                className="px-2.5 py-1 bg-white border border-emerald-300 rounded-lg font-bold text-emerald-800 cursor-pointer"
+                                disabled={downloadingProxyAsset === `${bundle.application_id}-cover_letter-pdf`}
+                                onClick={() => void handleProxyDownload(bundle.application_id, "cover_letter", "pdf", `${proxyForm.full_name.replace(/\s+/g, "_")}_Cover_Letter.pdf`)}
+                                className="px-2.5 py-1 bg-white border border-emerald-300 rounded-lg font-bold text-emerald-800 cursor-pointer disabled:opacity-50"
                               >
-                                Cover Letter (PDF)
+                                {downloadingProxyAsset === `${bundle.application_id}-cover_letter-pdf` ? "Downloading..." : "Cover Letter (PDF)"}
                               </button>
                               <button
                                 type="button"
-                                onClick={() => api.downloadAssetPdf(bundle.application_id, "prep_pack", `${proxyForm.full_name.replace(/\s+/g, "_")}_Prep_Pack.pdf`)}
-                                className="px-2.5 py-1 bg-white border border-emerald-300 rounded-lg font-bold text-emerald-800 cursor-pointer"
+                                disabled={downloadingProxyAsset === `${bundle.application_id}-prep_pack-pdf`}
+                                onClick={() => void handleProxyDownload(bundle.application_id, "prep_pack", "pdf", `${proxyForm.full_name.replace(/\s+/g, "_")}_Prep_Pack.pdf`)}
+                                className="px-2.5 py-1 bg-white border border-emerald-300 rounded-lg font-bold text-emerald-800 cursor-pointer disabled:opacity-50"
                               >
-                                Prep Pack (PDF)
+                                {downloadingProxyAsset === `${bundle.application_id}-prep_pack-pdf` ? "Downloading..." : "Prep Pack (PDF)"}
                               </button>
                             </div>
                           </div>
@@ -1222,7 +1278,10 @@ export default function AdminDashboardPage() {
             <span className="text-xs text-gray-500">{filteredUsers.length} user accounts found</span>
           </div>
 
-          <div className={`overflow-x-auto transition-all duration-300 ${!godModeEnabled ? "filter blur-sm select-none pointer-events-none opacity-40" : ""}`}>
+          <div
+            aria-hidden={!godModeEnabled}
+            className={`overflow-x-auto transition-all duration-300 ${!godModeEnabled ? "filter blur-sm select-none pointer-events-none opacity-40" : ""}`}
+          >
             <table className="w-full text-left text-xs text-gray-700">
               <thead className="bg-gray-50/80 text-[11px] uppercase tracking-wider text-gray-500 border-b border-gray-100">
                 <tr>
@@ -1266,7 +1325,8 @@ export default function AdminDashboardPage() {
                       <td className="py-3.5 px-5 text-right space-x-2">
                         <button
                           type="button"
-                          disabled={loadingCandidateId === u.id}
+                          disabled={!godModeEnabled || loadingCandidateId === u.id}
+                          tabIndex={godModeEnabled ? undefined : -1}
                           onClick={() => void handleOpenCandidateProfile(u.id)}
                           className="px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-50 text-indigo-800 border border-indigo-200 rounded-lg text-xs font-bold cursor-pointer"
                         >
@@ -1274,24 +1334,33 @@ export default function AdminDashboardPage() {
                         </button>
                         {(!rowIsSuper || isSuperAdmin) && (
                           <button
+                            type="button"
+                            disabled={!godModeEnabled || addingCreditsUserId === u.id}
+                            tabIndex={godModeEnabled ? undefined : -1}
                             onClick={() => handleAddCredits(u.id)}
-                            className="px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-lg text-xs font-bold hover:scale-105 active:scale-95 transition-all cursor-pointer"
+                            className="px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-50 text-emerald-800 border border-emerald-200 rounded-lg text-xs font-bold hover:scale-105 active:scale-95 transition-all cursor-pointer"
                           >
-                            +100 Credits
+                            {addingCreditsUserId === u.id ? "Adding..." : "+100 Credits"}
                           </button>
                         )}
                         {isSuperAdmin && !u.is_admin && (
                           <button
+                            type="button"
+                            disabled={!godModeEnabled}
+                            tabIndex={godModeEnabled ? undefined : -1}
                             onClick={() => handlePromoteAdmin(u.id)}
-                            className="px-2.5 py-1.5 bg-purple-50 hover:bg-purple-100 text-purple-800 border border-purple-200 rounded-lg text-xs font-bold hover:scale-105 active:scale-95 transition-all cursor-pointer"
+                            className="px-2.5 py-1.5 bg-purple-50 hover:bg-purple-100 disabled:opacity-50 text-purple-800 border border-purple-200 rounded-lg text-xs font-bold hover:scale-105 active:scale-95 transition-all cursor-pointer"
                           >
                             Promote to Admin
                           </button>
                         )}
                         {isSuperAdmin && u.is_admin && !rowIsSuper && (
                           <button
+                            type="button"
+                            disabled={!godModeEnabled}
+                            tabIndex={godModeEnabled ? undefined : -1}
                             onClick={() => handleRemoveAdmin(u.id, u.email)}
-                            className="px-2.5 py-1.5 bg-red-50 hover:bg-red-100 text-red-800 border border-red-200 rounded-lg text-xs font-bold hover:scale-105 active:scale-95 transition-all cursor-pointer"
+                            className="px-2.5 py-1.5 bg-red-50 hover:bg-red-100 disabled:opacity-50 text-red-800 border border-red-200 rounded-lg text-xs font-bold hover:scale-105 active:scale-95 transition-all cursor-pointer"
                           >
                             Remove Admin
                           </button>
@@ -1356,10 +1425,12 @@ export default function AdminDashboardPage() {
                         </span>
                       ) : (
                         <button
+                          type="button"
+                          disabled={resolvingTicketId === t.id}
                           onClick={() => handleRefundAndResolve(t.id)}
-                          className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-sm hover:scale-105 active:scale-95 transition-all flex items-center gap-1.5 cursor-pointer"
+                          className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-sm hover:scale-105 active:scale-95 transition-all flex items-center gap-1.5 cursor-pointer"
                         >
-                          <span>✓</span> Refund & Resolve (1 Credit)
+                          <span>✓</span> {resolvingTicketId === t.id ? "Resolving..." : "Refund & Resolve (1 Credit)"}
                         </button>
                       )}
                     </div>

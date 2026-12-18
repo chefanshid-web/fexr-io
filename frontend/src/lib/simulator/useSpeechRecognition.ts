@@ -92,6 +92,7 @@ export function useSpeechRecognition({ language, onTranscriptChange }: Recogniti
     clearRestartTimer();
     if (recognitionRef.current) {
       try {
+        recognitionRef.current.onresult = null;
         recognitionRef.current.stop();
       } catch {
         // ignore
@@ -139,6 +140,7 @@ export function useSpeechRecognition({ language, onTranscriptChange }: Recogniti
       };
 
       recognition.onresult = (event: any) => {
+        if (!shouldRunRef.current) return;
         restartCountRef.current = 0;
         let interim = "";
         for (let i = event.resultIndex; i < event.results.length; i += 1) {

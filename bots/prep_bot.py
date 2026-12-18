@@ -264,9 +264,10 @@ class PrepBot:
         cached_brief = self._get_cached_company_brief(job.company_name, country_code=country_code)
         self.last_brief_cached = bool(cached_brief)
 
-        # Pre-load ORM scalars cleanly before spawning worker threads
+        # Pre-load ORM scalars (including user.email) cleanly before spawning worker threads
         visa_status = getattr(profile, "visa_status", None) or "transferable_residence"
         notice_days = getattr(profile, "notice_period_days", None)
+        user_email = getattr(getattr(profile, "user", None), "email", "") or ""
         _ = (
             profile.first_name,
             profile.last_name,
@@ -289,6 +290,7 @@ class PrepBot:
                 jd_keywords=keywords,
                 language=doc_lang,
                 cv_header_meta=cv_header_meta,
+                user_email=user_email,
             ),
             "cover_letter": lambda: self._generate_cover_letter(
                 profile,
@@ -397,6 +399,7 @@ class PrepBot:
         jd_keywords: Optional[list[str]] = None,
         language: str = "en",
         cv_header_meta: Optional[dict[str, str]] = None,
+        user_email: Optional[str] = None,
     ) -> str:
         """Generates strictly white-label ATS-optimized CV in English, Arabic, or stacked Bilingual format."""
         doc_lang = normalize_document_language(language)
@@ -406,12 +409,16 @@ class PrepBot:
         transferable = getattr(profile, "transferable_skills", None) or []
         keywords = jd_keywords or matched_skills or []
         candidate_name = self._clean_candidate_name(profile)
-        user_email = getattr(getattr(profile, "user", None), "email", "") or ""
+        resolved_email = (
+            user_email
+            if user_email is not None
+            else (getattr(getattr(profile, "user", None), "email", "") or "")
+        )
         contact_parts = [
             p for p in [
                 profile.current_location or "Dubai, UAE",
                 profile.phone or "",
-                user_email,
+                resolved_email,
                 getattr(profile, "linkedin_url", "") or "",
             ] if p and str(p).strip()
         ]

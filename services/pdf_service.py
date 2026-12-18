@@ -587,7 +587,7 @@ def generate_prep_pack_pdf(
             for idx, item in enumerate(star_list, 1):
                 card_flowables = []
                 q = item.get("question", f"Scenario Question {idx}")
-                card_flowables.append(Paragraph(f"<b>Q{idx}: {q}</b>", styles["CardQuestion"]))
+                card_flowables.append(Paragraph(f"<b>Q{idx}: {_sanitize_markdown_text(str(q))}</b>", styles["CardQuestion"]))
 
                 s = item.get("situation", "")
                 t = item.get("task", "")
@@ -625,7 +625,7 @@ def generate_prep_pack_pdf(
                     q = item.get("question", f"Assessment Question {idx}")
                     ideal = item.get("ideal_answer", item.get("answer", ""))
                     notes = item.get("evaluation_focus", item.get("notes", ""))
-                    card_flowables.append(Paragraph(f"<b>Assessment Q{idx}: {q}</b>", styles["CardQuestion"]))
+                    card_flowables.append(Paragraph(f"<b>Assessment Q{idx}: {_sanitize_markdown_text(str(q))}</b>", styles["CardQuestion"]))
                     if ideal:
                         card_flowables.append(Paragraph(f"<b>Recommended Approach:</b> {_sanitize_markdown_text(ideal)}", styles["BodyATS"]))
                     if notes:

@@ -67,7 +67,9 @@ export default function RecruiterOnboardingPage() {
           router.replace("/login?expired=true");
           return;
         }
-        // A missing profile is not an error here.
+        if (!msg.toLowerCase().includes("not found")) {
+          setError(msg || "Could not load your existing company profile.");
+        }
       } finally {
         setLoading(false);
       }
@@ -88,8 +90,15 @@ export default function RecruiterOnboardingPage() {
     setSaving(true);
     try {
       await api.onboardRecruiter({
-        ...form,
         company_name: form.company_name.trim(),
+        company_website: form.company_website?.trim() || null,
+        industry: form.industry?.trim() || null,
+        company_size: form.company_size?.trim() || null,
+        location: form.location?.trim() || null,
+        about: form.about?.trim() || null,
+        logo_url: form.logo_url?.trim() || null,
+        contact_email: form.contact_email?.trim() || null,
+        contact_phone: form.contact_phone?.trim() || null,
       });
       router.push("/recruiter");
     } catch (err) {

@@ -29,6 +29,8 @@ from typing import Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from api.deps import get_current_recruiter, get_current_user
@@ -361,7 +363,21 @@ def _add_candidate_to_job(
         applied_at=datetime.now(timezone.utc),
     )
     db.add(link)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        existing_race = (
+            db.query(RecruiterCandidate)
+            .filter(
+                RecruiterCandidate.job_id == job.id,
+                RecruiterCandidate.candidate_user_id == candidate_user.id,
+            )
+            .first()
+        )
+        if existing_race:
+            return existing_race
+        raise
     db.refresh(link)
     return link
 
@@ -381,7 +397,7 @@ def invite_candidate(
     job = _load_owned_job(db, job_id, current_user)
 
     candidate_user = (
-        db.query(User).filter(User.email == payload.email.strip().lower()).first()
+        db.query(User).filter(func.lower(User.email) == payload.email.strip().lower()).first()
     )
     if not candidate_user:
         raise HTTPException(

@@ -12,10 +12,13 @@ import {
   EDITORIAL_EASE,
   STAGGER_CONTAINER,
   STAGGER_ITEM,
-  SmoothScrollController,
   TACTILE_SPRING,
-  gsap,
 } from "@/components/motion/MotionSystem";
+import {
+  SmoothScrollController,
+  ScrollTrigger,
+  gsap,
+} from "@/components/motion/SmoothScroll";
 import { api, InstantMatchItem, InstantMatchResponse, PublicReviewsResponse } from "@/lib/api";
 
 const ROLE_PRESETS = [
@@ -109,10 +112,12 @@ export default function InstantMatchPage() {
   const [results, setResults] = useState<InstantMatchResponse | null>(null);
   const [comparisonTab, setComparisonTab] = useState<"flexir" | "generic">("flexir");
   const [referralCode, setReferralCode] = useState<string | null>(null);
+  const [isAuthed, setIsAuthed] = useState(false);
   const [showSamplePack, setShowSamplePack] = useState(false);
   const [publicReviews, setPublicReviews] = useState<PublicReviewsResponse | null>(null);
 
   useEffect(() => {
+    setIsAuthed(api.isAuthenticated());
     if (typeof window !== "undefined") {
       const params = new URLSearchParams(window.location.search);
       const ref = (params.get("ref") || "").trim().toUpperCase();
@@ -127,6 +132,11 @@ export default function InstantMatchPage() {
     api.getPublicReviews(6).then((data) => setPublicReviews(data)).catch(() => null);
   }, []);
 
+  useEffect(() => {
+    const id = requestAnimationFrame(() => ScrollTrigger.refresh());
+    return () => cancelAnimationFrame(id);
+  }, [results, publicReviews]);
+
   useGSAP(
     () => {
       if (typeof window === "undefined") return;
@@ -135,22 +145,17 @@ export default function InstantMatchPage() {
 
       const sections = gsap.utils.toArray<HTMLElement>("[data-editorial-reveal]");
       sections.forEach((el) => {
-        gsap.fromTo(
-          el,
-          { y: 18, opacity: 0 },
-          {
-            y: 0,
-            opacity: 1,
-            duration: 0.45,
-            ease: "power3.out",
-            clearProps: "transform",
-            scrollTrigger: {
-              trigger: el,
-              start: "top 86%",
-              once: true,
-            },
-          }
-        );
+        gsap.from(el, {
+          y: 14,
+          duration: 0.4,
+          ease: "power3.out",
+          clearProps: "transform",
+          scrollTrigger: {
+            trigger: el,
+            start: "top 88%",
+            once: true,
+          },
+        });
       });
     },
     { scope: rootRef }
@@ -288,7 +293,7 @@ export default function InstantMatchPage() {
             </Link>
             <Link
               href={
-                api.isAuthenticated()
+                isAuthed
                   ? "/dashboard"
                   : referralCode
                     ? `/login?ref=${encodeURIComponent(referralCode)}`
@@ -296,7 +301,7 @@ export default function InstantMatchPage() {
               }
               className="brass-cta"
             >
-              {api.isAuthenticated() ? "Open Workspace" : "Sign In"}
+              {isAuthed ? "Open Workspace" : "Sign In"}
             </Link>
           </div>
         </div>
@@ -474,7 +479,11 @@ export default function InstantMatchPage() {
 
           <div className="ledger-panel rounded-panel p-5 sm:p-7 lg:col-span-8">
             {/* Tactile Segmented Switch */}
-            <div className="relative grid grid-cols-2 rounded-control border hairline bg-[var(--surface-recessed)] p-1">
+            <div
+              role="tablist"
+              aria-label="Match scan mode"
+              className="relative grid grid-cols-2 rounded-control border hairline bg-[var(--surface-recessed)] p-1"
+            >
               {(
                 [
                   { id: "linkedin", label: "LinkedIn / Drop Resume" },
@@ -486,6 +495,8 @@ export default function InstantMatchPage() {
                   <button
                     key={tab.id}
                     type="button"
+                    role="tab"
+                    aria-selected={active}
                     onClick={() => {
                       setMode(tab.id);
                       setError("");
@@ -528,7 +539,7 @@ export default function InstantMatchPage() {
             {mode === "linkedin" ? (
               <form onSubmit={runLinkedInMatch} className="mt-6 space-y-5">
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-semibold text-[var(--ink-primary)]">
+                  <label htmlFor="match-linkedin-url" className="block text-xs font-semibold text-[var(--ink-primary)]">
                     Public LinkedIn profile link
                   </label>
                   <div className="flex flex-col gap-2.5 sm:flex-row">
@@ -537,6 +548,8 @@ export default function InstantMatchPage() {
                         <LinkIcon />
                       </span>
                       <input
+                        id="match-linkedin-url"
+                        name="linkedin_url"
                         type="text"
                         value={linkedinInput}
                         onChange={(e) => setLinkedinInput(e.target.value)}
@@ -559,10 +572,12 @@ export default function InstantMatchPage() {
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
-                    <label className="mb-1 block text-xs font-medium text-[var(--ink-muted)]">
+                    <label htmlFor="match-linkedin-role" className="mb-1 block text-xs font-medium text-[var(--ink-muted)]">
                       Target Role (optional — auto-detected)
                     </label>
                     <input
+                      id="match-linkedin-role"
+                      name="target_role"
                       type="text"
                       value={linkedInRoleOverride}
                       onChange={(e) => setLinkedInRoleOverride(e.target.value)}
@@ -571,10 +586,12 @@ export default function InstantMatchPage() {
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-medium text-[var(--ink-muted)]">
+                    <label htmlFor="match-linkedin-country" className="mb-1 block text-xs font-medium text-[var(--ink-muted)]">
                       Target Market
                     </label>
                     <select
+                      id="match-linkedin-country"
+                      name="country"
                       value={country}
                       onChange={(e) => setCountry(e.target.value)}
                       className="ledger-input"
@@ -600,6 +617,9 @@ export default function InstantMatchPage() {
                       Upload PDF / DOCX
                     </button>
                     <input
+                      id="match-resume-upload"
+                      name="resume_file"
+                      aria-label="Upload PDF or DOCX resume"
                       ref={fileInputRef}
                       type="file"
                       accept=".pdf,.doc,.docx,.txt"
@@ -620,7 +640,7 @@ export default function InstantMatchPage() {
             ) : (
               <form onSubmit={runQuizMatch} className="mt-6 space-y-5">
                 <div>
-                  <label className="mb-2 block text-xs font-semibold text-[var(--ink-primary)]">
+                  <label htmlFor="match-quiz-role" className="mb-2 block text-xs font-semibold text-[var(--ink-primary)]">
                     1. Target role
                   </label>
                   <div className="mb-3 flex flex-wrap gap-1.5">
@@ -643,6 +663,8 @@ export default function InstantMatchPage() {
                     })}
                   </div>
                   <input
+                    id="match-quiz-role"
+                    name="quiz_target_role"
                     type="text"
                     value={targetRole}
                     onChange={(e) => setTargetRole(e.target.value)}
@@ -653,10 +675,12 @@ export default function InstantMatchPage() {
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <div>
-                    <label className="mb-1 block text-xs font-medium text-[var(--ink-muted)]">
+                    <label htmlFor="match-quiz-exp" className="mb-1 block text-xs font-medium text-[var(--ink-muted)]">
                       2. Experience
                     </label>
                     <select
+                      id="match-quiz-exp"
+                      name="experience_level"
                       value={experienceLevel}
                       onChange={(e) => setExperienceLevel(e.target.value)}
                       className="ledger-input"
@@ -669,10 +693,12 @@ export default function InstantMatchPage() {
                     </select>
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-medium text-[var(--ink-muted)]">
+                    <label htmlFor="match-quiz-workmode" className="mb-1 block text-xs font-medium text-[var(--ink-muted)]">
                       3. Work setup
                     </label>
                     <select
+                      id="match-quiz-workmode"
+                      name="work_mode"
                       value={workMode}
                       onChange={(e) => setWorkMode(e.target.value)}
                       className="ledger-input"
@@ -685,10 +711,12 @@ export default function InstantMatchPage() {
                     </select>
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-medium text-[var(--ink-muted)]">
+                    <label htmlFor="match-quiz-country" className="mb-1 block text-xs font-medium text-[var(--ink-muted)]">
                       4. Target market
                     </label>
                     <select
+                      id="match-quiz-country"
+                      name="quiz_country"
                       value={country}
                       onChange={(e) => setCountry(e.target.value)}
                       className="ledger-input"
@@ -703,10 +731,12 @@ export default function InstantMatchPage() {
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-[var(--ink-muted)]">
+                  <label htmlFor="match-quiz-skills" className="mb-1 block text-xs font-medium text-[var(--ink-muted)]">
                     Key skills (optional)
                   </label>
                   <input
+                    id="match-quiz-skills"
+                    name="skills"
                     type="text"
                     value={skillsInput}
                     onChange={(e) => setSkillsInput(e.target.value)}
@@ -724,7 +754,7 @@ export default function InstantMatchPage() {
             {loading && (
               <div className="mt-5 space-y-2.5 border-t hairline pt-4">
                 <div className="h-1 w-full overflow-hidden rounded-full bg-[var(--surface-recessed)]">
-                  <div className="h-full w-1/3 animate-ticker-marquee rounded-full bg-[var(--accent-brass)]" />
+                  <div className="h-full w-1/3 animate-loading-sweep rounded-full bg-[var(--accent-brass)]" />
                 </div>
                 <div className="flex items-center gap-2.5 font-mono text-xs text-[var(--accent-brass)]">
                   <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-[var(--accent-brass)] border-t-transparent" />
@@ -888,7 +918,7 @@ export default function InstantMatchPage() {
               by you, paired with a Day-3 same-thread follow-up.
             </p>
 
-            <div className="inline-flex rounded-control border hairline bg-[var(--surface-recessed)] p-1">
+            <div role="tablist" aria-label="Outreach comparison" className="inline-flex rounded-control border hairline bg-[var(--surface-recessed)] p-1">
               {(
                 [
                   { id: "flexir", label: "FLEXIR.AI Note" },
@@ -900,6 +930,8 @@ export default function InstantMatchPage() {
                   <button
                     key={tab.id}
                     type="button"
+                    role="tab"
+                    aria-selected={active}
                     onClick={() => setComparisonTab(tab.id)}
                     className={`relative z-10 rounded-[7px] px-3.5 py-1.5 text-xs font-bold transition-colors duration-150 ${
                       active

@@ -284,8 +284,11 @@ def fetch_linkedin_profile_by_id(
                 .first()
             )
             if db_profile:
-                user_row = db.query(User).filter(User.id == db_profile.user_id).first()
-                full_name = (getattr(user_row, "full_name", None) or "").strip() or None
+                profile_name = f"{getattr(db_profile, 'first_name', '') or ''} {getattr(db_profile, 'last_name', '') or ''}".strip()
+                if not profile_name:
+                    user_row = db.query(User).filter(User.id == db_profile.user_id).first()
+                    profile_name = user_row.email.split("@")[0] if user_row and user_row.email else ""
+                full_name = profile_name or None
                 skills = [str(s) for s in (db_profile.skills or []) if s][:8]
                 role = (db_profile.target_job_title or db_profile.target_industry or "").strip()
                 if role or skills:

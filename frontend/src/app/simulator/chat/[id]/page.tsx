@@ -32,6 +32,16 @@ export default function VoiceInterviewRoomPage() {
   const pathname = usePathname();
   const routeId = (params?.id as string) || "";
 
+  const testMicTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearTestMicTimer = useCallback(() => {
+    if (testMicTimerRef.current) {
+      clearTimeout(testMicTimerRef.current);
+      testMicTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => clearTestMicTimer, [clearTestMicTimer]);
+
   const [session, setSession] = useState<SimulatorSessionResponse | null>(null);
   const [evaluations, setEvaluations] = useState<SimulatorEvaluationItem[]>([]);
   const [activeQuestion, setActiveQuestion] = useState<SimulatorQuestionItem | null>(null);
@@ -86,6 +96,7 @@ export default function VoiceInterviewRoomPage() {
     async function loadRoom() {
       setLoading(true);
       setLoadError("");
+      let redirectedToResults = false;
 
       try {
         let loaded: SimulatorSessionResponse;
@@ -107,6 +118,12 @@ export default function VoiceInterviewRoomPage() {
         if (cancelled) return;
 
         if (loaded.status === "completed") {
+          try {
+            localStorage.removeItem("flexir_last_interview");
+          } catch {
+            // ignore storage failures
+          }
+          redirectedToResults = true;
           router.replace(`/simulator/results/${loaded.session_id}`);
           return;
         }
@@ -137,7 +154,9 @@ export default function VoiceInterviewRoomPage() {
           setLoadError(message);
         }
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!cancelled && !redirectedToResults) {
+          setLoading(false);
+        }
       }
     }
 
@@ -273,9 +292,10 @@ export default function VoiceInterviewRoomPage() {
   }, [audio, recognition, speech]);
 
   const toggleMic = useCallback(() => {
+    if (submitting || !recognition.supported) return;
     if (recognition.listening) stopMic();
     else startMic();
-  }, [recognition.listening, startMic, stopMic]);
+  }, [recognition.listening, recognition.supported, startMic, stopMic, submitting]);
 
   const advanceTo = useCallback(
     (question: SimulatorQuestionItem, number: number) => {
@@ -314,6 +334,11 @@ export default function VoiceInterviewRoomPage() {
       setRecordingSeconds(0);
 
       if (response.is_completed) {
+        try {
+          localStorage.removeItem("flexir_last_interview");
+        } catch {
+          // ignore
+        }
         setLastEvaluation(response.evaluation);
         setPendingNext({
           question: null,
@@ -369,12 +394,14 @@ export default function VoiceInterviewRoomPage() {
   }, [advanceTo, pendingNext, router, session]);
 
   const beginInterview = useCallback(() => {
+    clearTestMicTimer();
     audio.stop();
     setStarted(true);
     if (activeQuestion) speech.speak(activeQuestion.question);
-  }, [activeQuestion, audio, speech]);
+  }, [activeQuestion, audio, clearTestMicTimer, speech]);
 
   const testMicrophone = useCallback(async () => {
+    clearTestMicTimer();
     setMicTesting(true);
     setMicError("");
     const ok = await audio.start();
@@ -386,8 +413,11 @@ export default function VoiceInterviewRoomPage() {
       return;
     }
     // Do not leave the microphone open while the candidate reads the intro.
-    setTimeout(() => audio.stop(), 6000);
-  }, [audio]);
+    testMicTimerRef.current = setTimeout(() => {
+      testMicTimerRef.current = null;
+      audio.stop();
+    }, 6000);
+  }, [audio, clearTestMicTimer]);
 
   const changeLanguage = useCallback(
     (next: RoomLanguage) => {

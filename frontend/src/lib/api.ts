@@ -452,8 +452,9 @@ export interface CheckoutResponse {
 export interface AdminUserItem {
   id: string;
   email: string;
-  full_name?: string;
   credits: number;
+  vacancy_credits?: number;
+  contact_credits?: number;
   is_admin: boolean;
   is_super_admin?: boolean;
   role?: string;
@@ -615,6 +616,7 @@ export interface AdminProxySearchRequest {
   target_job_title: string;
   location?: string;
   worldwide?: boolean;
+  skills?: string[];
   limit?: number;
 }
 
@@ -950,6 +952,80 @@ class ApiClient {
     return this.refreshPromise;
   }
 
+  private async extractErrorMessage(response: Response, fallback: string): Promise<string> {
+    const errorData = await response.json().catch(() => ({}));
+    if (typeof errorData.detail === "string" && errorData.detail.trim()) {
+      return errorData.detail;
+    }
+    if (Array.isArray(errorData.detail)) {
+      const joined = errorData.detail
+        .map((item: any) => {
+          if (typeof item === "string") return item;
+          const field = Array.isArray(item.loc) ? item.loc.slice(1).join(".") : "";
+          const message = item.msg || item.message || JSON.stringify(item);
+          return field ? `${field}: ${message}` : message;
+        })
+        .join(" | ");
+      if (joined) return joined;
+    }
+    if (errorData.detail && typeof errorData.detail === "object") {
+      return (
+        errorData.detail.msg ||
+        errorData.detail.message ||
+        JSON.stringify(errorData.detail)
+      );
+    }
+    return errorData.message || fallback || `API Error (${response.status}): ${response.statusText}`;
+  }
+
+  private async fetchWithAuthRetry(
+    targetUrl: string,
+    options: RequestInit = {},
+    monitorColdStart: boolean = false
+  ): Promise<Response> {
+    const headers: Record<string, string> = {
+      ...(options.headers as Record<string, string>),
+    };
+    const token = this.getToken();
+    if (token) {
+      headers["Authorization"] = `Bearer ${token}`;
+    }
+
+    const doFetch = (reqHeaders: Record<string, string>) =>
+      monitorColdStart
+        ? this.fetchWithColdStartMonitor(targetUrl, { ...options, headers: reqHeaders })
+        : fetch(targetUrl, { ...options, headers: reqHeaders });
+
+    let response = await doFetch(headers);
+    if (response.status === 401) {
+      const newAccessToken = await this.refreshSession();
+      if (newAccessToken) {
+        headers["Authorization"] = `Bearer ${newAccessToken}`;
+        response = await fetch(targetUrl, { ...options, headers });
+      }
+      if (response.status === 401) {
+        this.clearToken();
+        if (typeof window !== "undefined" && !window.location.pathname.includes("/login")) {
+          const returnTo = `${window.location.pathname}${window.location.search}`;
+          window.location.href = `/login?expired=true&next=${encodeURIComponent(returnTo)}`;
+          return new Promise<never>(() => {});
+        }
+      }
+    }
+    return response;
+  }
+
+  private triggerBlobDownload(blob: Blob, filename: string): void {
+    const blobUrl = window.URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = blobUrl;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => window.URL.revokeObjectURL(blobUrl), 1500);
+  }
+
   private async request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
@@ -964,7 +1040,7 @@ class ApiClient {
     const cleanEndpoint = endpoint.startsWith("/") ? endpoint : `/${endpoint}`;
     const targetUrl = `${API_BASE_URL}${cleanEndpoint}`;
 
-    const response = await this.fetchWithColdStartMonitor(targetUrl, {
+    let response = await this.fetchWithColdStartMonitor(targetUrl, {
       ...options,
       headers,
     });
@@ -983,41 +1059,29 @@ class ApiClient {
       const newAccessToken = await this.refreshSession();
       if (newAccessToken) {
         headers["Authorization"] = `Bearer ${newAccessToken}`;
-        const retryRes = await fetch(targetUrl, { ...options, headers });
-        if (retryRes.ok) {
-          if (retryRes.status === 204) return {} as T;
-          return retryRes.json();
+        response = await fetch(targetUrl, { ...options, headers });
+        if (response.ok) {
+          if (response.status === 204) return {} as T;
+          return response.json();
         }
       }
 
-      // If refresh failed or refresh token is expired, cleanly redirect to login
-      this.clearToken();
-      if (typeof window !== "undefined" && !window.location.pathname.includes("/login")) {
-        const returnTo = `${window.location.pathname}${window.location.search}`;
-        window.location.href = `/login?expired=true&next=${encodeURIComponent(returnTo)}`;
-        return new Promise<never>(() => {});
+      // Only clear session & redirect if the request is still unauthorized (401)
+      if (response.status === 401) {
+        this.clearToken();
+        if (typeof window !== "undefined" && !window.location.pathname.includes("/login")) {
+          const returnTo = `${window.location.pathname}${window.location.search}`;
+          window.location.href = `/login?expired=true&next=${encodeURIComponent(returnTo)}`;
+          return new Promise<never>(() => {});
+        }
       }
     }
 
     if (!response.ok) {
-      const errorData = await response.json().catch(() => ({}));
-      let msg = "";
-      if (typeof errorData.detail === "string") {
-        msg = errorData.detail;
-      } else if (Array.isArray(errorData.detail)) {
-        msg = errorData.detail
-          .map((item: any) => {
-            if (typeof item === "string") return item;
-            const field = Array.isArray(item.loc) ? item.loc.slice(1).join(".") : "";
-            const message = item.msg || item.message || JSON.stringify(item);
-            return field ? `${field}: ${message}` : message;
-          })
-          .join(" | ");
-      } else if (errorData.detail && typeof errorData.detail === "object") {
-        msg = errorData.detail.msg || errorData.detail.message || JSON.stringify(errorData.detail);
-      } else {
-        msg = errorData.message || `API Error (${response.status}): ${response.statusText}`;
-      }
+      const msg = await this.extractErrorMessage(
+        response,
+        `API Error (${response.status}): ${response.statusText}`
+      );
       throw new Error(msg);
     }
 
@@ -1181,21 +1245,14 @@ class ApiClient {
     const formData = new FormData();
     formData.append("file", file);
 
-    const token = this.getToken();
-    const headers: Record<string, string> = {};
-    if (token) {
-      headers["Authorization"] = `Bearer ${token}`;
-    }
-
-    const response = await this.fetchWithColdStartMonitor(`${API_BASE_URL}/intake/parse-cv`, {
-      method: "POST",
-      headers,
-      body: formData,
-    });
+    const response = await this.fetchWithAuthRetry(
+      `${API_BASE_URL}/intake/parse-cv`,
+      { method: "POST", body: formData },
+      true
+    );
 
     if (!response.ok) {
-      const errorData = await response.json().catch(() => ({}));
-      throw new Error(errorData.detail || "Failed to parse CV.");
+      throw new Error(await this.extractErrorMessage(response, "Failed to parse CV."));
     }
 
     return response.json();
@@ -1270,8 +1327,8 @@ class ApiClient {
     });
   }
 
-  async draftManagerMessage(applicationId: string): Promise<{ message: string; line_manager: any }> {
-    return this.request<{ message: string; line_manager: any }>(`/applications/${applicationId}/draft-manager-message`, {
+  async draftManagerMessage(applicationId: string): Promise<{ message: string; followup_message?: string | null; line_manager: any }> {
+    return this.request<{ message: string; followup_message?: string | null; line_manager: any }>(`/applications/${applicationId}/draft-manager-message`, {
       method: "POST",
     });
   }
@@ -1399,28 +1456,15 @@ class ApiClient {
     assetType: string,
     filename?: string
   ): Promise<void> {
-    const token = this.getToken();
-    const headers: Record<string, string> = {};
-    if (token) {
-      headers["Authorization"] = `Bearer ${token}`;
-    }
-    const response = await fetch(`${API_BASE_URL}/applications/${appId}/download-pdf/${assetType}`, {
-      method: "GET",
-      headers,
-    });
+    const response = await this.fetchWithAuthRetry(
+      `${API_BASE_URL}/applications/${appId}/download-pdf/${assetType}`,
+      { method: "GET" }
+    );
     if (!response.ok) {
-      const errorData = await response.json().catch(() => ({}));
-      throw new Error(errorData.detail || "Failed to download asset PDF.");
+      throw new Error(await this.extractErrorMessage(response, "Failed to download asset PDF."));
     }
     const blob = await response.blob();
-    const blobUrl = window.URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = blobUrl;
-    link.download = filename || `FLEXIR_${assetType.toUpperCase()}.pdf`;
-    document.body.appendChild(link);
-    link.click();
-    window.URL.revokeObjectURL(blobUrl);
-    document.body.removeChild(link);
+    this.triggerBlobDownload(blob, filename || `FLEXIR_${assetType.toUpperCase()}.pdf`);
   }
 
   async downloadAssetDocx(
@@ -1428,28 +1472,15 @@ class ApiClient {
     assetType: "cv" | "cover_letter",
     filename?: string
   ): Promise<void> {
-    const token = this.getToken();
-    const headers: Record<string, string> = {};
-    if (token) {
-      headers["Authorization"] = `Bearer ${token}`;
-    }
-    const response = await fetch(`${API_BASE_URL}/applications/${appId}/download-docx/${assetType}`, {
-      method: "GET",
-      headers,
-    });
+    const response = await this.fetchWithAuthRetry(
+      `${API_BASE_URL}/applications/${appId}/download-docx/${assetType}`,
+      { method: "GET" }
+    );
     if (!response.ok) {
-      const errorData = await response.json().catch(() => ({}));
-      throw new Error(errorData.detail || "Failed to download asset DOCX.");
+      throw new Error(await this.extractErrorMessage(response, "Failed to download asset DOCX."));
     }
     const blob = await response.blob();
-    const blobUrl = window.URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = blobUrl;
-    link.download = filename || `${assetType}.docx`;
-    document.body.appendChild(link);
-    link.click();
-    window.URL.revokeObjectURL(blobUrl);
-    document.body.removeChild(link);
+    this.triggerBlobDownload(blob, filename || `${assetType}.docx`);
   }
 
   async updateApplicationStatus(
@@ -1639,21 +1670,17 @@ async startVoiceSimulator(payload: {
   async adminProxyParseCv(file: File): Promise<AdminProxyParseResponse> {
     const formData = new FormData();
     formData.append("file", file);
-    const token = this.getToken();
-    const headers: Record<string, string> = {};
-    if (token) {
-      headers["Authorization"] = `Bearer ${token}`;
-    }
-    const res = await this.fetchWithColdStartMonitor(`${API_BASE_URL}/admin/proxy/parse-cv`, {
-      method: "POST",
-      headers,
-      body: formData,
-    });
-    const data = await res.json().catch(() => ({}));
+    const res = await this.fetchWithAuthRetry(
+      `${API_BASE_URL}/admin/proxy/parse-cv`,
+      { method: "POST", body: formData },
+      true
+    );
     if (!res.ok) {
-      throw new Error(data.detail || `Proxy CV parse failed with status ${res.status}`);
+      throw new Error(
+        await this.extractErrorMessage(res, `Proxy CV parse failed with status ${res.status}`)
+      );
     }
-    return data as AdminProxyParseResponse;
+    return res.json();
   }
 
   async adminProxySearchJobs(payload: AdminProxySearchRequest): Promise<HunterJob[]> {
@@ -1757,13 +1784,9 @@ async startVoiceSimulator(payload: {
     | { status: "downloaded" }
     | { status: "payment_required"; tier: string; amount: number; message: string }
   > {
-    const headers: Record<string, string> = {};
-    const token = this.getToken();
-    if (token) {
-      headers["Authorization"] = `Bearer ${token}`;
-    }
-
-    const response = await fetch(`${API_BASE_URL}/profile/me/cv.pdf`, { method: "GET", headers });
+    const response = await this.fetchWithAuthRetry(`${API_BASE_URL}/profile/me/cv.pdf`, {
+      method: "GET",
+    });
 
     if (response.status === 402) {
       const body = await response.json().catch(() => ({}));
@@ -1779,23 +1802,13 @@ async startVoiceSimulator(payload: {
     }
 
     if (!response.ok) {
-      const errorData = await response.json().catch(() => ({}));
       throw new Error(
-        typeof errorData.detail === "string"
-          ? errorData.detail
-          : "We could not prepare your CV download."
+        await this.extractErrorMessage(response, "We could not prepare your CV download.")
       );
     }
 
     const blob = await response.blob();
-    const blobUrl = window.URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = blobUrl;
-    link.download = "FLEXIR_CV.pdf";
-    document.body.appendChild(link);
-    link.click();
-    window.URL.revokeObjectURL(blobUrl);
-    document.body.removeChild(link);
+    this.triggerBlobDownload(blob, "FLEXIR_CV.pdf");
 
     return { status: "downloaded" };
   }
@@ -1813,21 +1826,14 @@ async startVoiceSimulator(payload: {
     const formData = new FormData();
     formData.append("file", file);
 
-    const token = this.getToken();
-    const headers: Record<string, string> = {};
-    if (token) {
-      headers["Authorization"] = `Bearer ${token}`;
-    }
-
-    const response = await this.fetchWithColdStartMonitor(`${API_BASE_URL}/profile/merge-cv`, {
-      method: "POST",
-      headers,
-      body: formData,
-    });
+    const response = await this.fetchWithAuthRetry(
+      `${API_BASE_URL}/profile/merge-cv`,
+      { method: "POST", body: formData },
+      true
+    );
 
     if (!response.ok) {
-      const errorData = await response.json().catch(() => ({}));
-      throw new Error(errorData.detail || "Failed to merge CV into profile.");
+      throw new Error(await this.extractErrorMessage(response, "Failed to merge CV into profile."));
     }
 
     return response.json();
@@ -1924,14 +1930,13 @@ async startVoiceSimulator(payload: {
     | { status: "unlocked"; candidate: RecruiterCandidate }
     | { status: "payment_required"; message: string }
   > {
-    const headers: Record<string, string> = { "Content-Type": "application/json" };
-    const token = this.getToken();
-    if (token) headers["Authorization"] = `Bearer ${token}`;
-
-    const response = await fetch(`${API_BASE_URL}/recruiter/candidates/${linkId}/unlock`, {
-      method: "POST",
-      headers,
-    });
+    const response = await this.fetchWithAuthRetry(
+      `${API_BASE_URL}/recruiter/candidates/${linkId}/unlock`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+      }
+    );
 
     if (response.status === 402) {
       const body = await response.json().catch(() => ({}));
@@ -1945,9 +1950,8 @@ async startVoiceSimulator(payload: {
     }
 
     if (!response.ok) {
-      const errorData = await response.json().catch(() => ({}));
       throw new Error(
-        typeof errorData.detail === "string" ? errorData.detail : "Could not unlock this candidate."
+        await this.extractErrorMessage(response, "Could not unlock this candidate.")
       );
     }
 

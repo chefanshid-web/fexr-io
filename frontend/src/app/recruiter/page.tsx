@@ -1,7 +1,7 @@
 // frontend/src/app/recruiter/page.tsx
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import Logo from "@/components/Logo";
@@ -85,8 +85,11 @@ export default function RecruiterWorkspacePage() {
   // Stage + unlock actions
   const [stageUpdatingId, setStageUpdatingId] = useState<string | null>(null);
   const [unlockingId, setUnlockingId] = useState<string | null>(null);
+  const [updatingStatusId, setUpdatingStatusId] = useState<string | null>(null);
+  const [deletingJobId, setDeletingJobId] = useState<string | null>(null);
   const [pendingUnlockId, setPendingUnlockId] = useState<string | null>(null);
   const [showPayment, setShowPayment] = useState(false);
+  const toastTimerRef = useRef<number | null>(null);
 
   const guardError = useCallback(
     (err: any): boolean => {
@@ -121,19 +124,49 @@ export default function RecruiterWorkspacePage() {
     }
   }, []);
 
+  const flash = useCallback((message: string) => {
+    setToast(message);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast("");
+      toastTimerRef.current = null;
+    }, 3200);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
   useEffect(() => {
     if (!api.isAuthenticated()) {
       router.replace("/login");
       return;
     }
+    let cancelled = false;
     async function bootstrap() {
       try {
-        const [meData, user] = await Promise.all([
+        const params =
+          typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
+        const isPaymentSuccess = params?.get("payment") === "success";
+        if (isPaymentSuccess) {
+          router.replace("/recruiter");
+        }
+
+        const [meData, initialUser] = await Promise.all([
           api.getRecruiterMe(),
           api.getMe().catch(() => null),
         ]);
+        if (cancelled) return;
         setMe(meData);
-        if (user) setContactCredits(user.contact_credits ?? user.credits ?? 0);
+        let latestUser = initialUser;
+        if (latestUser) setContactCredits(latestUser.contact_credits ?? latestUser.credits ?? 0);
+
         if (meData.has_profile) {
           try {
             setJobs(await api.listRecruiterJobs());
@@ -141,15 +174,88 @@ export default function RecruiterWorkspacePage() {
             if (guardError(err)) return;
           }
         }
+
+        if (isPaymentSuccess && typeof window !== "undefined") {
+          let pendingUnlock: string | null = null;
+          let pendingJob: string | null = null;
+          try {
+            pendingUnlock = sessionStorage.getItem("flexir_recruiter_pending_unlock");
+            pendingJob = sessionStorage.getItem("flexir_recruiter_pending_job");
+            sessionStorage.removeItem("flexir_recruiter_pending_unlock");
+            sessionStorage.removeItem("flexir_recruiter_pending_job");
+          } catch {
+            /* ignore storage errors */
+          }
+
+          let creditsNow = latestUser?.contact_credits ?? latestUser?.credits ?? 0;
+          for (let attempt = 0; attempt < 5 && creditsNow < 1 && !cancelled; attempt++) {
+            await new Promise((r) => setTimeout(r, 900));
+            const polledUser = await api.getMe().catch(() => null);
+            if (polledUser) {
+              latestUser = polledUser;
+              creditsNow = polledUser.contact_credits ?? polledUser.credits ?? 0;
+              if (!cancelled) setContactCredits(creditsNow);
+            }
+          }
+
+          if (pendingJob && !cancelled) {
+            setSelectedJobId(pendingJob);
+            try {
+              const jobDetail = await api.getRecruiterJob(pendingJob);
+              if (!cancelled) setDetail(jobDetail);
+            } catch (err) {
+              if (guardError(err)) return;
+            }
+          }
+
+          if (pendingUnlock && !cancelled) {
+            setUnlockingId(pendingUnlock);
+            try {
+              const unlockRes = await api.unlockRecruiterCandidate(pendingUnlock);
+              if (unlockRes.status === "unlocked" && !cancelled) {
+                setDetail((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        candidates: prev.candidates.map((c) =>
+                          c.id === unlockRes.candidate.id ? unlockRes.candidate : c
+                        ),
+                      }
+                    : prev
+                );
+                const refreshed = await api.getMe().catch(() => null);
+                if (refreshed && !cancelled) {
+                  setContactCredits(refreshed.contact_credits ?? refreshed.credits ?? 0);
+                }
+                flash("Payment confirmed and candidate contact unlocked.");
+              } else if (!cancelled) {
+                flash("Payment received. Click Unlock on the candidate once your credit updates.");
+              }
+            } catch (err) {
+              if (!guardError(err) && !cancelled) {
+                setError(err instanceof Error ? err.message : "Could not complete candidate unlock.");
+              }
+            } finally {
+              if (!cancelled) setUnlockingId(null);
+            }
+          } else if (!cancelled) {
+            flash("Payment confirmed. Contact credits updated.");
+          }
+        }
       } catch (err) {
         if (guardError(err)) return;
-        setError(err instanceof Error ? err.message : "Could not load your recruiter workspace.");
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : "Could not load your recruiter workspace.");
+        }
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     }
     bootstrap();
-  }, [router, guardError]);
+    return () => {
+      cancelled = true;
+    };
+  }, [router, guardError, flash]);
 
   const openJob = async (jobId: string) => {
     setSelectedJobId(jobId);
@@ -162,16 +268,26 @@ export default function RecruiterWorkspacePage() {
     }
   };
 
-  const flash = (message: string) => {
-    setToast(message);
-    window.setTimeout(() => setToast(""), 3200);
-  };
-
   const handleCreateJob = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
     if (jobForm.title.trim().length < 2 || jobForm.description.trim().length < 10) {
       setError("Add a job title and a description of at least 10 characters.");
+      return;
+    }
+    if (
+      (jobForm.salary_min_aed != null && jobForm.salary_min_aed < 0) ||
+      (jobForm.salary_max_aed != null && jobForm.salary_max_aed < 0)
+    ) {
+      setError("Salary values cannot be negative.");
+      return;
+    }
+    if (
+      jobForm.salary_min_aed != null &&
+      jobForm.salary_max_aed != null &&
+      jobForm.salary_min_aed > jobForm.salary_max_aed
+    ) {
+      setError("Minimum salary cannot exceed maximum salary.");
       return;
     }
     setCreating(true);
@@ -203,6 +319,7 @@ export default function RecruiterWorkspacePage() {
 
   const handleUpdateStatus = async (jobId: string, status: RecruiterJobStatus) => {
     setError("");
+    setUpdatingStatusId(jobId);
     try {
       const updated = await api.updateRecruiterJob(jobId, { status });
       setJobs((prev) => prev.map((j) => (j.id === jobId ? updated : j)));
@@ -214,12 +331,15 @@ export default function RecruiterWorkspacePage() {
     } catch (err) {
       if (guardError(err)) return;
       setError(err instanceof Error ? err.message : "Could not update the job.");
+    } finally {
+      setUpdatingStatusId(null);
     }
   };
 
   const handleDeleteJob = async (jobId: string) => {
     if (!window.confirm("Delete this job posting and its pipeline? This cannot be undone.")) return;
     setError("");
+    setDeletingJobId(jobId);
     try {
       await api.deleteRecruiterJob(jobId);
       setJobs((prev) => prev.filter((j) => j.id !== jobId));
@@ -232,6 +352,8 @@ export default function RecruiterWorkspacePage() {
     } catch (err) {
       if (guardError(err)) return;
       setError(err instanceof Error ? err.message : "Could not delete the job.");
+    } finally {
+      setDeletingJobId(null);
     }
   };
 
@@ -291,6 +413,8 @@ export default function RecruiterWorkspacePage() {
         const result = await api.unlockRecruiterCandidate(linkId);
         if (result.status === "unlocked") {
           applyCandidate(result.candidate);
+          const refreshed = await api.getMe().catch(() => null);
+          if (refreshed) setContactCredits(refreshed.contact_credits ?? refreshed.credits ?? 0);
           flash("Contact unlocked.");
         } else {
           setPendingUnlockId(linkId);
@@ -303,23 +427,8 @@ export default function RecruiterWorkspacePage() {
         setUnlockingId(null);
       }
     },
-    [guardError]
+    [guardError, flash]
   );
-
-  const handlePaymentSuccess = async () => {
-    setShowPayment(false);
-    try {
-      const user = await api.getMe().catch(() => null);
-      if (user) setContactCredits(user.contact_credits ?? user.credits ?? 0);
-    } catch {
-      /* ignore */
-    }
-    const jobId = selectedJobId;
-    if (jobId) await loadDetail(jobId).catch(() => null);
-    const id = pendingUnlockId;
-    setPendingUnlockId(null);
-    if (id) await handleUnlock(id);
-  };
 
   const hasProfile = me?.has_profile ?? false;
   const stats = me?.stats;
@@ -628,7 +737,9 @@ export default function RecruiterWorkspacePage() {
                         </div>
                         <div className="flex items-center gap-2">
                           <select
-                            className="rounded-lg border border-white/10 bg-black/40 px-2.5 py-1.5 text-xs text-white outline-none focus:border-cyan-400/60"
+                            aria-label="Job status"
+                            disabled={updatingStatusId === detail.job.id || deletingJobId === detail.job.id}
+                            className="rounded-lg border border-white/10 bg-black/40 px-2.5 py-1.5 text-xs text-white outline-none focus:border-cyan-400/60 disabled:opacity-50"
                             value={detail.job.status}
                             onChange={(e) =>
                               handleUpdateStatus(detail.job.id, e.target.value as RecruiterJobStatus)
@@ -641,10 +752,11 @@ export default function RecruiterWorkspacePage() {
                           </select>
                           <button
                             type="button"
+                            disabled={deletingJobId === detail.job.id}
                             onClick={() => handleDeleteJob(detail.job.id)}
-                            className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-xs font-bold text-rose-200 transition-colors hover:bg-rose-500/20"
+                            className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-xs font-bold text-rose-200 transition-colors hover:bg-rose-500/20 disabled:opacity-50"
                           >
-                            Delete
+                            {deletingJobId === detail.job.id ? "Deleting..." : "Delete"}
                           </button>
                         </div>
                       </div>
@@ -728,7 +840,18 @@ export default function RecruiterWorkspacePage() {
         allowedTiers={[UNLOCK_TIER]}
         returnPath="/recruiter"
         title="Unlock candidate contact"
-        onSuccess={handlePaymentSuccess}
+        onPaymentStart={() => {
+          try {
+            if (pendingUnlockId) {
+              sessionStorage.setItem("flexir_recruiter_pending_unlock", pendingUnlockId);
+            }
+            if (selectedJobId) {
+              sessionStorage.setItem("flexir_recruiter_pending_job", selectedJobId);
+            }
+          } catch {
+            /* ignore storage errors */
+          }
+        }}
       />
     </main>
   );
@@ -819,7 +942,13 @@ function CandidateRow({
           <ContactLine
             label="LinkedIn"
             value={contact.linkedin_url}
-            href={contact.linkedin_url || undefined}
+            href={
+              contact.linkedin_url
+                ? /^https?:\/\//i.test(contact.linkedin_url)
+                  ? contact.linkedin_url
+                  : `https://${contact.linkedin_url}`
+                : undefined
+            }
           />
           <ContactLine label="Location" value={contact.location} />
           {contact.skills.length > 0 && (

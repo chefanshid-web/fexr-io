@@ -56,7 +56,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
 
-def _issue_token_response(user: User, db: Session) -> TokenResponse:
+def _issue_token_response(user: User, db: Session, is_new_user: bool = False) -> TokenResponse:
     """Issues JWT access and refresh tokens with role and Super-Admin flags."""
     token = create_access_token(subject=str(user.id))
     refresh_tok = create_refresh_token(db=db, user_id=user.id)
@@ -68,6 +68,8 @@ def _issue_token_response(user: User, db: Session) -> TokenResponse:
         is_admin=user.is_admin,
         is_super_admin=user.is_super_admin,
         role=user.role,
+        email=user.email,
+        is_new_user=is_new_user,
     )
 
 
@@ -325,8 +327,8 @@ def request_otp(
         )
     now = datetime.now(timezone.utc)
 
-    # Rate limiting (exempting platform superuser chefanshid@gmail.com)
-    if normalized_email != 'chefanshid@gmail.com':
+    # Rate limiting (exempting configured platform superuser)
+    if normalized_email != admin_target:
         # 1. Per-IP Rate Limiting (max 10 requests per minute)
         client_ip = _extract_client_ip(request)
         if client_ip != "unknown":
@@ -392,13 +394,7 @@ def request_otp(
     code_hash = get_password_hash(code)
     expires_at = now + timedelta(minutes=10)
 
-    # Invalidate previous unused codes for this email
-    db.query(OTPCode).filter(
-        func.lower(OTPCode.email) == func.lower(normalized_email),
-        OTPCode.is_used == False,
-    ).update({"is_used": True}, synchronize_session=False)
-
-    # Save new OTP record
+    # Save new OTP record and send email BEFORE invalidating prior valid OTPs
     otp_record = OTPCode(
         email=normalized_email,
         code_hash=code_hash,
@@ -546,6 +542,8 @@ def verify_otp(
         is_admin=user.is_admin,
         is_super_admin=user.is_super_admin,
         role=user.role,
+        email=user.email,
+        is_new_user=is_new_user,
     )
 
 
@@ -597,6 +595,14 @@ def logout(
     """
     if payload and payload.refresh_token:
         revoke_refresh_token(db=db, token_str=payload.refresh_token.strip())
+    # Invalidate older unused codes only after new OTP has been delivered
+    db.query(OTPCode).filter(
+        func.lower(OTPCode.email) == func.lower(normalized_email),
+        OTPCode.is_used == False,
+        OTPCode.id != otp_record.id,
+    ).update({"is_used": True}, synchronize_session=False)
+    db.commit()
+
     return {"message": "Logged out successfully."}
 
 

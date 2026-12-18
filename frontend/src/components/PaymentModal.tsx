@@ -224,16 +224,18 @@ export default function PaymentModal({
 
       const res = await api.createCheckout(payload);
       if (res?.checkout_url) {
+        if (onSuccess) onSuccess();
         window.location.href = res.checkout_url;
+        return;
       } else {
         setError(
           "Payment link could not be generated. Please try again, or contact support if this persists."
         );
+        setLoadingProvider(null);
       }
     } catch (err) {
       console.error("Checkout session failed:", err);
       setError(err instanceof Error ? err.message : "Payment initialization failed. Please try again.");
-    } finally {
       setLoadingProvider(null);
     }
   };
@@ -280,10 +282,13 @@ export default function PaymentModal({
         )}
 
         {/* Tiers List */}
-        <div className="space-y-2.5">
-          <label className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
+        <div className="space-y-2.5" role="group" aria-labelledby="payment-plan-heading">
+          <p
+            id="payment-plan-heading"
+            className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]"
+          >
             Select Your Plan or Sprint Pack
-          </label>
+          </p>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             {visibleTiers
@@ -291,19 +296,12 @@ export default function PaymentModal({
               .map(([id, tier]) => {
                 const isSelected = selectedTier === id;
                 return (
-                  <div
+                  <button
                     key={id}
-                    role="button"
-                    tabIndex={0}
+                    type="button"
                     aria-pressed={isSelected}
                     onClick={() => setSelectedTier(id)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        setSelectedTier(id);
-                      }
-                    }}
-                    className={`relative p-3.5 rounded-panel border cursor-pointer transition-all ${
+                    className={`relative text-left p-3.5 rounded-panel border cursor-pointer transition-all ${
                       isSelected
                         ? "border-[var(--accent-brass)] bg-[var(--accent-brass)]/10"
                         : "hairline bg-[var(--surface-recessed)] hover:border-[var(--ink-muted)]/40"
@@ -321,25 +319,18 @@ export default function PaymentModal({
                       </div>
                     </div>
                     <p className="text-[11px] text-[var(--ink-muted)] mt-1 leading-snug">{tier.description}</p>
-                  </div>
+                  </button>
                 );
               })}
           </div>
 
           {/* Quick Line Manager Add-On Option */}
           {!restrictToAllowed && (
-            <div
-              role="button"
-              tabIndex={0}
+            <button
+              type="button"
               aria-pressed={selectedTier === "tier_contact_1"}
               onClick={() => setSelectedTier("tier_contact_1")}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  setSelectedTier("tier_contact_1");
-                }
-              }}
-              className={`p-3 rounded-panel border cursor-pointer transition-all flex items-center justify-between gap-3 ${
+              className={`w-full text-left p-3 rounded-panel border cursor-pointer transition-all flex items-center justify-between gap-3 ${
                 selectedTier === "tier_contact_1"
                   ? "border-[var(--accent-brass)] bg-[var(--accent-brass)]/10"
                   : "hairline bg-[var(--surface-recessed)] hover:border-[var(--ink-muted)]/40"
@@ -356,7 +347,7 @@ export default function PaymentModal({
               <div className="font-mono text-sm font-bold text-[var(--accent-brass)] tabular-nums shrink-0">
                 +10 AED
               </div>
-            </div>
+            </button>
           )}
         </div>
 

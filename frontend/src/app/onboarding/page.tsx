@@ -126,9 +126,45 @@ export default function OnboardingPage() {
           linkedin_url: normalizeLinkedInUrl(existing.linkedin_url) || prev.linkedin_url,
           target_job_title: existing.target_job_title || prev.target_job_title || "",
           target_industry: existing.target_industry || prev.target_industry || "",
+          target_company_type: existing.target_company_type || prev.target_company_type,
+          target_country: existing.target_country || prev.target_country,
+          target_countries:
+            Array.isArray(existing.target_countries) && existing.target_countries.length > 0
+              ? existing.target_countries
+              : prev.target_countries,
+          nationality: existing.nationality || prev.nationality,
+          visa_status: existing.visa_status || prev.visa_status,
+          notice_period_days:
+            typeof existing.notice_period_days === "number"
+              ? existing.notice_period_days
+              : prev.notice_period_days,
           skills_raw: Array.isArray(existing.skills) ? existing.skills.join(", ") : (existing.skills || prev.skills_raw),
-          experience_raw: Array.isArray(existing.experience) ? existing.experience.map((e: any) => `${e.title || ""} at ${e.company || ""}: ${Array.isArray(e.highlights) ? e.highlights.join("; ") : e.description || ""}`).join("\n\n") : prev.experience_raw,
-          education_raw: Array.isArray(existing.education) ? existing.education.map((e: any) => `${e.degree || ""} from ${e.institution || ""}`).join("\n") : prev.education_raw,
+          experience_raw: Array.isArray(existing.experience)
+            ? existing.experience
+                .map((e: any) => {
+                  if (typeof e === "string") return e;
+                  if (e?.details && !e?.title && !e?.company) return String(e.details);
+                  const role = e?.job_title || e?.title || "";
+                  const company = e?.company || "";
+                  const header = [role, company].filter(Boolean).join(" at ");
+                  const body = Array.isArray(e?.highlights)
+                    ? e.highlights.join("; ")
+                    : e?.description || e?.details || "";
+                  return [header, body].filter(Boolean).join(": ");
+                })
+                .filter(Boolean)
+                .join("\n\n") || prev.experience_raw
+            : prev.experience_raw,
+          education_raw: Array.isArray(existing.education)
+            ? existing.education
+                .map((e: any) => {
+                  if (typeof e === "string") return e;
+                  if (e?.details && !e?.degree && !e?.institution) return String(e.details);
+                  return [e?.degree, e?.institution].filter(Boolean).join(" from ") || e?.details || "";
+                })
+                .filter(Boolean)
+                .join("\n") || prev.education_raw
+            : prev.education_raw,
           photo_data: existing.photo_data || prev.photo_data,
         }));
         setStep(2);
@@ -187,6 +223,14 @@ export default function OnboardingPage() {
 
   const handleFileUpload = async (file?: File) => {
     if (!file) return;
+    if (!/\.(pdf|doc|docx)$/i.test(file.name)) {
+      setError("Please upload a PDF or Word (.doc/.docx) CV file.");
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setError("CV file must be under 10 MB.");
+      return;
+    }
     setExtracting(true);
     setError("");
     setFieldErrors({});
@@ -247,8 +291,7 @@ export default function OnboardingPage() {
 
       setStep(2);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to extract CV contents. Please fill manually.");
-      setStep(2);
+      setError(err instanceof Error ? err.message : "Failed to extract CV contents. Please try another file or choose Build from Scratch.");
     } finally {
       setExtracting(false);
     }
@@ -287,6 +330,9 @@ export default function OnboardingPage() {
     if (!form.target_job_title?.trim()) {
       nextFieldErrors.target_job_title = "Please enter your target job title (e.g. Software Engineer, Accountant, Nurse, Sales Executive).";
     }
+    if (!form.target_industry?.trim()) {
+      nextFieldErrors.target_industry = "Please specify your target industry.";
+    }
     if (!form.first_name.trim()) {
       nextFieldErrors.first_name = "First name is required.";
     }
@@ -295,11 +341,17 @@ export default function OnboardingPage() {
     }
 
     const normalizedLinkedIn = normalizeLinkedInUrl(form.linkedin_url);
-    if (normalizedLinkedIn && !normalizedLinkedIn.split("://")[1]?.includes(".")) {
-      nextFieldErrors.linkedin_url = "LinkedIn URL must be a valid link such as linkedin.com/in/your-name.";
+    if (normalizedLinkedIn) {
+      const lowerLi = normalizedLinkedIn.toLowerCase();
+      if (!/linkedin\.com\/in\/[a-z0-9\-_.]+/i.test(lowerLi) || /\/in\/me(?:$|[/?#])/.test(lowerLi)) {
+        nextFieldErrors.linkedin_url = "LinkedIn URL must be a public profile link such as linkedin.com/in/your-name.";
+      }
     }
     if (!form.is_fresher && !form.experience_raw.trim()) {
       nextFieldErrors.experience_raw = "Please list your work experience or enable Fresh Graduate.";
+    }
+    if (form.is_fresher && !academicProjects.trim() && !form.experience_raw.trim()) {
+      nextFieldErrors.experience_raw = "Please describe your academic projects or work experience.";
     }
     if (!form.education_raw.trim()) {
       nextFieldErrors.education_raw = "Education details are required.";
@@ -333,6 +385,9 @@ export default function OnboardingPage() {
       };
 
       await api.submitIntake(payloadToSend);
+      if (typeof window !== "undefined") {
+        sessionStorage.removeItem("flexir_match_handoff");
+      }
       const requested =
         typeof window !== "undefined"
           ? safeNextPath(new URLSearchParams(window.location.search).get("next"))
@@ -405,12 +460,18 @@ export default function OnboardingPage() {
               }`}
             >
               <input
+                id="onboarding-cv-file"
+                name="cv_file"
+                aria-label="Upload PDF or Word CV"
                 type="file"
                 accept=".pdf,.doc,.docx"
+                disabled={extracting}
                 onChange={(e) => {
-                  if (e.target.files?.[0]) handleFileUpload(e.target.files[0]);
+                  const file = e.target.files?.[0];
+                  if (file) handleFileUpload(file);
+                  e.target.value = "";
                 }}
-                className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
+                className="absolute inset-0 opacity-0 cursor-pointer w-full h-full disabled:cursor-wait"
               />
 
               <div className="w-16 h-16 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center text-3xl group-hover:scale-110 transition-transform">
@@ -435,7 +496,8 @@ export default function OnboardingPage() {
             </div>
 
             {/* Build from Scratch Card */}
-            <div
+            <button
+              type="button"
               onClick={handleStartFromScratch}
               className="bg-white rounded-3xl p-8 border-2 border-gray-200 hover:border-blue-500 hover:shadow-xl transition-all flex flex-col items-center justify-center text-center space-y-4 group cursor-pointer hover:scale-105 active:scale-95"
             >
@@ -449,7 +511,7 @@ export default function OnboardingPage() {
               <span className="text-[11px] font-bold text-gray-700 bg-gray-100 px-3 py-1 rounded-full">
                 Guided Wizard →
               </span>
-            </div>
+            </button>
           </div>
         )}
 
@@ -475,8 +537,10 @@ export default function OnboardingPage() {
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
                 <div>
-                  <label className="block text-xs font-semibold text-gray-800 mb-1">Target Job Title *</label>
+                  <label htmlFor="onb-target-role" className="block text-xs font-semibold text-gray-800 mb-1">Target Job Title *</label>
                   <input
+                    id="onb-target-role"
+                    name="target_job_title"
                     type="text"
                     value={form.target_job_title || ""}
                     onChange={(e) => updateField("target_job_title", e.target.value)}
@@ -491,19 +555,29 @@ export default function OnboardingPage() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-gray-800 mb-1">Target Industry *</label>
+                  <label htmlFor="onb-target-industry" className="block text-xs font-semibold text-gray-800 mb-1">Target Industry *</label>
                   <input
+                    id="onb-target-industry"
+                    name="target_industry"
                     type="text"
+                    required
                     value={form.target_industry || ""}
                     onChange={(e) => updateField("target_industry", e.target.value)}
                     placeholder="e.g. Technology, Finance, Healthcare, Engineering"
-                    className="w-full px-3.5 py-2.5 bg-white border border-blue-200 rounded-xl text-xs focus:ring-2 focus:ring-blue-600 outline-none font-medium text-gray-900"
+                    className={`w-full px-3.5 py-2.5 bg-white border rounded-xl text-xs focus:ring-2 focus:ring-blue-600 outline-none font-medium text-gray-900 ${
+                      fieldErrors.target_industry ? "border-red-400" : "border-blue-200"
+                    }`}
                   />
+                  {fieldErrors.target_industry && (
+                    <p className="text-[11px] text-red-600 mt-1">{fieldErrors.target_industry}</p>
+                  )}
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-gray-800 mb-1">Target Company Type</label>
+                  <label htmlFor="onb-company-type" className="block text-xs font-semibold text-gray-800 mb-1">Target Company Type</label>
                   <select
+                    id="onb-company-type"
+                    name="target_company_type"
                     value={form.target_company_type || "MNC / Multinational"}
                     onChange={(e) => updateField("target_company_type", e.target.value)}
                     className="w-full px-3.5 py-2.5 bg-white border border-blue-200 rounded-xl text-xs focus:ring-2 focus:ring-blue-600 outline-none font-medium text-gray-900"
@@ -535,9 +609,12 @@ export default function OnboardingPage() {
                   <p className="mt-1 text-[11px] text-gray-500">Shown on your private career profile. Image only, up to 2 MB.</p>
                 </div>
                 <input
+                  id="onb-photo-input"
+                  name="photo_file"
+                  aria-label="Upload optional profile photo"
                   ref={photoInputRef}
                   type="file"
-                  accept="image/*"
+                  accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
                   className="hidden"
                   onChange={(event) => {
                     handlePhotoUpload(event.target.files?.[0]);
@@ -557,8 +634,10 @@ export default function OnboardingPage() {
             {/* Identity & Location */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-semibold text-gray-700 mb-1">First Name *</label>
+                <label htmlFor="onb-first-name" className="block text-xs font-semibold text-gray-700 mb-1">First Name *</label>
                 <input
+                  id="onb-first-name"
+                  name="first_name"
                   type="text"
                   value={form.first_name}
                   onChange={(e) => updateField("first_name", e.target.value)}
@@ -569,8 +648,10 @@ export default function OnboardingPage() {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-gray-700 mb-1">Last Name *</label>
+                <label htmlFor="onb-last-name" className="block text-xs font-semibold text-gray-700 mb-1">Last Name *</label>
                 <input
+                  id="onb-last-name"
+                  name="last_name"
                   type="text"
                   value={form.last_name}
                   onChange={(e) => updateField("last_name", e.target.value)}
@@ -581,10 +662,12 @@ export default function OnboardingPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
-                <label className="block text-xs font-semibold text-gray-700 mb-1">Phone Number</label>
+                <label htmlFor="onb-phone" className="block text-xs font-semibold text-gray-700 mb-1">Phone Number</label>
                 <input
+                  id="onb-phone"
+                  name="phone"
                   type="tel"
                   value={form.phone || ""}
                   onChange={(e) => updateField("phone", e.target.value)}
@@ -594,8 +677,10 @@ export default function OnboardingPage() {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-gray-700 mb-1">Current Location</label>
+                <label htmlFor="onb-location" className="block text-xs font-semibold text-gray-700 mb-1">Current Location</label>
                 <input
+                  id="onb-location"
+                  name="current_location"
                   type="text"
                   value={form.current_location || ""}
                   onChange={(e) => updateField("current_location", e.target.value)}
@@ -603,14 +688,30 @@ export default function OnboardingPage() {
                   className="w-full px-3.5 py-2.5 border border-gray-300 rounded-xl text-xs focus:ring-2 focus:ring-blue-600 outline-none"
                 />
               </div>
+
+              <div>
+                <label htmlFor="onb-notice-days" className="block text-xs font-semibold text-gray-700 mb-1">Notice Period (Days)</label>
+                <input
+                  id="onb-notice-days"
+                  name="notice_period_days"
+                  type="number"
+                  min={0}
+                  max={180}
+                  value={form.notice_period_days ?? 30}
+                  onChange={(e) => updateField("notice_period_days", Math.max(0, Number(e.target.value) || 0))}
+                  className="w-full px-3.5 py-2.5 border border-gray-300 rounded-xl text-xs focus:ring-2 focus:ring-blue-600 outline-none"
+                />
+              </div>
             </div>
 
             {/* LinkedIn Profile URL (Auto-extracted & normalized) */}
             <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-1">
+              <label htmlFor="onb-linkedin" className="block text-xs font-semibold text-gray-700 mb-1">
                 LinkedIn Profile URL <span className="text-gray-400 font-normal">(optional)</span>
               </label>
               <input
+                id="onb-linkedin"
+                name="linkedin_url"
                 type="text"
                 value={form.linkedin_url || ""}
                 onChange={(e) => updateField("linkedin_url", e.target.value)}
@@ -634,10 +735,12 @@ export default function OnboardingPage() {
             <div className="bg-blue-50/70 p-4 rounded-2xl border border-blue-100 space-y-3">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">
+                  <label htmlFor="onb-target-country" className="block text-xs font-semibold text-gray-700 mb-1">
                     Primary Target GCC Country
                   </label>
                   <select
+                    id="onb-target-country"
+                    name="target_country"
                     value={form.target_country || "AE"}
                     onChange={(e) => updateField("target_country", e.target.value)}
                     className="w-full px-3 py-2.5 border border-gray-300 bg-white rounded-xl text-xs focus:ring-2 focus:ring-blue-600 outline-none"
@@ -651,10 +754,12 @@ export default function OnboardingPage() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">
+                  <label htmlFor="onb-nationality" className="block text-xs font-semibold text-gray-700 mb-1">
                     Nationality <span className="text-gray-400 font-normal">(for expat filtering)</span>
                   </label>
                   <input
+                    id="onb-nationality"
+                    name="nationality"
                     type="text"
                     value={form.nationality || ""}
                     onChange={(e) => updateField("nationality", e.target.value)}
@@ -664,10 +769,12 @@ export default function OnboardingPage() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">
+                  <label htmlFor="onb-visa-status" className="block text-xs font-semibold text-gray-700 mb-1">
                     Current Visa Status
                   </label>
                   <select
+                    id="onb-visa-status"
+                    name="visa_status"
                     value={form.visa_status || "transferable_residence"}
                     onChange={(e) => updateField("visa_status", e.target.value)}
                     className="w-full px-3 py-2.5 border border-gray-300 bg-white rounded-xl text-xs focus:ring-2 focus:ring-blue-600 outline-none"
@@ -721,6 +828,9 @@ export default function OnboardingPage() {
                 </div>
                 <button
                   type="button"
+                  role="switch"
+                  aria-checked={Boolean(form.is_fresher)}
+                  aria-label="I am a fresh graduate"
                   onClick={() => updateField("is_fresher", !form.is_fresher)}
                   className={`w-12 h-6 flex items-center rounded-full p-1 cursor-pointer transition-colors ${
                     form.is_fresher ? "bg-blue-600 justify-end" : "bg-gray-300 justify-start"
@@ -733,10 +843,12 @@ export default function OnboardingPage() {
               {/* Slide-down Academic Projects textarea */}
               {form.is_fresher && (
                 <div className="pt-2 border-t border-gray-200 animate-in fade-in slide-in-from-top-2 duration-200">
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">
-                    Academic Projects & Capstone Work
+                  <label htmlFor="onb-academic-projects" className="block text-xs font-semibold text-gray-700 mb-1">
+                    Academic Projects &amp; Capstone Work
                   </label>
                   <textarea
+                    id="onb-academic-projects"
+                    name="academic_projects"
                     ref={projRef}
                     rows={3}
                     value={academicProjects}
@@ -753,8 +865,10 @@ export default function OnboardingPage() {
 
             {/* Experience, Education, Skills Textareas (Auto-expanding) */}
             <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-1">Professional Experience</label>
+              <label htmlFor="onb-experience" className="block text-xs font-semibold text-gray-700 mb-1">Professional Experience</label>
               <textarea
+                id="onb-experience"
+                name="experience_raw"
                 ref={expRef}
                 rows={3}
                 value={form.experience_raw}
@@ -770,8 +884,10 @@ export default function OnboardingPage() {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-semibold text-gray-700 mb-1">Education & Degrees</label>
+                <label htmlFor="onb-education" className="block text-xs font-semibold text-gray-700 mb-1">Education &amp; Degrees</label>
                 <textarea
+                  id="onb-education"
+                  name="education_raw"
                   ref={eduRef}
                   rows={2}
                   value={form.education_raw}
@@ -786,8 +902,10 @@ export default function OnboardingPage() {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-gray-700 mb-1">Skills & Core Proficiencies</label>
+                <label htmlFor="onb-skills" className="block text-xs font-semibold text-gray-700 mb-1">Skills &amp; Core Proficiencies</label>
                 <textarea
+                  id="onb-skills"
+                  name="skills_raw"
                   ref={skillsRef}
                   rows={2}
                   value={form.skills_raw}

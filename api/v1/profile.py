@@ -16,6 +16,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import flag_modified
 
 from api.deps import get_current_user
 from bots.questionnaire_bot import QuestionnaireBot
@@ -421,20 +422,27 @@ def get_my_profile(
         db.commit()
         db.refresh(profile)
     
+    mutated = False
     if not profile.work_history and (profile.experience or profile.raw_intake_answers.get("experience_json")):
         exp_json = profile.raw_intake_answers.get("experience_json", [])
         profile.work_history = _extract_structured_work_history(profile.experience, exp_json)
-    
+        flag_modified(profile, "work_history")
+        mutated = True
+
     if not profile.education_history and (profile.education or profile.raw_intake_answers.get("education_json")):
         edu_json = profile.raw_intake_answers.get("education_json", [])
         profile.education_history = _extract_structured_education(profile.education, edu_json)
-    
+        flag_modified(profile, "education_history")
+        mutated = True
+
     if not profile.headline and profile.target_job_title:
         top_skills = ", ".join(profile.skills[:3]) if profile.skills else ""
         profile.headline = f"{profile.target_job_title}" + (f" | {top_skills}" if top_skills else "")
-    
-    db.commit()
-    db.refresh(profile)
+        mutated = True
+
+    if mutated:
+        db.commit()
+        db.refresh(profile)
     return profile
 
 @router.get("/me/cv", response_model=DefaultCVDocumentResponse)
@@ -555,8 +563,8 @@ def update_my_profile(
     
     update_data = payload.model_dump(exclude_unset=True)
     
-    if "photo_data" in update_data and update_data["photo_data"]:
-        profile.photo_data = update_data["photo_data"]
+    if "photo_data" in update_data:
+        profile.photo_data = update_data["photo_data"] or None
     
     if "headline" in update_data:
         profile.headline = update_data["headline"]
@@ -590,18 +598,39 @@ def update_my_profile(
         profile.education = update_data["education"]
     
     if "education_history" in update_data and update_data["education_history"] is not None:
-        profile.education_history = update_data["education_history"]
-    
+        normalized_edu = []
+        for entry in update_data["education_history"]:
+            entry_copy = dict(entry)
+            if not entry_copy.get("id"):
+                entry_copy["id"] = str(uuid_lib.uuid4())
+            normalized_edu.append(entry_copy)
+        profile.education_history = normalized_edu
+        flag_modified(profile, "education_history")
+
     if "work_history" in update_data and update_data["work_history"] is not None:
+        normalized_work = []
         for entry in update_data["work_history"]:
-            if not entry.get("id"):
-                entry["id"] = str(uuid_lib.uuid4())
-        profile.work_history = update_data["work_history"]
-    
+            entry_copy = dict(entry)
+            if not entry_copy.get("id"):
+                entry_copy["id"] = str(uuid_lib.uuid4())
+            normalized_work.append(entry_copy)
+        profile.work_history = normalized_work
+        flag_modified(profile, "work_history")
+
+    if "portfolio_url" in update_data:
+        raw_port = update_data["portfolio_url"]
+        if isinstance(raw_port, str):
+            raw_port = raw_port.strip()
+            if not raw_port:
+                raw_port = None
+            elif not raw_port.startswith(("http://", "https://")):
+                raw_port = f"https://{raw_port.lstrip('/')}"
+        profile.portfolio_url = raw_port
+
     legacy_fields = [
         "phone", "nationality", "target_country", "target_countries",
         "notice_period_days", "target_company_type", "target_industry",
-        "transferable_skills", "is_fresher", "portfolio_url"
+        "transferable_skills", "is_fresher"
     ]
     for field in legacy_fields:
         if field in update_data:
@@ -661,9 +690,9 @@ async def merge_cv_updates(
     new_education_json = parsed_data.get("education_json", [])
     new_skills = parsed_data.get("skills", [])
     
-    existing_work = profile.work_history or []
+    existing_work = [dict(w) for w in (profile.work_history or [])]
     existing_companies = {(w.get("company", "").lower(), w.get("job_title", "").lower()) for w in existing_work}
-    
+
     new_work_entries = _extract_structured_work_history([], new_experience_json)
     merged_roles = 0
     for new_entry in new_work_entries:
@@ -672,30 +701,40 @@ async def merge_cv_updates(
             existing_work.append(new_entry)
             existing_companies.add(key)
             merged_roles += 1
-    
+
     profile.work_history = existing_work
-    
-    existing_skills = set(s.lower() for s in profile.skills)
+    flag_modified(profile, "work_history")
+
+    updated_skills = list(profile.skills or [])
+    existing_skills = set(s.lower() for s in updated_skills)
     merged_skills = 0
     for skill in new_skills:
         if skill.lower() not in existing_skills:
-            profile.skills.append(skill)
+            updated_skills.append(skill)
             existing_skills.add(skill.lower())
             merged_skills += 1
-    
-    existing_edu = profile.education_history or []
+    profile.skills = updated_skills
+    flag_modified(profile, "skills")
+
+    existing_edu = [dict(e) for e in (profile.education_history or [])]
+    for e in existing_edu:
+        if not e.get("id"):
+            e["id"] = str(uuid_lib.uuid4())
     existing_degrees = {(e.get("degree", "").lower(), e.get("institution", "").lower()) for e in existing_edu}
-    
+
     new_edu_entries = _extract_structured_education([], new_education_json)
     merged_education = 0
     for new_entry in new_edu_entries:
+        if not new_entry.get("id"):
+            new_entry["id"] = str(uuid_lib.uuid4())
         key = (new_entry["degree"].lower(), new_entry["institution"].lower())
         if key not in existing_degrees:
             existing_edu.append(new_entry)
             existing_degrees.add(key)
             merged_education += 1
-    
+
     profile.education_history = existing_edu
+    flag_modified(profile, "education_history")
     
     if parsed_data.get("target_job_title"):
         profile.target_job_title = parsed_data["target_job_title"]
@@ -711,9 +750,9 @@ async def merge_cv_updates(
         score += 20
     if profile.skills:
         score += 20
-    if profile.education_history:
+    if profile.education_history or profile.education:
         score += 15
-    if profile.work_history:
+    if profile.work_history or profile.experience:
         score += 20
     if profile.target_job_title:
         score += 10

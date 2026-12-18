@@ -105,15 +105,18 @@ def analyze_community_post(
             status_code=status.HTTP_404_NOT_FOUND, detail="Community post not found."
         )
 
-    # 1. Deduct 1 credit upfront
-    credit_deducted = credit_service.deduct_credits(
-        db=db, user=current_user, amount=1, reason="community_job_analyze"
-    )
-    if not credit_deducted:
-        raise HTTPException(
-            status_code=status.HTTP_402_PAYMENT_REQUIRED,
-            detail="Insufficient credits to analyze job posting. Please purchase credits or upgrade to Pro.",
+    # 1. Deduct 1 credit upfront (skip for active PRO_MONTHLY subscribers so failure doesn't mint free credits)
+    has_sub = credit_service.has_active_subscription(current_user)
+    credit_deducted = False
+    if not has_sub:
+        credit_deducted = credit_service.deduct_credits(
+            db=db, user=current_user, amount=1, reason="community_job_analyze"
         )
+        if not credit_deducted:
+            raise HTTPException(
+                status_code=status.HTTP_402_PAYMENT_REQUIRED,
+                detail="Insufficient credits to analyze job posting. Please purchase credits or upgrade to Pro.",
+            )
 
     # 2. Matcher Bot Analysis (Bot 3)
     try:

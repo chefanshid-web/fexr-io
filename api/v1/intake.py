@@ -116,7 +116,7 @@ def submit_intake(
         logger.exception(f"QuestionnaireBot failed for user {current_user.id}: {exc}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Profile normalization error: {exc}",
+            detail="Could not normalize profile data. Please review your entries and try again.",
         )
 
     return profile

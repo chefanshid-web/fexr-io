@@ -5,6 +5,7 @@ import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { GoogleLogin, type CredentialResponse } from "@react-oauth/google";
+import GoogleAuthProvider from "@/components/GoogleAuthProvider";
 import Logo from "@/components/Logo";
 import JourneyStepper from "@/components/JourneyStepper";
 import SamplePackModal from "@/components/SamplePackModal";
@@ -55,13 +56,9 @@ function LoginContent() {
       if (stored) setReferralCode(stored);
     }
     if (searchParams.get("expired") === "true") {
-      setError(
-        lang === "AR"
-          ? "انتهت جلستك. يرجى تسجيل الدخول مرة أخرى."
-          : "Your session has expired. Please sign in again."
-      );
+      setError("Your session has expired. Please sign in again.");
     }
-  }, [searchParams, lang]);
+  }, [searchParams]);
 
   useEffect(() => {
     if (api.isAuthenticated()) {
@@ -84,7 +81,17 @@ function LoginContent() {
                 : "/onboarding"
           );
         })
-        .catch(() => router.replace("/login"));
+        .catch(() => {
+          api.clearToken();
+          setError("Could not resume your previous session. Please sign in again.");
+          api.getPublicReviews(1)
+            .then((res) => {
+              if (res && res.total_reviews > 0) {
+                setPublicRating({ avg: res.average_rating, count: res.total_reviews });
+              }
+            })
+            .catch(() => null);
+        });
       return;
     }
     api.getPublicReviews(1)
@@ -243,6 +250,11 @@ function LoginContent() {
     setLoading(true);
     try {
       const res = await api.login(email.trim().toLowerCase(), password);
+      if (res.access_token && !res.requires_otp) {
+        setSuccess(true);
+        await routeAfterAuthentication(res);
+        return;
+      }
       setResendCooldown(60);
       setDevOtp(res.dev_otp || null);
       setOtpNotice(
@@ -426,6 +438,8 @@ function LoginContent() {
                 />
                 <button
                   type="button"
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                  aria-pressed={showPassword}
                   onClick={() => setShowPassword((prev) => !prev)}
                   className="absolute inset-y-0 end-2.5 flex items-center text-[11px] font-semibold text-slate-400 hover:text-slate-200 cursor-pointer"
                 >
@@ -443,15 +457,15 @@ function LoginContent() {
             <button
               type="submit"
               disabled={loading || success}
-              className={`w-full py-3 rounded-xl text-xs font-bold text-white shadow-lg transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 ${
+              className={`w-full py-3 rounded-xl text-xs font-bold shadow-lg transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 ${
                 success
-                  ? "bg-emerald-600 hover:bg-emerald-500"
+                  ? "bg-emerald-600 hover:bg-emerald-500 text-white"
                   : "btn-primary"
               }`}
             >
               {loading ? (
                 <>
-                  <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                  <span className="w-3.5 h-3.5 border-2 border-current border-t-transparent rounded-full animate-spin" />
                   <span>
                     {isSignUp
                       ? isRtl
@@ -549,13 +563,13 @@ function LoginContent() {
             <button
               type="submit"
               disabled={loading || success || otpCode.length < 6}
-              className={`w-full py-3 rounded-xl text-xs font-bold text-white shadow-lg transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 ${
-                success ? "bg-emerald-600 hover:bg-emerald-500" : "btn-primary"
+              className={`w-full py-3 rounded-xl text-xs font-bold shadow-lg transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 ${
+                success ? "bg-emerald-600 hover:bg-emerald-500 text-white" : "btn-primary"
               }`}
             >
               {loading ? (
                 <>
-                  <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                  <span className="w-3.5 h-3.5 border-2 border-current border-t-transparent rounded-full animate-spin" />
                   <span>{isRtl ? "جارٍ التحقق..." : "Verifying Admin OTP..."}</span>
                 </>
               ) : success ? (
@@ -617,9 +631,13 @@ function LoginContent() {
           </Link>
           <span>•</span>
           <a
-            href={`https://wa.me/?text=${encodeURIComponent(
-              "Hi FLEXIR.AI Support, I need help signing in."
-            )}`}
+            href={
+              (process.env.NEXT_PUBLIC_SUPPORT_WHATSAPP || "").replace(/[^\d]/g, "")
+                ? `https://wa.me/${(process.env.NEXT_PUBLIC_SUPPORT_WHATSAPP || "").replace(/[^\d]/g, "")}?text=${encodeURIComponent(
+                    "Hi FLEXIR.AI Support, I need help signing in."
+                  )}`
+                : "mailto:support@flexir.ai?subject=FLEXIR.AI%20Sign-In%20Help"
+            }
             target="_blank"
             rel="noopener noreferrer"
             className="font-semibold text-emerald-400 hover:text-emerald-300 transition-colors"
@@ -641,14 +659,16 @@ function LoginContent() {
 
 export default function LoginPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="min-h-screen bg-slate-950 flex items-center justify-center text-xs text-slate-400">
-          Loading FLEXIR.AI...
-        </div>
-      }
-    >
-      <LoginContent />
-    </Suspense>
+    <GoogleAuthProvider>
+      <Suspense
+        fallback={
+          <div className="min-h-screen bg-slate-950 flex items-center justify-center text-xs text-slate-400">
+            Loading FLEXIR.AI...
+          </div>
+        }
+      >
+        <LoginContent />
+      </Suspense>
+    </GoogleAuthProvider>
   );
 }

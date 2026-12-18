@@ -687,6 +687,19 @@ export default function ProfileView({
                                 >
                                   Open email draft
                                 </a>
+                              ) : manager?.linkedin_url ? (
+                                <a
+                                  className="brass-cta"
+                                  href={manager.linkedin_url.startsWith("http") ? manager.linkedin_url : `https://${manager.linkedin_url}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                >
+                                  Open LinkedIn profile
+                                </a>
+                              ) : manager ? (
+                                <span className="font-mono text-[11px] text-[var(--ink-muted)]">
+                                  Direct email unavailable for this contact
+                                </span>
                               ) : (
                                 <button
                                   type="button"

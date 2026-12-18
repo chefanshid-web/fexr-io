@@ -64,9 +64,9 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    *,
-    *::before,
-    *::after {
+    *:not(.animate-spin):not([role="status"] *),
+    *:not(.animate-spin)::before,
+    *:not(.animate-spin)::after {
       animation-duration: 0.01ms !important;
       animation-iteration-count: 1 !important;
       transition-duration: 0.01ms !important;
@@ -301,6 +301,19 @@
 
 .animate-ticker-marquee {
   animation: ticker-marquee 38s linear infinite;
+}
+
+@keyframes loading-sweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
+}
+
+.animate-loading-sweep {
+  animation: loading-sweep 1.25s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 
 @media print {

@@ -1,7 +1,7 @@
 // frontend/src/app/community/page.tsx
 "use client";
 
-import { useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import Logo from "@/components/Logo";
@@ -56,18 +56,42 @@ export default function CommunityPage() {
     loadData();
   }, [router]);
 
+  const [modalError, setModalError] = useState("");
+  const redirectTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (redirectTimerRef.current) clearTimeout(redirectTimerRef.current);
+    };
+  }, []);
+
   const handleCreatePost = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newTitle.trim() || !newCompany.trim() || !newDescription.trim()) return;
+    const titleClean = newTitle.trim();
+    const companyClean = newCompany.trim();
+    const descClean = newDescription.trim();
+    if (titleClean.length < 2) {
+      setModalError("Job title must be at least 2 characters.");
+      return;
+    }
+    if (companyClean.length < 2) {
+      setModalError("Company name must be at least 2 characters.");
+      return;
+    }
+    if (descClean.length < 10) {
+      setModalError("Job description must be at least 10 characters.");
+      return;
+    }
 
     setSubmitting(true);
+    setModalError("");
     setError("");
     try {
       const created = await api.createCommunityPost({
-        title: newTitle.trim(),
-        company: newCompany.trim(),
+        title: titleClean,
+        company: companyClean,
         location: newLocation.trim() || undefined,
-        description: newDescription.trim(),
+        description: descClean,
       });
       setPosts([created, ...posts]);
       setShowCreateModal(false);
@@ -78,7 +102,7 @@ export default function CommunityPage() {
       setSuccessMsg("Job post shared with the community successfully!");
       setTimeout(() => setSuccessMsg(""), 3500);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to share job post.");
+      setModalError(err instanceof Error ? err.message : "Failed to share job post.");
     } finally {
       setSubmitting(false);
     }
@@ -87,13 +111,14 @@ export default function CommunityPage() {
   const handleInstantAnalyze = async (postId: string) => {
     setAnalyzingId(postId);
     setError("");
+    let redirecting = false;
     try {
       const app = await api.analyzeCommunityPost(postId);
       setSuccessMsg(`Job analyzed! Fit score: ${app.fit_score}%. Redirecting to Dashboard...`);
-      // Update user credits in local state
       const updatedUser = await api.getMe();
       setUser(updatedUser);
-      setTimeout(() => {
+      redirecting = true;
+      redirectTimerRef.current = setTimeout(() => {
         router.push("/dashboard");
       }, 1500);
     } catch (err: any) {
@@ -103,7 +128,9 @@ export default function CommunityPage() {
         setError(err instanceof Error ? err.message : "Failed to analyze community job.");
       }
     } finally {
-      setAnalyzingId(null);
+      if (!redirecting) {
+        setAnalyzingId(null);
+      }
     }
   };
 
@@ -111,7 +138,7 @@ export default function CommunityPage() {
   const hasSub = user?.subscription_tier === "pro_monthly";
 
   return (
-    <div className="min-h-screen bg-gray-50/50">
+    <div className="min-h-screen bg-gray-50 text-gray-900">
       {/* Top Navbar */}
       <header className="bg-white border-b border-gray-200 sticky top-0 z-40">
         <div className="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between">
@@ -252,25 +279,40 @@ export default function CommunityPage() {
 
       {/* Share Job Modal */}
       {showCreateModal && (
-        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+        <div role="dialog" aria-modal="true" aria-label="Share a Job Posting" className="fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between border-b border-gray-100 pb-3">
               <h3 className="text-base font-bold text-gray-900">Share a Job Posting</h3>
               <button
-                onClick={() => setShowCreateModal(false)}
+                type="button"
+                aria-label="Close modal"
+                onClick={() => {
+                  setShowCreateModal(false);
+                  setModalError("");
+                }}
                 className="text-gray-400 hover:text-gray-700 font-bold p-1"
               >
                 ✕
               </button>
             </div>
 
+            {modalError && (
+              <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                {modalError}
+              </div>
+            )}
+
             <form onSubmit={handleCreatePost} className="space-y-3.5">
               <div>
-                <label className="text-xs font-semibold text-gray-700 block mb-1">
+                <label htmlFor="community-post-title" className="text-xs font-semibold text-gray-700 block mb-1">
                   Target Job Title *
                 </label>
                 <input
+                  id="community-post-title"
+                  name="title"
                   type="text"
+                  minLength={2}
+                  maxLength={255}
                   placeholder="e.g. Senior Backend Engineer"
                   value={newTitle}
                   onChange={(e) => setNewTitle(e.target.value)}
@@ -281,11 +323,14 @@ export default function CommunityPage() {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="text-xs font-semibold text-gray-700 block mb-1">
+                  <label htmlFor="community-post-company" className="text-xs font-semibold text-gray-700 block mb-1">
                     Company Name *
                   </label>
                   <input
+                    id="community-post-company"
+                    name="company"
                     type="text"
+                    minLength={2}
                     placeholder="e.g. Careem / Tabby"
                     value={newCompany}
                     onChange={(e) => setNewCompany(e.target.value)}
@@ -294,11 +339,14 @@ export default function CommunityPage() {
                   />
                 </div>
                 <div>
-                  <label className="text-xs font-semibold text-gray-700 block mb-1">
+                  <label htmlFor="community-post-location" className="text-xs font-semibold text-gray-700 block mb-1">
                     Location
                   </label>
                   <input
+                    id="community-post-location"
+                    name="location"
                     type="text"
+                    maxLength={150}
                     placeholder="e.g. Dubai, UAE / Remote"
                     value={newLocation}
                     onChange={(e) => setNewLocation(e.target.value)}
@@ -308,11 +356,14 @@ export default function CommunityPage() {
               </div>
 
               <div>
-                <label className="text-xs font-semibold text-gray-700 block mb-1">
+                <label htmlFor="community-post-desc" className="text-xs font-semibold text-gray-700 block mb-1">
                   Job Description / Requirements *
                 </label>
                 <textarea
+                  id="community-post-desc"
+                  name="description"
                   rows={6}
+                  minLength={10}
                   placeholder="Paste the full job description or key requirements here..."
                   value={newDescription}
                   onChange={(e) => setNewDescription(e.target.value)}

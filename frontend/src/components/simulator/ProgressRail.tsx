@@ -60,7 +60,10 @@ export default function ProgressRail({
         })}
       </div>
 
-      <div className="hidden grid-cols-5 gap-1.5 sm:grid">
+      <div
+        className="hidden gap-1.5 sm:grid"
+        style={{ gridTemplateColumns: `repeat(${total}, minmax(0, 1fr))` }}
+      >
         {questions.map((question, index) => (
           <span
             key={`label-${question.index}`}

@@ -48,7 +48,9 @@ _MAX_RESUME_BYTES = 10 * 1024 * 1024
 
 
 def _enforce_rate_limit(request: Request) -> None:
-    ip = request.client.host if request.client else "unknown"
+    forwarded_for = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    cf_ip = (request.headers.get("cf-connecting-ip") or "").strip()
+    ip = cf_ip or forwarded_for or (request.client.host if request.client else "unknown")
     now = time.time()
     recent = [t for t in _PUBLIC_RATE_BUCKET[ip] if now - t < _RATE_WINDOW_SEC]
     if len(recent) >= _RATE_LIMIT:

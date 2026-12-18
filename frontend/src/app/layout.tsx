@@ -1,7 +1,6 @@
 import "./globals.css";
 import Script from "next/script";
 import { Instrument_Serif, JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
-import GoogleAuthProvider from "@/components/GoogleAuthProvider";
 import GlobalUXWidgets from "@/components/GlobalUXWidgets";
 import PageViewTracker from "@/components/PageViewTracker";
 import { MotionSystemProvider } from "@/components/motion/MotionSystem";
@@ -83,13 +82,11 @@ export default function RootLayout({
             `,
           }}
         />
-        <GoogleAuthProvider>
-          <MotionSystemProvider>
-            <PageViewTracker />
-            {children}
-            <GlobalUXWidgets />
-          </MotionSystemProvider>
-        </GoogleAuthProvider>
+        <MotionSystemProvider>
+          <PageViewTracker />
+          {children}
+          <GlobalUXWidgets />
+        </MotionSystemProvider>
       </body>
     </html>
   );

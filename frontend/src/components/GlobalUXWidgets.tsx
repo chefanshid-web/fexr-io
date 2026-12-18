@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import SupportModal from "@/components/SupportModal";
 import { api } from "@/lib/api";
@@ -18,6 +18,8 @@ export default function GlobalUXWidgets() {
   const [pwaDismissed, setPwaDismissed] = useState(true);
   const [showHelpMenu, setShowHelpMenu] = useState(false);
   const [showSupportModal, setShowSupportModal] = useState(false);
+  const [isAuthed, setIsAuthed] = useState(false);
+  const helpContainerRef = useRef<HTMLDivElement | null>(null);
 
   // Immersive routes (auth and the interview room) hide floating overlays so
   // they can never cover the microphone, transcript or submit controls.
@@ -29,7 +31,26 @@ export default function GlobalUXWidgets() {
 
   useEffect(() => {
     setShowHelpMenu(false);
+    setIsAuthed(api.isAuthenticated());
   }, [pathname]);
+
+  useEffect(() => {
+    if (!showHelpMenu) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setShowHelpMenu(false);
+    };
+    const onClickOutside = (e: MouseEvent) => {
+      if (helpContainerRef.current && !helpContainerRef.current.contains(e.target as Node)) {
+        setShowHelpMenu(false);
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("mousedown", onClickOutside);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("mousedown", onClickOutside);
+    };
+  }, [showHelpMenu]);
 
   useEffect(() => {
     const handleColdStart = (ev: Event) => {
@@ -72,14 +93,22 @@ export default function GlobalUXWidgets() {
 
   const handleInstallClick = async () => {
     if (!deferredPrompt) return;
-    await deferredPrompt.prompt();
-    await deferredPrompt.userChoice.catch(() => null);
-    dismissPwa();
+    try {
+      await deferredPrompt.prompt();
+      await deferredPrompt.userChoice.catch(() => null);
+    } catch {
+      // Browser declined or prompt already consumed
+    } finally {
+      dismissPwa();
+    }
   };
 
-  const whatsappHelpUrl = `https://wa.me/?text=${encodeURIComponent(
-    "Hi FLEXIR.AI Support, I need help with my GCC application pack."
-  )}`;
+  const supportWhatsappNumber = (process.env.NEXT_PUBLIC_SUPPORT_WHATSAPP || "").replace(/[^\d]/g, "");
+  const whatsappHelpUrl = supportWhatsappNumber
+    ? `https://wa.me/${supportWhatsappNumber}?text=${encodeURIComponent(
+        "Hi FLEXIR.AI Support, I need help with my GCC application pack."
+      )}`
+    : null;
 
   return (
     <>
@@ -97,7 +126,7 @@ export default function GlobalUXWidgets() {
       )}
 
       {!immersive && !pwaDismissed && (deferredPrompt || showIosInstall) && (
-        <div className="fixed bottom-20 left-3 right-3 sm:bottom-5 sm:left-4 sm:right-auto sm:max-w-sm max-w-[calc(100vw-1.5rem)] z-40 bg-slate-900 text-white border border-slate-700 rounded-2xl px-4 py-3 shadow-2xl flex items-center justify-between gap-3 text-xs">
+        <div className="fixed bottom-36 left-3 right-3 sm:bottom-5 sm:left-4 sm:right-auto sm:max-w-sm max-w-[calc(100vw-1.5rem)] z-40 bg-slate-900 text-white border border-slate-700 rounded-2xl px-4 py-3 shadow-2xl flex items-center justify-between gap-3 text-xs">
           <div className="space-y-0.5">
             <div className="font-extrabold text-emerald-400">Install App on Home Screen</div>
             {showIosInstall && !deferredPrompt ? (
@@ -134,11 +163,11 @@ export default function GlobalUXWidgets() {
 
       {/* Floating Need Help Support Pill */}
       {!immersive ? (
-        <div className="fixed bottom-20 right-4 sm:bottom-6 sm:right-6 z-40 flex flex-col items-end gap-2">
+        <div ref={helpContainerRef} className="fixed bottom-5 right-4 sm:bottom-6 sm:right-6 z-40 flex flex-col items-end gap-2">
         {showHelpMenu && (
           <div className="bg-white border border-gray-200 rounded-2xl shadow-2xl p-3 w-56 space-y-2 text-xs animate-in fade-in slide-in-from-bottom-2 duration-150">
             <div className="font-bold text-gray-900 px-1">Need Help?</div>
-            {api.isAuthenticated() && (
+            {isAuthed && (
               <button
                 type="button"
                 onClick={() => {
@@ -150,20 +179,32 @@ export default function GlobalUXWidgets() {
                 Open Support Ticket
               </button>
             )}
-            <a
-              href={whatsappHelpUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={() => setShowHelpMenu(false)}
-              className="block w-full text-left px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold transition-colors"
-            >
-              WhatsApp Help Chat
-            </a>
+            {whatsappHelpUrl ? (
+              <a
+                href={whatsappHelpUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => setShowHelpMenu(false)}
+                className="block w-full text-left px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold transition-colors"
+              >
+                WhatsApp Help Chat
+              </a>
+            ) : (
+              <a
+                href="mailto:support@flexir.ai?subject=FLEXIR.AI%20Support"
+                onClick={() => setShowHelpMenu(false)}
+                className="block w-full text-left px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold transition-colors"
+              >
+                Email Support (support@flexir.ai)
+              </a>
+            )}
           </div>
         )}
 
         <button
           type="button"
+          aria-expanded={showHelpMenu}
+          aria-haspopup="menu"
           onClick={() => setShowHelpMenu((v) => !v)}
           className="px-4 py-2.5 rounded-full bg-slate-900 hover:bg-slate-800 text-white border border-slate-700 shadow-xl text-xs font-bold flex items-center gap-2 cursor-pointer transition-all hover:scale-105 active:scale-95"
         >

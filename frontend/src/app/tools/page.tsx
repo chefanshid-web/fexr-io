@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import Logo from "@/components/Logo";
 import { api, GratuitySalaryEstimateResponse } from "@/lib/api";
@@ -33,7 +33,13 @@ export default function UaeCareerToolsPage() {
   const [targetCountry, setTargetCountry] = useState("AE");
   const [experienceLevel, setExperienceLevel] = useState("mid");
   const [serverResult, setServerResult] = useState<GratuitySalaryEstimateResponse | null>(null);
+  const [serverError, setServerError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [isAuthed, setIsAuthed] = useState(false);
+
+  useEffect(() => {
+    setIsAuthed(api.isAuthenticated());
+  }, []);
 
   // Instant client calculation matching UAE Federal Decree-Law No. 33 of 2021
   const instantEstimate = useMemo(() => {
@@ -67,6 +73,7 @@ export default function UaeCareerToolsPage() {
   const handleCalculateServer = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
+    setServerError("");
     try {
       const res = await api.estimateGratuityAndSalary({
         basic_salary_aed: Math.max(0, Number(basicSalary) || 0),
@@ -77,8 +84,12 @@ export default function UaeCareerToolsPage() {
         experience_level: experienceLevel,
       });
       setServerResult(res);
-    } catch {
-      // Client calculation remains active seamlessly
+    } catch (err) {
+      setServerError(
+        err instanceof Error
+          ? err.message
+          : "Could not fetch live salary benchmark right now. Local gratuity estimate remains active."
+      );
     } finally {
       setLoading(false);
     }
@@ -99,10 +110,10 @@ export default function UaeCareerToolsPage() {
               60-Second Match
             </Link>
             <Link
-              href={api.isAuthenticated() ? "/dashboard" : "/login"}
+              href={isAuthed ? "/dashboard" : "/login"}
               className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white transition-colors"
             >
-              {api.isAuthenticated() ? "Open Workspace" : "Start Free"}
+              {isAuthed ? "Open Workspace" : "Start Free"}
             </Link>
           </div>
         </div>
@@ -135,42 +146,87 @@ export default function UaeCareerToolsPage() {
 
             <div className="space-y-3 text-xs">
               <div>
-                <label className="block font-semibold text-slate-300 mb-1">
+                <label htmlFor="tools-basic-salary" className="block font-semibold text-slate-300 mb-1">
                   Monthly Basic Salary (AED) — excludes allowances
                 </label>
                 <input
+                  id="tools-basic-salary"
+                  name="basic_salary_aed"
                   type="number"
                   min={0}
                   step="100"
                   value={basicSalary}
-                  onChange={(e) => setBasicSalary(e.target.value)}
+                  onChange={(e) => {
+                    setBasicSalary(e.target.value);
+                    setServerResult((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            total_gratuity_aed: undefined as any,
+                            daily_basic_wage_aed: undefined as any,
+                            first_five_years_aed: undefined as any,
+                            post_five_years_aed: undefined as any,
+                          }
+                        : null
+                    );
+                  }}
                   className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-white outline-none focus:border-emerald-500"
                 />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold text-slate-300 mb-1">
+                  <label htmlFor="tools-years-service" className="block font-semibold text-slate-300 mb-1">
                     Years of Continuous Service
                   </label>
                   <input
+                    id="tools-years-service"
+                    name="years_of_service"
                     type="number"
                     min={0}
                     max={50}
                     step="0.1"
                     value={yearsService}
-                    onChange={(e) => setYearsService(e.target.value)}
+                    onChange={(e) => {
+                      setYearsService(e.target.value);
+                      setServerResult((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              total_gratuity_aed: undefined as any,
+                              daily_basic_wage_aed: undefined as any,
+                              first_five_years_aed: undefined as any,
+                              post_five_years_aed: undefined as any,
+                            }
+                          : null
+                      );
+                    }}
                     className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-white outline-none focus:border-emerald-500"
                   />
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-slate-300 mb-1">
+                  <label htmlFor="tools-contract-type" className="block font-semibold text-slate-300 mb-1">
                     Contract Termination Type
                   </label>
                   <select
+                    id="tools-contract-type"
+                    name="contract_type"
                     value={contractType}
-                    onChange={(e) => setContractType(e.target.value)}
+                    onChange={(e) => {
+                      setContractType(e.target.value);
+                      setServerResult((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              total_gratuity_aed: undefined as any,
+                              daily_basic_wage_aed: undefined as any,
+                              first_five_years_aed: undefined as any,
+                              post_five_years_aed: undefined as any,
+                            }
+                          : null
+                      );
+                    }}
                     className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-white outline-none focus:border-emerald-500"
                   >
                     <option value="limited">Fixed-Term / Resignation</option>
@@ -228,8 +284,10 @@ export default function UaeCareerToolsPage() {
 
             <div className="space-y-3 text-xs">
               <div>
-                <label className="block font-semibold text-slate-300 mb-1">Target Role</label>
+                <label htmlFor="tools-target-role" className="block font-semibold text-slate-300 mb-1">Target Role</label>
                 <input
+                  id="tools-target-role"
+                  name="target_role"
                   type="text"
                   value={targetRole}
                   onChange={(e) => setTargetRole(e.target.value)}
@@ -246,8 +304,10 @@ export default function UaeCareerToolsPage() {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold text-slate-300 mb-1">GCC Market</label>
+                  <label htmlFor="tools-target-country" className="block font-semibold text-slate-300 mb-1">GCC Market</label>
                   <select
+                    id="tools-target-country"
+                    name="target_country"
                     value={targetCountry}
                     onChange={(e) => setTargetCountry(e.target.value)}
                     className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-white outline-none focus:border-blue-500"
@@ -261,8 +321,10 @@ export default function UaeCareerToolsPage() {
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-slate-300 mb-1">Seniority</label>
+                  <label htmlFor="tools-experience-level" className="block font-semibold text-slate-300 mb-1">Seniority</label>
                   <select
+                    id="tools-experience-level"
+                    name="experience_level"
                     value={experienceLevel}
                     onChange={(e) => setExperienceLevel(e.target.value)}
                     className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-white outline-none focus:border-blue-500"
@@ -283,6 +345,12 @@ export default function UaeCareerToolsPage() {
                 {loading ? "Calculating Benchmark & Script..." : "Calculate Salary Benchmark & Counter-Offer"}
               </button>
             </div>
+
+            {serverError && (
+              <div role="alert" className="rounded-2xl border border-rose-700/60 bg-rose-950/50 p-3 text-xs text-rose-200">
+                {serverError}
+              </div>
+            )}
 
             {serverResult?.salary_benchmark ? (
               <div className="bg-slate-950 border border-blue-800/60 rounded-2xl p-4 space-y-2.5 text-xs">

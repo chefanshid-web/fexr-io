@@ -250,7 +250,7 @@ export default function ProfileViewPage() {
           response.message ||
             `Application package ready for ${vacancy.job_title} at ${vacancy.company_name}.`
         );
-        await loadUser();
+        await Promise.all([loadUser(), loadApplications()]);
       } catch (err) {
         setError(
           err instanceof Error ? err.message : "We could not prepare this application."
@@ -259,7 +259,7 @@ export default function ProfileViewPage() {
         setGeneratingId(null);
       }
     },
-    [flashToast, loadUser]
+    [flashToast, loadApplications, loadUser]
   );
 
   // ---------------------------------------------------------------- payment return
@@ -293,6 +293,17 @@ export default function ProfileViewPage() {
       if (pending) {
         writePendingApply(null);
         setPendingApply(pending);
+        for (let i = 0; i < 6; i += 1) {
+          const freshMe = await api.getMe().catch(() => null);
+          const creditsNow = freshMe ? (freshMe.vacancy_credits ?? freshMe.credits ?? 0) : 0;
+          const isSubNow = freshMe?.subscription_tier === "pro_monthly";
+          const isFirstNow = freshMe ? (freshMe.free_unlocks_used ?? 0) === 0 : false;
+          if (isSubNow || isFirstNow || creditsNow >= 10) {
+            break;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 1500));
+        }
+        await loadUser();
         await generateFor(pending);
         return;
       }
@@ -363,7 +374,10 @@ export default function ProfileViewPage() {
   };
 
   const handleApply = async (vacancy: MatchedJobVacancy) => {
-    if (!user) return;
+    if (!user) {
+      setError("Still loading your account details — please wait a second and try again.");
+      return;
+    }
     const isAdmin = Boolean(user.is_admin || user.is_super_admin);
     const isFirstFree = (user.free_unlocks_used ?? 0) === 0;
     const credits = user.vacancy_credits ?? user.credits ?? 0;

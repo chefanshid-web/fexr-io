@@ -140,4 +140,4 @@ def login_google(
     db: Session = Depends(get_db),
 ) -> TokenResponse:
     """Accepts a Google ID token, verifies it, creates/logs in user, and returns standard JWT."""
-    return verify_and_login_google(payload.token, db)
+    return verify_and_login_google(payload.token, db, referral_code=payload.referral_code)

@@ -341,9 +341,9 @@ def test_support_ticket_flow_and_admin_refund(client: TestClient, db_session: Se
     assert resolved_data["status"] == "resolved"
     assert resolved_data["admin_notes"] == "Verified bounce. 1 credit refunded to user."
 
-    # Verify credit refunded to candidate (0 -> 1)
+    # Verify contact credit refunded to candidate (0 -> 1)
     db_session.refresh(user)
-    assert user.credits == 1
+    assert user.contact_credits == 1
 
     # Verify transaction marked refunded
     db_session.refresh(tx)

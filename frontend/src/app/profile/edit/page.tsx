@@ -99,6 +99,8 @@ export default function ProfilePage() {
   const [editingRoleId, setEditingRoleId] = useState<string | null>(null);
   const [showAddEducationModal, setShowAddEducationModal] = useState(false);
   const [editingEduId, setEditingEduId] = useState<string | null>(null);
+  const [editingEduIdx, setEditingEduIdx] = useState<number | null>(null);
+  const [modalError, setModalError] = useState("");
   const [showPhotoUploader, setShowPhotoUploader] = useState(false);
   const [photoPreview, setPhotoPreview] = useState<string | null>(null);
 
@@ -181,16 +183,26 @@ export default function ProfilePage() {
   };
 
   const handlePhotoUpload = async (file: File) => {
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+      setError("Please choose a JPG, PNG, or WebP photo.");
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      setError("Profile photo must be under 2 MB.");
+      return;
+    }
     setSaving(true);
     setError("");
+    const prevPreview = photoPreview;
     try {
       const base64 = await fileToBase64(file);
+      const updated = await api.updateProfile({ photo_data: base64 });
       setPhotoPreview(base64);
       setShowPhotoUploader(false);
-      const updated = await api.updateProfile({ photo_data: base64 });
       applyProfile(updated);
       flashSuccess("Photo updated!");
     } catch (err) {
+      setPhotoPreview(prevPreview);
       setError(err instanceof Error ? err.message : "Failed to upload photo");
     } finally {
       setSaving(false);
@@ -201,22 +213,26 @@ export default function ProfilePage() {
 
   const openAddRole = () => {
     setEditingRoleId(null);
+    setModalError("");
     setRoleForm(emptyRole());
     setShowAddRoleModal(true);
   };
 
   const handleEditRole = (role: WorkHistoryItem) => {
     setEditingRoleId(role.id ?? null);
+    setModalError("");
     setRoleForm({ ...role, highlights: [...(role.highlights ?? [])] });
     setShowAddRoleModal(true);
   };
 
-  const handleDeleteRole = async (id: string) => {
+  const handleDeleteRole = async (id: string, fallbackIdx?: number) => {
     if (!profile) return;
     setSaving(true);
     setError("");
     try {
-      const next = workHistory.filter((role) => role.id !== id);
+      const next = workHistory.filter((role, idx) =>
+        role.id ? role.id !== id : idx !== fallbackIdx
+      );
       const updated = await api.updateProfile({ work_history: next });
       setProfile(updated);
       flashSuccess("Role removed.");
@@ -229,9 +245,10 @@ export default function ProfilePage() {
 
   const saveRole = async () => {
     if (!roleForm.job_title.trim() || !roleForm.company.trim() || !roleForm.start_date) {
-      setError("Job title, company and start date are required.");
+      setModalError("Job title, company and start date are required.");
       return;
     }
+    setModalError("");
     setSaving(true);
     setError("");
     try {
@@ -258,7 +275,7 @@ export default function ProfilePage() {
       setRoleForm(emptyRole());
       flashSuccess("Work history saved!");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save work history");
+      setModalError(err instanceof Error ? err.message : "Failed to save work history");
     } finally {
       setSaving(false);
     }
@@ -268,22 +285,28 @@ export default function ProfilePage() {
 
   const openAddEducation = () => {
     setEditingEduId(null);
+    setEditingEduIdx(null);
+    setModalError("");
     setEduForm(emptyEducation());
     setShowAddEducationModal(true);
   };
 
-  const handleEditEducation = (item: EducationHistoryItem) => {
+  const handleEditEducation = (item: EducationHistoryItem, idx?: number) => {
     setEditingEduId(item.id ?? null);
+    setEditingEduIdx(typeof idx === "number" ? idx : null);
+    setModalError("");
     setEduForm({ ...item });
     setShowAddEducationModal(true);
   };
 
-  const handleDeleteEducation = async (id: string) => {
+  const handleDeleteEducation = async (id: string, fallbackIdx?: number) => {
     if (!profile) return;
     setSaving(true);
     setError("");
     try {
-      const next = educationHistory.filter((item) => item.id !== id);
+      const next = educationHistory.filter((item, idx) =>
+        item.id ? item.id !== id : idx !== fallbackIdx
+      );
       const updated = await api.updateProfile({ education_history: next });
       setProfile(updated);
       flashSuccess("Education entry removed.");
@@ -296,9 +319,10 @@ export default function ProfilePage() {
 
   const saveEducation = async () => {
     if (!eduForm.degree.trim() || !eduForm.institution.trim()) {
-      setError("Degree and institution are required.");
+      setModalError("Degree and institution are required.");
       return;
     }
+    setModalError("");
     setSaving(true);
     setError("");
     try {
@@ -312,6 +336,8 @@ export default function ProfilePage() {
         const idx = next.findIndex((item) => item.id === editingEduId);
         if (idx >= 0) next[idx] = { ...payload, id: editingEduId };
         else next.push({ ...payload, id: editingEduId });
+      } else if (editingEduIdx !== null && editingEduIdx >= 0 && editingEduIdx < next.length) {
+        next[editingEduIdx] = { ...payload, id: next[editingEduIdx].id };
       } else {
         next.push({ ...payload, id: undefined });
       }
@@ -319,10 +345,11 @@ export default function ProfilePage() {
       setProfile(updated);
       setShowAddEducationModal(false);
       setEditingEduId(null);
+      setEditingEduIdx(null);
       setEduForm(emptyEducation());
       flashSuccess("Education saved!");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save education");
+      setModalError(err instanceof Error ? err.message : "Failed to save education");
     } finally {
       setSaving(false);
     }
@@ -668,15 +695,17 @@ export default function ProfilePage() {
                             </ul>
                           )}
                         </div>
-                        <div className="flex items-center gap-1.5 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+                        <div className="flex items-center gap-1.5 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100 transition-opacity">
                           <button
+                            type="button"
                             onClick={() => handleEditRole(role)}
                             className="px-3 py-1.5 bg-gray-50 hover:bg-blue-50 text-blue-600 hover:text-blue-700 border border-gray-200 rounded-lg text-[11px] font-medium transition-colors"
                           >
                             Edit
                           </button>
                           <button
-                            onClick={() => handleDeleteRole(role.id || String(idx))}
+                            type="button"
+                            onClick={() => handleDeleteRole(role.id || String(idx), idx)}
                             className="px-3 py-1.5 bg-gray-50 hover:bg-red-50 text-gray-600 hover:text-red-600 border border-gray-200 rounded-lg text-[11px] font-medium transition-colors"
                           >
                             Delete
@@ -726,15 +755,17 @@ export default function ProfilePage() {
                             {[item.field_of_study, item.year].filter(Boolean).join(" · ")}
                           </p>
                         </div>
-                        <div className="flex items-center gap-1.5 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+                        <div className="flex items-center gap-1.5 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100 transition-opacity">
                           <button
-                            onClick={() => handleEditEducation(item)}
+                            type="button"
+                            onClick={() => handleEditEducation(item, idx)}
                             className="px-3 py-1.5 bg-gray-50 hover:bg-blue-50 text-blue-600 hover:text-blue-700 border border-gray-200 rounded-lg text-[11px] font-medium transition-colors"
                           >
                             Edit
                           </button>
                           <button
-                            onClick={() => handleDeleteEducation(item.id || String(idx))}
+                            type="button"
+                            onClick={() => handleDeleteEducation(item.id || String(idx), idx)}
                             className="px-3 py-1.5 bg-gray-50 hover:bg-red-50 text-gray-600 hover:text-red-600 border border-gray-200 rounded-lg text-[11px] font-medium transition-colors"
                           >
                             Delete
@@ -802,14 +833,19 @@ export default function ProfilePage() {
       </main>
 
       {showAddRoleModal && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+        <div role="dialog" aria-modal="true" aria-label={editingRoleId ? "Edit role" : "Add work experience"} className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto p-5 space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-gray-900">
                 {editingRoleId ? "Edit role" : "Add work experience"}
               </h3>
-              <button onClick={() => setShowAddRoleModal(false)} className="text-gray-400 hover:text-gray-700">✕</button>
+              <button type="button" aria-label="Close role dialog" onClick={() => setShowAddRoleModal(false)} className="text-gray-400 hover:text-gray-700">✕</button>
             </div>
+            {modalError && (
+              <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                {modalError}
+              </div>
+            )}
 
             <div className="grid sm:grid-cols-2 gap-3">
               <div className="sm:col-span-2">
@@ -902,14 +938,19 @@ export default function ProfilePage() {
       )}
 
       {showAddEducationModal && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+        <div role="dialog" aria-modal="true" aria-label={editingEduId || editingEduIdx !== null ? "Edit education" : "Add education"} className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl w-full max-w-md p-5 space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-gray-900">
-                {editingEduId ? "Edit education" : "Add education"}
+                {editingEduId || editingEduIdx !== null ? "Edit education" : "Add education"}
               </h3>
-              <button onClick={() => setShowAddEducationModal(false)} className="text-gray-400 hover:text-gray-700">✕</button>
+              <button type="button" aria-label="Close education dialog" onClick={() => setShowAddEducationModal(false)} className="text-gray-400 hover:text-gray-700">✕</button>
             </div>
+            {modalError && (
+              <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                {modalError}
+              </div>
+            )}
 
             <div className="space-y-3">
               <div>

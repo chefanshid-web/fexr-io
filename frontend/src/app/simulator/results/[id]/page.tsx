@@ -61,7 +61,20 @@ function SimulatorResultsContent() {
           setSession(sess);
           if (sess.application_id) {
             const appDetail = await api.getApplicationDetail(sess.application_id).catch(() => null);
-            if (!cancelled && appDetail) setApplication(appDetail);
+            if (!cancelled && appDetail) {
+              setApplication(appDetail);
+              if (appDetail.has_unlocked_manager && appDetail.line_manager_info) {
+                const lm = appDetail.line_manager_info as any;
+                setManagerUnlocked({
+                  name: lm.name || "Hiring Manager",
+                  title: lm.title || "Direct Manager",
+                  linkedin_url: lm.linkedin_url,
+                  email: lm.email,
+                  drafted_message: lm.drafted_message || "",
+                  is_fallback: Boolean(lm.is_fallback),
+                });
+              }
+            }
           }
           return;
         }
@@ -71,6 +84,17 @@ function SimulatorResultsContent() {
         if (cancelled) return;
         if (appDetail) {
           setApplication(appDetail);
+          if (appDetail.has_unlocked_manager && appDetail.line_manager_info) {
+            const lm = appDetail.line_manager_info as any;
+            setManagerUnlocked({
+              name: lm.name || "Hiring Manager",
+              title: lm.title || "Direct Manager",
+              linkedin_url: lm.linkedin_url,
+              email: lm.email,
+              drafted_message: lm.drafted_message || "",
+              is_fallback: Boolean(lm.is_fallback),
+            });
+          }
         } else {
           setLoadError("This scorecard could not be found, or it belongs to another account.");
         }
@@ -136,15 +160,32 @@ function SimulatorResultsContent() {
       const res = await api.unlockLineManager(linkedAppId);
       setManagerUnlocked(res);
     } catch (err: any) {
-      if (err?.message?.includes("402") || err?.message?.toLowerCase().includes("credit")) {
+      const msg = err instanceof Error ? err.message : "Could not unlock the manager details.";
+      if (msg.includes("402") || msg.toLowerCase().includes("insufficient credits")) {
         setShowPaymentModal(true);
       } else {
-        setErrorMsg("Could not unlock the manager details.");
+        setErrorMsg(msg);
       }
     } finally {
       setUnlockingManager(false);
     }
   };
+
+  useEffect(() => {
+    if (loading || !linkedAppId || typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("payment") !== "success") return;
+    window.history.replaceState({}, "", `/simulator/results/${routeId}`);
+    void (async () => {
+      for (let i = 0; i < 6; i += 1) {
+        const me = await api.getMe().catch(() => null);
+        if (me && (me.contact_credits ?? me.credits ?? 0) >= 1) break;
+        await new Promise((r) => setTimeout(r, 1500));
+      }
+      await handleUnlockManager();
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, linkedAppId]);
 
   const evaluations = session?.summary?.evaluations || session?.evaluations || [];
   const role =
@@ -326,6 +367,10 @@ function SimulatorResultsContent() {
         isOpen={showPaymentModal}
         onClose={() => setShowPaymentModal(false)}
         defaultTier="tier_contact_1"
+        allowedTiers={["tier_contact_1"]}
+        applicationId={linkedAppId || null}
+        addManager
+        returnPath={`/simulator/results/${routeId}`}
       />
     </div>
   );

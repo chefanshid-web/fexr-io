@@ -523,8 +523,9 @@ def _build_bundle_attachments(
                 target_company=company_name,
                 ats_score=None,
             )
+            safe_job_part = re.sub(r"[^A-Za-z0-9._-]+", "_", job_title).strip("_") or "Position"
             attachments.append({
-                "filename": f"Tailored_CV_{job_title.replace(' ', '_')}.pdf",
+                "filename": f"Tailored_CV_{safe_job_part}.pdf",
                 "content": list(cv_bytes),
             })
             try:
@@ -535,7 +536,7 @@ def _build_bundle_attachments(
                     target_company=company_name,
                 )
                 attachments.append({
-                    "filename": f"Tailored_CV_{job_title.replace(' ', '_')}.docx",
+                    "filename": f"Tailored_CV_{safe_job_part}.docx",
                     "content": list(cv_docx_bytes),
                 })
             except Exception as cv_docx_err:
@@ -550,8 +551,9 @@ def _build_bundle_attachments(
                 target_company=company_name,
                 photo_data=photo_data,
             )
+            safe_company_part = re.sub(r"[^A-Za-z0-9._-]+", "_", company_name).strip("_") or "Company"
             attachments.append({
-                "filename": f"STAR_Cover_Letter_{company_name.replace(' ', '_')}.pdf",
+                "filename": f"STAR_Cover_Letter_{safe_company_part}.pdf",
                 "content": list(cl_bytes),
             })
             try:
@@ -563,7 +565,7 @@ def _build_bundle_attachments(
                     photo_data=photo_data,
                 )
                 attachments.append({
-                    "filename": f"STAR_Cover_Letter_{company_name.replace(' ', '_')}.docx",
+                    "filename": f"STAR_Cover_Letter_{safe_company_part}.docx",
                     "content": list(cl_docx_bytes),
                 })
             except Exception as cl_docx_err:
@@ -571,17 +573,19 @@ def _build_bundle_attachments(
 
         prep_text = assets_map.get("prep_pack", "")
         if prep_text:
+            safe_job_part = re.sub(r"[^A-Za-z0-9._-]+", "_", job_title).strip("_") or "Position"
             prep_bytes = generate_prep_pack_pdf(prep_text, target_role=job_title, target_company=company_name)
             attachments.append({
-                "filename": f"Interview_Prep_Pack_{job_title.replace(' ', '_')}.pdf",
+                "filename": f"Interview_Prep_Pack_{safe_job_part}.pdf",
                 "content": list(prep_bytes),
             })
 
         brief_text = assets_map.get("brief", "")
         if brief_text:
+            safe_company_part = re.sub(r"[^A-Za-z0-9._-]+", "_", company_name).strip("_") or "Company"
             brief_bytes = generate_asset_pdf("brief", brief_text, job_title, company_name, clean_candidate)
             attachments.append({
-                "filename": f"Executive_Brief_{company_name.replace(' ', '_')}.pdf",
+                "filename": f"Executive_Brief_{safe_company_part}.pdf",
                 "content": list(brief_bytes),
             })
     except Exception as pdf_err:
@@ -954,7 +958,7 @@ class EmailService:
             try:
                 resend.api_key = settings.RESEND_API_KEY
                 resend.Emails.send({
-                    "from": "FLEXIR.AI <onboarding@resend.dev>",
+                    "from": _resend_from_address(),
                     "to": [to_email],
                     "subject": subject,
                     "html": html_body,

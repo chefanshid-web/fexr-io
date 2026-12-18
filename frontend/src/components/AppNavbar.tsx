@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { usePathname, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useState } from "react";
 import { motion } from "motion/react";
 import { api, UserResponse } from "@/lib/api";
 import Logo from "@/components/Logo";
@@ -15,12 +15,51 @@ const NAV_ITEMS = [
   { href: "/simulator", label: "Mock Interview" },
 ] as const;
 
-function isActivePath(pathname: string, item: (typeof NAV_ITEMS)[number]): boolean {
+function isActivePath(pathname: string, tab: string | null, item: (typeof NAV_ITEMS)[number]): boolean {
   const match = "match" in item ? item.match : item.href;
   if (match === "/dashboard") {
-    return pathname === "/dashboard" || pathname.startsWith("/dashboard");
+    const onDashboard = pathname === "/dashboard" || pathname.startsWith("/dashboard");
+    if (!onDashboard) return false;
+    return item.label === "My Packs" ? tab === "packs" : tab !== "packs";
   }
   return pathname === item.href || pathname.startsWith(`${item.href}/`);
+}
+
+function AppNavbarNav({ pathname }: { pathname: string }) {
+  const searchParams = useSearchParams();
+  const tab = searchParams.get("tab");
+
+  return (
+    <nav
+      aria-label="Primary"
+      className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto sm:justify-center"
+    >
+      {NAV_ITEMS.map((item) => {
+        const active = isActivePath(pathname, tab, item);
+        return (
+          <Link
+            key={item.label}
+            href={item.href}
+            aria-current={active ? "page" : undefined}
+            className={`relative whitespace-nowrap rounded-control px-3 py-1.5 text-xs font-semibold transition-colors duration-150 ${
+              active
+                ? "text-[var(--ink-primary)]"
+                : "text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+            }`}
+          >
+            {active && (
+              <motion.span
+                layoutId="appnav-active-pill"
+                transition={TACTILE_SPRING}
+                className="absolute inset-0 -z-10 rounded-control border hairline bg-[var(--surface-elevated)]"
+              />
+            )}
+            {item.label}
+          </Link>
+        );
+      })}
+    </nav>
+  );
 }
 
 export default function AppNavbar() {
@@ -44,11 +83,16 @@ export default function AppNavbar() {
   const isAdmin = Boolean(user?.is_admin || user?.is_super_admin || user?.role === "admin");
   const isSubscribed = user?.subscription_tier === "pro_monthly";
   const credits = user?.vacancy_credits ?? user?.credits ?? 0;
-  const creditsLabel = isSubscribed
-    ? "Unlimited"
-    : credits > 0
-      ? `${credits} Credit${credits === 1 ? "" : "s"}`
-      : "1 Free";
+  const freeAvailable = user ? (user.free_unlocks_used ?? 0) === 0 : false;
+  const creditsLabel = !user
+    ? "..."
+    : isSubscribed
+      ? "Unlimited"
+      : credits > 0
+        ? `${credits} Credit${credits === 1 ? "" : "s"}`
+        : freeAvailable
+          ? "1 Free"
+          : "0 Credits";
 
   return (
     <header className="sticky top-0 z-30 border-b hairline bg-[var(--surface-base)]/92 backdrop-blur-md">
@@ -59,35 +103,9 @@ export default function AppNavbar() {
           </Link>
         </div>
 
-        <nav
-          aria-label="Primary"
-          className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto sm:justify-center"
-        >
-          {NAV_ITEMS.map((item) => {
-            const active = isActivePath(pathname, item) && item.label !== "My Packs";
-            return (
-              <Link
-                key={item.label}
-                href={item.href}
-                aria-current={active ? "page" : undefined}
-                className={`relative whitespace-nowrap rounded-control px-3 py-1.5 text-xs font-semibold transition-colors duration-150 ${
-                  active
-                    ? "text-[var(--ink-primary)]"
-                    : "text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
-                }`}
-              >
-                {active && (
-                  <motion.span
-                    layoutId="appnav-active-pill"
-                    transition={TACTILE_SPRING}
-                    className="absolute inset-0 -z-10 rounded-control border hairline bg-[var(--surface-elevated)]"
-                  />
-                )}
-                {item.label}
-              </Link>
-            );
-          })}
-        </nav>
+        <Suspense fallback={<div className="flex-1" />}>
+          <AppNavbarNav pathname={pathname} />
+        </Suspense>
 
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
           <span
