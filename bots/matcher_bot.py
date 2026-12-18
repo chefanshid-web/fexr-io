@@ -18,16 +18,89 @@ import time
 from typing import Any, Optional
 
 from google import genai
+from google.genai import types as genai_types
 from sqlalchemy.orm import Session
 
 from config import settings
 from enums import ApplicationStatus
 from models import JobApplication, JobPosting, Profile, User
+from services.cv_normalizer import (
+    clean_bullets,
+    is_placeholder_text,
+    normalize_resume_text,
+    normalize_structured_cv,
+    resolve_candidate_location,
+    strip_placeholders,
+    strip_white_label_artifacts,
+)
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_MODEL = "gemini-3.5-flash"
 MODELS_CASCADE = ["gemini-3.5-flash", "gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-3.8-flash"]
+
+
+def _clean_text_fragment(value: Any) -> str:
+    if value is None:
+        return ""
+    cleaned = normalize_resume_text(strip_placeholders(strip_white_label_artifacts(str(value))))
+    return "" if is_placeholder_text(cleaned) else cleaned
+
+
+def _coerce_raw_entries(raw_items: Any, kind: str) -> list[dict[str, Any]]:
+    """Coerces list of dicts/strings into dict items suitable for normalize_structured_cv."""
+    if not isinstance(raw_items, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for item in raw_items:
+        if isinstance(item, dict):
+            out.append(item)
+        elif item is not None:
+            txt = _clean_text_fragment(item)
+            if not txt:
+                continue
+            if kind == "work":
+                out.append({"job_title": "", "company": "", "highlights": [txt]})
+            else:
+                out.append({"degree": txt, "institution": ""})
+    return out
+
+
+def _clean_profile_for_matching(profile: Any) -> dict[str, Any]:
+    """Pre-cleans profile work, education, skills, and location via cv_normalizer."""
+    raw_intake = getattr(profile, "raw_intake_answers", None)
+    if not isinstance(raw_intake, dict):
+        raw_intake = {}
+
+    raw_work = getattr(profile, "work_history", None) or getattr(profile, "experience", None) or []
+    raw_edu = getattr(profile, "education_history", None) or getattr(profile, "education", None) or []
+
+    normalized = normalize_structured_cv({
+        "first_name": getattr(profile, "first_name", "") or "",
+        "last_name": getattr(profile, "last_name", "") or "",
+        "current_location": getattr(profile, "current_location", "") or "",
+        "city": raw_intake.get("city") or "",
+        "country": raw_intake.get("country") or "",
+        "target_country": getattr(profile, "target_country", None) or "AE",
+        "target_job_title": getattr(profile, "target_job_title", None) or "",
+        "summary": getattr(profile, "headline", None) or raw_intake.get("summary") or "",
+        "skills": list(getattr(profile, "skills", None) or []),
+        "work_history": _coerce_raw_entries(raw_work, "work"),
+        "education_items": _coerce_raw_entries(raw_edu, "edu"),
+    })
+
+    transferable_clean: list[str] = []
+    seen_t: set[str] = set()
+    for s in (getattr(profile, "transferable_skills", None) or []):
+        cs = _clean_text_fragment(s)
+        if cs and cs.lower() not in seen_t:
+            seen_t.add(cs.lower())
+            transferable_clean.append(cs)
+
+    normalized["transferable_skills"] = transferable_clean
+    normalized["target_industry"] = _clean_text_fragment(getattr(profile, "target_industry", None)) or "General"
+    normalized["target_company_type"] = _clean_text_fragment(getattr(profile, "target_company_type", None)) or "Corporate"
+    return normalized
 
 
 class MatcherBot:
@@ -64,9 +137,9 @@ class MatcherBot:
         analysis = self._evaluate_fit(profile, job_title, jd_text)
 
         # 3. Save extracted keywords to posting and record transferable skills to candidate profile
-        matched = analysis.get("matched_skills", [])
-        missing = analysis.get("missing_skills", [])
-        transferable = analysis.get("transferable_skills", [])
+        matched = [s for s in (_clean_text_fragment(x) for x in (analysis.get("matched_skills") or [])) if s]
+        missing = [s for s in (_clean_text_fragment(x) for x in (analysis.get("missing_skills") or [])) if s]
+        transferable = [s for s in (_clean_text_fragment(x) for x in (analysis.get("transferable_skills") or [])) if s]
 
         job.extracted_keywords = list(dict.fromkeys(matched + missing + transferable))
 
@@ -85,8 +158,8 @@ class MatcherBot:
             job_posting_id=job.id,
             status=ApplicationStatus.MATCHED,
             fit_score=analysis.get("fit_score", 75),
-            matched_skills=analysis.get("matched_skills", []),
-            missing_skills=analysis.get("missing_skills", []),
+            matched_skills=matched,
+            missing_skills=missing,
             predicted_assessments=analysis.get("predicted_assessments", []),
             line_manager_info=None,
         )
@@ -96,18 +169,24 @@ class MatcherBot:
         return application
 
     def _evaluate_fit(self, profile: Profile, job_title: str, jd_text: str) -> dict[str, Any]:
-        """Prompts Gemini to return structured JSON match evaluation."""
+        """Prompts Gemini to return structured JSON match evaluation using normalized profile data."""
+        cleaned_profile = _clean_profile_for_matching(profile)
+        clean_skills = cleaned_profile.get("skills") or []
+        clean_work = cleaned_profile.get("work_history") or []
+        clean_edu = cleaned_profile.get("education_items") or []
+        clean_target_title = cleaned_profile.get("target_job_title") or job_title
+
         prompt = f"""
-You are an expert ATS (Applicant Tracking System) and hiring evaluator for GCC job markets.
+You are an expert ATS (Applicant Tracking System) and hiring evaluator for GCC and international job markets.
 Analyze candidate profile against the Job Description.
 
-Candidate Skills: {', '.join(profile.skills or [])}
-Candidate Experience: {json.dumps(profile.experience or [])}
-Candidate Education: {json.dumps(profile.education or [])}
+Candidate Skills: {', '.join(clean_skills)}
+Candidate Experience: {json.dumps(clean_work)}
+Candidate Education: {json.dumps(clean_edu)}
 Target Role (Evaluated Posting): {job_title}
-Candidate Edited Target Job Title (Career Pivot): {profile.target_job_title or job_title}
-Target Industry: {profile.target_industry or 'General'}
-Target Company Type: {profile.target_company_type or 'Corporate'}
+Candidate Edited Target Job Title (Career Pivot): {clean_target_title}
+Target Industry: {cleaned_profile.get('target_industry', 'General')}
+Target Company Type: {cleaned_profile.get('target_company_type', 'Corporate')}
 Job Description:
 {jd_text[:3000]}
 
@@ -121,12 +200,12 @@ Return STRICT JSON only matching this format:
   "missing_skills": ["list", "of", "missing", "skills"],
   "transferable_skills": ["list", "of", "inferred", "transferable", "skills", "matching", "JD"],
   "predicted_assessments": [
-    {{"type": "situational_judgement", "description": "GCC cultural alignment & leadership scenarios"}},
-    {{"type": "technical_coding", "description": "Data structures & API system design"}}
+    {{"type": "situational_judgement", "description": "Cultural alignment & leadership scenarios"}},
+    {{"type": "technical_coding", "description": "Domain execution & system design"}}
   ]
 }}
 """
-        raw_text = self._call_model(prompt)
+        raw_text = self._call_model(prompt, json_mode=True)
         clean_text = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text, flags=re.MULTILINE).strip()
         try:
             parsed = json.loads(clean_text)
@@ -135,31 +214,36 @@ Return STRICT JSON only matching this format:
         except Exception as exc:
             logger.warning(f"MatcherBot JSON parse fallback for '{job_title}': {exc}")
 
-        skills = list(profile.skills or ["Domain Expertise", "Operations", "Communication"])
+        skills = list(clean_skills or ["Domain Expertise", "Operations", "Communication"])
         jd_lower = (jd_text or "").lower()
         matched = [s for s in skills if s.lower() in jd_lower] or skills[:3]
         return {
             "fit_score": 86,
             "matched_skills": matched,
             "missing_skills": ["GCC Regional Experience"] if "gcc" not in jd_lower else [],
-            "transferable_skills": list(profile.transferable_skills or skills[:3]),
+            "transferable_skills": list(cleaned_profile.get("transferable_skills") or skills[:3]),
             "predicted_assessments": [
                 {"type": "situational_judgement", "description": f"Role-specific situational judgement & problem-solving scenario for {job_title}"},
                 {"type": "star_behavioral", "description": "Cross-functional execution & measurable impact evaluation"},
             ],
         }
 
-    def _call_model(self, prompt: str) -> str:
+    def _call_model(self, prompt: str, json_mode: bool = False) -> str:
         api_key = (getattr(settings, "GEMINI_API_KEY", "") or "").strip()
         if not api_key or api_key.startswith(("AIzaSy_mock", "AIzaSyFake")) or api_key.startswith("test_"):
             return ""
         client = genai.Client(api_key=api_key)
+        config = (
+            genai_types.GenerateContentConfig(response_mime_type="application/json", temperature=0.1)
+            if json_mode
+            else None
+        )
         for model in MODELS_CASCADE:
             try:
-                response = client.models.generate_content(
-                    model=model,
-                    contents=prompt,
-                )
+                kwargs: dict[str, Any] = {"model": model, "contents": prompt}
+                if config is not None:
+                    kwargs["config"] = config
+                response = client.models.generate_content(**kwargs)
                 if response.text:
                     return response.text.strip()
             except Exception as exc:
@@ -174,7 +258,65 @@ _ATS_STOPWORDS = {
     "dhabi", "saudi", "arabia", "qatar", "doha", "looking", "seeking", "focused", "across",
     "strong", "proven", "skills", "experience", "candidate", "requirements", "responsibilities",
     "high", "growth", "group", "company", "region", "mena", "years", "including", "ability",
+    "must", "preferred", "minimum", "plus", "apply", "please", "opportunity", "position",
+    "environment", "fast", "paced", "ensure", "support", "join", "build", "deliver", "into",
+    "within", "their", "them", "they", "over", "more", "than", "well", "such", "also",
 }
+
+_ARABIC_MONTHS: dict[int, str] = {
+    1: "يناير",
+    2: "فبراير",
+    3: "مارس",
+    4: "أبريل",
+    5: "مايو",
+    6: "يونيو",
+    7: "يوليو",
+    8: "أغسطس",
+    9: "سبتمبر",
+    10: "أكتوبر",
+    11: "نوفمبر",
+    12: "ديسمبر",
+}
+
+_EN_MONTH_TO_NUM: dict[str, int] = {
+    "january": 1, "jan": 1, "february": 2, "feb": 2, "march": 3, "mar": 3,
+    "april": 4, "apr": 4, "may": 5, "june": 6, "jun": 6,
+    "july": 7, "jul": 7, "august": 8, "aug": 8, "september": 9, "sep": 9, "sept": 9,
+    "october": 10, "oct": 10, "november": 11, "nov": 11, "december": 12, "dec": 12,
+}
+
+
+def format_arabic_date(date_input: Any = None) -> str:
+    """Formats a datetime or English date string into natural Arabic date (e.g. '19 ديسمبر 2026')."""
+    if hasattr(date_input, "month") and hasattr(date_input, "day") and hasattr(date_input, "year"):
+        return f"{date_input.day} {_ARABIC_MONTHS.get(date_input.month, str(date_input.month))} {date_input.year}"
+    raw = str(date_input or "").strip()
+    if not raw:
+        from datetime import datetime, timezone
+        now = datetime.now(timezone.utc)
+        return f"{now.day} {_ARABIC_MONTHS[now.month]} {now.year}"
+    if re.search(r"[\u0600-\u06FF]", raw):
+        return raw
+    m = re.match(r"^\s*([A-Za-z]+)\s+(\d{1,2}),?\s+(\d{4})\s*$", raw)
+    if m:
+        month_num = _EN_MONTH_TO_NUM.get(m.group(1).lower())
+        if month_num:
+            return f"{int(m.group(2))} {_ARABIC_MONTHS[month_num]} {m.group(3)}"
+    m2 = re.match(r"^\s*(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})\s*$", raw)
+    if m2:
+        month_num = _EN_MONTH_TO_NUM.get(m2.group(2).lower())
+        if month_num:
+            return f"{int(m2.group(1))} {_ARABIC_MONTHS[month_num]} {m2.group(3)}"
+    return raw
+
+
+def _keyword_in_text(keyword: str, haystack_lower: str) -> bool:
+    kw_low = keyword.strip().lower()
+    if not kw_low or not haystack_lower:
+        return False
+    if " " in kw_low or re.search(r"[\u0600-\u06FF]", kw_low):
+        return kw_low in haystack_lower
+    return bool(re.search(rf"(?<![a-z0-9]){re.escape(kw_low)}(?![a-z0-9])", haystack_lower))
 
 
 def extract_secondary_bonus_skills(profile: Any, job_title: str, jd_text: str) -> list[str]:
@@ -183,9 +325,10 @@ def extract_secondary_bonus_skills(profile: Any, job_title: str, jd_text: str) -
     (e.g., 'Python' on a Sales Executive CV) so they can be used strictly as a subtle bonus
     highlight inside the Cover Letter without altering the search category.
     """
-    skills = [str(s).strip() for s in (getattr(profile, "skills", None) or []) if str(s).strip()]
+    raw_skills = getattr(profile, "skills", None) or []
+    skills = [cs for cs in (_clean_text_fragment(s) for s in raw_skills) if cs]
     haystack = f"{job_title or ''} {jd_text or ''}".lower()
-    return [s for s in skills if s.lower() not in haystack][:3]
+    return [s for s in skills if not _keyword_in_text(s, haystack)][:3]
 
 
 def _extract_jd_keywords(
@@ -196,20 +339,20 @@ def _extract_jd_keywords(
 ) -> list[str]:
     candidates: list[str] = []
     for skill in (matched_skills or []) + (missing_skills or []):
-        clean = str(skill).strip()
+        clean = _clean_text_fragment(skill)
         if clean and clean.lower() not in {"gcc regional experience"}:
             candidates.append(clean)
 
-    # Extract significant role and domain phrases/tokens from title + JD
-    title_tokens = [
-        tok for tok in re.findall(r"[A-Za-z0-9+/&-]{3,}", job_title or "")
-        if tok.lower() not in _ATS_STOPWORDS
-    ]
-    candidates.extend(title_tokens)
+    # Extract significant role and domain phrases/tokens (both Latin and Arabic)
+    token_re = re.compile(r"[\u0600-\u06FF]{2,}|[A-Za-z0-9][A-Za-z0-9+/&-]{2,}")
+    for tok in token_re.findall(strip_placeholders(strip_white_label_artifacts(job_title or ""))):
+        if tok.lower() not in _ATS_STOPWORDS and not is_placeholder_text(tok):
+            candidates.append(tok)
 
-    jd_tokens = re.findall(r"[A-Za-z][A-Za-z0-9+/&-]{3,}", jd_text or "")
+    jd_clean = strip_placeholders(strip_white_label_artifacts(jd_text or ""))
+    jd_tokens = re.findall(r"[\u0600-\u06FF]{2,}|[A-Za-z][A-Za-z0-9+/&-]{2,}", jd_clean)
     for tok in jd_tokens:
-        if tok.lower() not in _ATS_STOPWORDS:
+        if tok.lower() not in _ATS_STOPWORDS and not is_placeholder_text(tok):
             candidates.append(tok)
 
     deduped: list[str] = []
@@ -240,34 +383,50 @@ def compute_ats_breakdown(
       - matched_keywords: top JD keywords matched/added in the tailored bundle
     """
     jd_keywords = _extract_jd_keywords(job_title, jd_text, matched_skills, missing_skills)
+    cleaned_profile = _clean_profile_for_matching(profile)
 
+    clean_raw_cv = normalize_resume_text(strip_placeholders(strip_white_label_artifacts(raw_cv_text or "")))
     profile_parts = [
-        raw_cv_text or "",
-        str(getattr(profile, "target_job_title", "") or ""),
-        " ".join(str(s) for s in (getattr(profile, "skills", None) or [])),
-        json.dumps(getattr(profile, "experience", None) or []),
-        json.dumps(getattr(profile, "education", None) or []),
+        clean_raw_cv,
+        cleaned_profile.get("target_job_title") or "",
+        " ".join(cleaned_profile.get("skills") or []),
+        json.dumps(cleaned_profile.get("work_history") or []),
+        json.dumps(cleaned_profile.get("education_items") or []),
     ]
-    raw_haystack = " ".join(profile_parts).lower()
+    raw_haystack = " ".join(p for p in profile_parts if p).lower()
 
-    raw_hits = sum(1 for kw in jd_keywords if kw.lower() in raw_haystack)
+    raw_hits = sum(1 for kw in jd_keywords if _keyword_in_text(kw, raw_haystack))
     raw_ratio = raw_hits / max(1, len(jd_keywords))
     baseline_score = int(round(42 + raw_ratio * 34))
     baseline_score = max(42, min(78, baseline_score))
 
-    tailored_haystack = f"{tailored_cv_text or ''} {' '.join(matched_skills or [])}".lower()
-    tailored_hits = [kw for kw in jd_keywords if kw.lower() in tailored_haystack]
-    tailored_ratio = len(tailored_hits) / max(1, len(jd_keywords))
-    tailored_score = int(round(90 + tailored_ratio * 6))
-    tailored_score = max(90, min(96, tailored_score))
-    if tailored_score <= baseline_score:
-        tailored_score = min(96, max(90, baseline_score + 16))
+    clean_tailored_cv = normalize_resume_text(strip_placeholders(strip_white_label_artifacts(tailored_cv_text or "")))
+    tailored_lower = clean_tailored_cv.lower()
+    is_arabic_cv = bool(re.search(r"[\u0600-\u06FF]", clean_tailored_cv)) and not re.search(
+        r"##\s*Professional\s+Summary", clean_tailored_cv, re.IGNORECASE
+    )
 
-    # Top keywords prioritizing explicit matched/added JD skills
+    clean_matched = [cs for cs in (_clean_text_fragment(s) for s in (matched_skills or [])) if cs]
+    tailored_hits = [kw for kw in jd_keywords if _keyword_in_text(kw, tailored_lower)]
+    if is_arabic_cv and len(tailored_hits) < len(jd_keywords):
+        # For Arabic-only tailored CVs evaluated against English JD tokens, credit verified matched_skills
+        arabic_haystack = f"{tailored_lower} {' '.join(clean_matched).lower()}"
+        tailored_hits = [kw for kw in jd_keywords if _keyword_in_text(kw, arabic_haystack)]
+
+    tailored_ratio = len(tailored_hits) / max(1, len(jd_keywords))
+    if not clean_tailored_cv:
+        tailored_score = baseline_score
+    else:
+        tailored_score = int(round(90 + tailored_ratio * 6))
+        tailored_score = max(90, min(96, tailored_score))
+        if tailored_score <= baseline_score:
+            tailored_score = min(96, max(90, baseline_score + 16))
+
+    # Top keywords prioritizing explicit clean matched/added JD skills
     top_keywords: list[str] = []
     seen_kw: set[str] = set()
-    for kw in list(matched_skills or []) + tailored_hits + jd_keywords:
-        clean_kw = str(kw).strip()
+    for kw in clean_matched + tailored_hits + jd_keywords:
+        clean_kw = _clean_text_fragment(kw)
         if clean_kw and clean_kw.lower() not in seen_kw:
             seen_kw.add(clean_kw.lower())
             top_keywords.append(clean_kw)
@@ -295,28 +454,34 @@ def compute_truth_lock_diff(
     confirmation that employers, employment dates, and degrees remain verbatim.
     """
     jd_keywords = _extract_jd_keywords(job_title, jd_text, matched_skills, missing_skills)
+    cleaned_profile = _clean_profile_for_matching(profile)
+    clean_raw_cv = normalize_resume_text(strip_placeholders(strip_white_label_artifacts(raw_cv_text or "")))
     raw_haystack = " ".join([
-        raw_cv_text or "",
-        " ".join(str(s) for s in (getattr(profile, "skills", None) or [])),
-        json.dumps(getattr(profile, "experience", None) or []),
+        clean_raw_cv,
+        " ".join(cleaned_profile.get("skills") or []),
+        json.dumps(cleaned_profile.get("work_history") or []),
     ]).lower()
-    tailored_lower = (tailored_cv_text or "").lower()
+    tailored_lower = normalize_resume_text(strip_placeholders(strip_white_label_artifacts(tailored_cv_text or ""))).lower()
 
+    clean_matched = [cs for cs in (_clean_text_fragment(s) for s in (matched_skills or [])) if cs]
     added_keywords: list[str] = []
-    for kw in list(matched_skills or []) + jd_keywords:
-        clean_kw = str(kw).strip()
+    for kw in clean_matched + jd_keywords:
+        clean_kw = _clean_text_fragment(kw)
         if not clean_kw:
             continue
-        if clean_kw.lower() in tailored_lower and clean_kw.lower() not in raw_haystack:
+        in_tailored = _keyword_in_text(clean_kw, tailored_lower)
+        in_raw = _keyword_in_text(clean_kw, raw_haystack)
+        if in_tailored and not in_raw:
             if clean_kw not in added_keywords:
                 added_keywords.append(clean_kw)
-        elif clean_kw.lower() in tailored_lower and clean_kw not in added_keywords and len(added_keywords) < 3:
+        elif in_tailored and clean_kw not in added_keywords and len(added_keywords) < 3:
             added_keywords.append(clean_kw)
         if len(added_keywords) >= 8:
             break
 
+    clean_headline = cleaned_profile.get("target_job_title") or _clean_text_fragment(job_title) or job_title
     highlights = [
-        f"Target Headline Tailored: {getattr(profile, 'target_job_title', None) or job_title}",
+        f"Target Headline Tailored: {clean_headline}",
         "Fact-Lock Verified: employers, employment dates, and academic degrees preserved verbatim.",
     ]
     if added_keywords:
@@ -342,12 +507,12 @@ def get_language_prompt_instruction(language: str, doc_kind: str = "cv") -> str:
             return (
                 "LANGUAGE REQUIREMENT: Write the ENTIRE cover letter in natural, formal executive Arabic "
                 "(العربية الفصحى المهنية المناسبة لسوق العمل في الإمارات والخليج). Keep only technical tool/company names if needed. "
-                "Start with date & Arabic greeting (السيد / السيدة مدير التوظيف المحترم،) and sign off cleanly in Arabic."
+                "Start with localized Arabic date & Arabic greeting (السيد / السيدة مدير التوظيف المحترم،) and sign off cleanly in Arabic."
             )
         return (
             "LANGUAGE REQUIREMENT: Write the ENTIRE CV in natural, formal executive Arabic (العربية الفصحى المهنية). "
             "Use clean Arabic Markdown section headers: ## الملخص التنفيذي, ## الكفاءات الأساسية, ## الخبرة المهنية, ## المؤهلات العلمية. "
-            "Never include platform names or watermarks."
+            "Omit empty sections completely and never include placeholders, platform names, or watermarks."
         )
     if lang == "bilingual":
         if doc_kind == "cover_letter":
@@ -359,7 +524,7 @@ def get_language_prompt_instruction(language: str, doc_kind: str = "cv") -> str:
         return (
             "LANGUAGE REQUIREMENT: Write a STACKED BILINGUAL single-column CV: first the complete ATS-optimized English CV, "
             "followed by a horizontal divider `---`, then the complete executive Arabic section starting with ## الملخص التنفيذي, "
-            "## الكفاءات الأساسية, ## الخبرة المهنية, and ## المؤهلات العلمية. Maintain 100% white-label output."
+            "## الكفاءات الأساسية, ## الخبرة المهنية, and ## المؤهلات العلمية. Omit empty sections and maintain 100% white-label output."
         )
     return ""
 
@@ -371,24 +536,64 @@ def build_arabic_cv_markdown(
     competencies: list[str],
     exp_lines: list[str],
     edu_lines: list[str],
+    summary_text: str = "",
+    languages: Optional[list[str]] = None,
+    certifications: Optional[list[str]] = None,
 ) -> str:
-    """Builds clean white-label executive Arabic Markdown CV with authentic GCC phrasing."""
-    comp_text = " | ".join(competencies[:15]) if competencies else "التخطيط التنفيذي | إدارة المشاريع | جودة التشغيل | التواصل القيادي"
-    exp_block = "\n".join(exp_lines) if exp_lines else f"- خبرة عملية متخصصة ومباشرة في قيادة مهام {target_role} وتحقيق مؤشرات الأداء."
-    edu_block = "\n".join(edu_lines) if edu_lines else "- مؤهل أكاديمي معتمد في التخصص ذي الصلة."
-    return (
-        f"# {candidate_name}\n"
-        f"{contact_line}\n\n"
-        f"## الملخص التنفيذي\n"
-        f"كفاءة مهنية متخصصة في مجال {target_role} مع سجل عملي في رفع كفاءة العمليات، وتحقيق أهداف الجودة، "
-        f"والتعاون الفعّال مع فرق العمل في بيئات العمل السريعة بدولة الإمارات ومنطقة الخليج.\n\n"
-        f"## الكفاءات الأساسية\n"
-        f"{comp_text}\n\n"
-        f"## الخبرة المهنية\n"
-        f"{exp_block}\n\n"
-        f"## المؤهلات العلمية\n"
-        f"{edu_block}"
-    )
+    """Builds clean white-label executive Arabic Markdown CV preserving real candidate details without fabricated fillers."""
+    clean_name = normalize_resume_text(strip_white_label_artifacts(candidate_name or "")).strip() or "Candidate"
+    clean_contact = normalize_resume_text(strip_placeholders(strip_white_label_artifacts(contact_line or ""))).strip()
+    clean_role = _clean_text_fragment(target_role) or "Target Role"
+
+    clean_comps: list[str] = []
+    seen_c: set[str] = set()
+    for c in (competencies or []):
+        cc = _clean_text_fragment(c)
+        if cc and cc.lower() not in seen_c:
+            seen_c.add(cc.lower())
+            clean_comps.append(cc)
+
+    clean_exp = clean_bullets([str(x) for x in (exp_lines or [])])
+    clean_edu: list[str] = []
+    for ed in (edu_lines or []):
+        ced = _clean_text_fragment(re.sub(r"^[\s\-*•]+", "", str(ed or "")))
+        if ced:
+            clean_edu.append(f"- {ced}")
+
+    clean_langs = [cl for cl in (_clean_text_fragment(x) for x in (languages or [])) if cl]
+    clean_certs = [cc for cc in (_clean_text_fragment(x) for x in (certifications or [])) if cc]
+
+    clean_sum = _clean_text_fragment(summary_text)
+    if clean_sum and re.search(r"[\u0600-\u06FF]", clean_sum):
+        ar_summary = clean_sum
+    else:
+        loc_part = clean_contact.split("|")[0].strip() if clean_contact else ""
+        _, _, resolved_loc = resolve_candidate_location(raw_location=loc_part)
+        loc_clause = f" في {resolved_loc}" if resolved_loc else ""
+        if clean_comps:
+            top_skills = "، ".join(clean_comps[:4])
+            ar_summary = f"متخصص في مجال {clean_role}{loc_clause} بخبرة عملية في {top_skills}."
+        else:
+            ar_summary = f"متخصص في مجال {clean_role}{loc_clause}."
+
+    sections: list[str] = [f"# {clean_name}"]
+    if clean_contact:
+        sections[0] = f"# {clean_name}\n{clean_contact}"
+    sections.append(f"## الملخص التنفيذي\n{ar_summary}")
+
+    if clean_comps:
+        sections.append(f"## الكفاءات الأساسية\n{' | '.join(clean_comps[:15])}")
+    if clean_exp:
+        formatted_exp = "\n".join(ln if ln.startswith("-") else f"- {ln}" for ln in clean_exp)
+        sections.append(f"## الخبرة المهنية\n{formatted_exp}")
+    if clean_edu:
+        sections.append(f"## المؤهلات العلمية\n" + "\n".join(clean_edu))
+    if clean_langs:
+        sections.append("## اللغات\n" + " | ".join(clean_langs))
+    if clean_certs:
+        sections.append("## الشهادات المهنية\n" + "\n".join(f"- {c}" for c in clean_certs))
+
+    return "\n\n".join(sections)
 
 
 def build_arabic_cover_letter_markdown(
@@ -397,16 +602,74 @@ def build_arabic_cover_letter_markdown(
     company: str,
     skills: list[str],
     current_date_str: str,
+    location: str = "",
+    work_history: Optional[list[dict[str, Any]]] = None,
+    summary_text: str = "",
+    bonus_skills: Optional[list[str]] = None,
 ) -> str:
-    """Builds clean white-label executive Arabic STAR cover letter."""
-    skills_str = "، ".join(skills[:5]) if skills else "إدارة العمليات، الجودة، والعمل الجماعي"
-    return (
-        f"{current_date_str}\n\n"
-        f"السيد / السيدة مدير التوظيف المحترم،\n\n"
-        f"أتقدّم إليكم بهذه الرسالة للتعبير عن اهتمامي البالغ بشغل وظيفة {role} لدى {company}. "
-        f"من خلال خبرتي العملية ومهاراتي في مجالات {skills_str}، أتمتع بقدرة عالية على تحقيق النتائج، "
-        f"وتنظيم الأولويات، والالتزام بأعلى معايير الأداء والجودة.\n\n"
-        f"خلال مسيرتي المهنية، ساهمتُ في دعم فرق العمل متعددة التخصصات، وتحسين انسيابية التنفيذ تحت ضغط المواعيد، "
-        f"مع الحفاظ على دقة التقارير ورضا أصحاب المصلحة. وأتطلع إلى توظيف هذه الخبرات للإسهام الفوري في نجاح {company}.\n\n"
-        f"مع خالص التقدير والاحترام،\n{candidate_name}"
+    """Builds clean white-label executive Arabic STAR cover letter anchored in real candidate experience."""
+    clean_name = normalize_resume_text(strip_white_label_artifacts(candidate_name or "")).strip() or "Candidate"
+    clean_role = _clean_text_fragment(role) or "الوظيفة المعلن عنها"
+    clean_company = _clean_text_fragment(company) or "فريق التوظيف"
+    _, _, clean_loc = resolve_candidate_location(raw_location=location or "")
+    ar_date = format_arabic_date(current_date_str)
+
+    clean_skills = [cs for cs in (_clean_text_fragment(s) for s in (skills or [])) if cs][:5]
+    clean_bonus = [bs for bs in (_clean_text_fragment(s) for s in (bonus_skills or [])) if bs][:2]
+
+    header_lines = [ar_date]
+    if clean_loc:
+        header_lines.append(clean_loc)
+
+    loc_phrase = f" من مقري في {clean_loc}" if clean_loc else ""
+    skill_phrase = f" في مجالات {'، '.join(clean_skills)}" if clean_skills else ""
+    hook_para = (
+        f"أتقدّم إليكم بهذه الرسالة للتعبير عن اهتمامي بشغل وظيفة {clean_role} لدى {clean_company}. "
+        f"انطلاقاً من خبرتي العملية{loc_phrase}{skill_phrase}، أتطلع إلى الإسهام المباشر في تحقيق أولوياتكم التشغيلية."
     )
+
+    proof_paras: list[str] = []
+    if isinstance(work_history, list):
+        for w in work_history[:2]:
+            if not isinstance(w, dict):
+                continue
+            wt = _clean_text_fragment(w.get("job_title") or w.get("title") or "")
+            wc = _clean_text_fragment(w.get("company") or "")
+            wd = _clean_text_fragment(w.get("duration") or "")
+            wh = clean_bullets([str(b) for b in (w.get("highlights") or [])])
+            if not (wt or wc or wh):
+                continue
+            role_desc = wt or clean_role
+            if wc:
+                role_desc = f"{role_desc} لدى {wc}"
+            if wd:
+                role_desc = f"{role_desc} ({wd})"
+            if wh:
+                proof_paras.append(f"في دوري كـ {role_desc}، حققتُ نتائج ملموسة شملت: {'؛ '.join(wh[:2])}.")
+            else:
+                proof_paras.append(f"خلال عملي كـ {role_desc}، تولّيتُ تنفيذ المهام الأساسية وفق معايير الجودة والالتزام.")
+
+    if not proof_paras:
+        clean_sum = _clean_text_fragment(summary_text)
+        if clean_sum:
+            proof_paras.append(clean_sum)
+        elif clean_skills:
+            proof_paras.append(f"ترتكز خبرتي العملية على تطبيق مهارات {'، '.join(clean_skills)} لدعم استقرار العمليات وتحقيق الأهداف.")
+
+    if clean_bonus:
+        proof_paras.append(f"كما أمتلك إلماماً إضافياً بـ {' و'.join(clean_bonus)} بما يدعم كفاءة التنسيق وإعداد التقارير.")
+
+    closing_para = (
+        f"أرحّب بفرصة مناقشة كيفية توظيف هذه الخبرات لدعم فريق {clean_company} في وظيفة {clean_role}، "
+        f"مع خالص الاستعداد للمباشرة وفق متطلبات العمل."
+    )
+
+    body_parts = [
+        "\n".join(header_lines),
+        "السيد / السيدة مدير التوظيف المحترم،",
+        hook_para,
+        *proof_paras,
+        closing_para,
+        f"مع خالص التقدير والاحترام،\n{clean_name}",
+    ]
+    return "\n\n".join(p for p in body_parts if p and p.strip())

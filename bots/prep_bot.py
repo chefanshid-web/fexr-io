@@ -22,6 +22,7 @@ import time
 from typing import Any, Optional, Union
 
 from google import genai
+from google.genai import types as genai_types
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -31,12 +32,23 @@ from bots.matcher_bot import (
     build_arabic_cv_markdown,
     compute_ats_breakdown,
     extract_secondary_bonus_skills,
+    format_arabic_date,
     get_language_prompt_instruction,
     normalize_document_language,
 )
 from config import settings
 from enums import ApplicationStatus
 from models import CompanyBriefCache, JobApplication, PreparedAsset, Profile, User
+from schemas import StructuredCVDocument
+from services.cv_normalizer import (
+    clean_bullets,
+    is_placeholder_text,
+    normalize_resume_text,
+    normalize_structured_cv,
+    resolve_candidate_location,
+    strip_placeholders,
+    strip_white_label_artifacts,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -256,9 +268,11 @@ class PrepBot:
         """Runs concurrent asset synthesis across threads incorporating smart AI enhancements, 14-day brief cache, and document language."""
         doc_lang = normalize_document_language(language)
         job = application.job_posting
-        target_role = profile.target_job_title or job.job_title
+        posting_role = (getattr(job, "job_title", None) or "").strip() or (getattr(profile, "target_job_title", None) or "").strip() or "Target Role"
+        target_role = (getattr(profile, "target_job_title", None) or "").strip() or posting_role
+        job_location = (getattr(job, "location", None) or "").strip()
         keywords = getattr(job, "extracted_keywords", None) or application.matched_skills or []
-        secondary_skills = extract_secondary_bonus_skills(profile, target_role, job.description_text)
+        secondary_skills = extract_secondary_bonus_skills(profile, posting_role, job.description_text)
 
         country_code = str(getattr(profile, "target_country", None) or "AE").strip().upper()
         cached_brief = self._get_cached_company_brief(job.company_name, country_code=country_code)
@@ -274,15 +288,22 @@ class PrepBot:
             profile.phone,
             profile.current_location,
             profile.linkedin_url,
+            getattr(profile, "portfolio_url", None),
+            getattr(profile, "nationality", None),
+            getattr(profile, "headline", None),
+            getattr(profile, "availability", None),
             profile.skills,
             profile.transferable_skills,
             profile.experience,
             profile.education,
+            getattr(profile, "work_history", None),
+            getattr(profile, "education_history", None),
+            getattr(profile, "raw_intake_answers", None),
             profile.target_industry,
         )
 
         tasks = {
-            "cv": lambda: self._generate_cv(
+            "cv": lambda: self._generate_cv_with_structured(
                 profile,
                 target_role,
                 job.description_text,
@@ -294,15 +315,16 @@ class PrepBot:
             ),
             "cover_letter": lambda: self._generate_cover_letter(
                 profile,
-                target_role,
+                posting_role,
                 job.company_name,
                 job.description_text,
                 secondary_skills=secondary_skills,
                 language=doc_lang,
+                job_location=job_location,
             ),
             "prep_pack": lambda: self._run_prep(
                 profile,
-                target_role,
+                posting_role,
                 job.description_text,
                 matched_skills=application.matched_skills,
                 visa_status=visa_status,
@@ -313,6 +335,7 @@ class PrepBot:
                 lambda: self._generate_brief(
                     job.company_name,
                     job.description_text,
+                    role=posting_role,
                 )
             ),
         }
@@ -324,10 +347,17 @@ class PrepBot:
                 asset_type = future_to_type[future]
                 results[asset_type] = future.result()
 
-        # Clean all generated texts of raw LaTeX/backslashes before saving
-        cv_clean = self._clean_latex_formatting(results.get("cv", ""))
+        cv_res = results.get("cv", ("", {}))
+        if isinstance(cv_res, tuple) and len(cv_res) == 2:
+            cv_raw, structured_cv_raw = cv_res
+        else:
+            cv_raw, structured_cv_raw = str(cv_res or ""), {}
+
+        # Clean all generated texts of raw LaTeX/backslashes/placeholders before saving
+        cv_clean = self._clean_latex_formatting(cv_raw)
         cl_clean = self._clean_latex_formatting(results.get("cover_letter", ""))
         brief_clean = self._clean_latex_formatting(results.get("brief", ""))
+        structured_cv_clean = normalize_structured_cv(structured_cv_raw) if isinstance(structured_cv_raw, dict) and structured_cv_raw else None
 
         if not cached_brief and brief_clean:
             try:
@@ -335,14 +365,12 @@ class PrepBot:
             except Exception as cache_exc:
                 logger.warning(f"Could not persist company brief cache: {cache_exc}")
 
-        prep_data = results.get("prep_pack", "")
-        if isinstance(prep_data, str):
-            prep_data = self._clean_latex_formatting(prep_data)
+        prep_data = self._clean_nested_value(results.get("prep_pack", ""))
 
-        # Compute tailored ATS score (90-96%) from synthesized CV against JD
+        # Compute tailored ATS score from synthesized CV against JD
         breakdown = compute_ats_breakdown(
             profile=profile,
-            job_title=target_role,
+            job_title=posting_role,
             jd_text=job.description_text,
             matched_skills=application.matched_skills,
             missing_skills=application.missing_skills,
@@ -350,7 +378,13 @@ class PrepBot:
         )
 
         # Save all assets with version management
-        self._save_asset(application, "cv", cv_clean, ats_score=breakdown["tailored_ats_score"])
+        self._save_asset(
+            application,
+            "cv",
+            cv_clean,
+            ats_score=breakdown["tailored_ats_score"],
+            content_json=structured_cv_clean,
+        )
         self._save_asset(application, "cover_letter", cl_clean)
         self._save_asset(application, "prep_pack", prep_data, is_json=isinstance(prep_data, (dict, list)))
         self._save_asset(application, "brief", brief_clean)
@@ -360,35 +394,409 @@ class PrepBot:
 
     @staticmethod
     def _clean_candidate_name(profile: Profile) -> str:
-        first = (profile.first_name or "").strip()
-        last = (profile.last_name or "").strip()
+        first = (getattr(profile, "first_name", None) or "").strip()
+        last = (getattr(profile, "last_name", None) or "").strip()
         full = f"{first} {last}".strip()
-        full = re.sub(r"(?i)\b(?:super[\s\-]?admin|admin|member)\b", "", full).strip()
-        full = re.sub(r"\s{2,}", " ", full).strip(" -|,")
-        return full or "Candidate"
+        cleaned = normalize_resume_text(strip_white_label_artifacts(full)).strip(" -|,")
+        return cleaned or "Candidate"
 
     def _clean_latex_formatting(self, text: str) -> str:
-        """Strips LaTeX delimiters, watermarks, admin labels, and CV section artifacts."""
+        """Strips LaTeX delimiters/commands, watermarks, admin leaks, placeholders, and kerning typos while preserving bilingual dividers."""
         if not text:
             return ""
+        s = str(text)
         # Strip \( ... \) and \[ ... \]
-        text = re.sub(r'\\\((.+?)\\\)', r'\1', text)
-        text = re.sub(r'\\\[(.+?)\\\]', r'\1', text)
+        s = re.sub(r'\\\((.+?)\\\)', r'\1', s)
+        s = re.sub(r'\\\[(.+?)\\\]', r'\1', s)
+        # Strip common LaTeX formatting macros if any
+        s = re.sub(r'\\href\{([^}]*)\}\{([^}]*)\}', r'\2 (\1)', s)
+        s = re.sub(r'\\(?:textbf|textit|emph|underline|text|textrm)\{([^}]*)\}', r'\1', s)
+        s = re.sub(r'\\(?:begin|end)\{[^}]*\}', '', s)
+        s = re.sub(r'^\s*\\item\s*', '- ', s, flags=re.MULTILINE)
+        s = s.replace(r'\\', '\n')
         # Strip escaped characters: \%, \$, \&, \#, \_
-        text = text.replace(r'\%', '%')
-        text = text.replace(r'\$', '$')
-        text = text.replace(r'\&', '&')
-        text = text.replace(r'\#', '#')
-        text = text.replace(r'\_', '_')
-        # Strip watermarks, branding, admin metadata, and intake artifacts (Fexr.io + FLEXIR.AI)
-        text = re.sub(r"(?im)^.*(?:fexr\.io|flexir\.ai).*$\n?", "", text)
-        text = re.sub(r"(?im)^.*ats fit rating.*$\n?", "", text)
-        text = re.sub(r"(?im)^.*confidential\s*[-\u2013|].*$\n?", "", text)
-        text = re.sub(r"(?i)\b(?:fexr\.io|fexr|flexir\.ai|flexir)\b", "", text)
-        text = re.sub(r"(?im)^[-*]?\s*Role\s*/\s*Project\s*:\s*", "", text)
-        text = re.sub(r"(?im)^[-*]?\s*Degree\s*/\s*Education\s*[-:\s]*", "", text)
-        text = re.sub(r"(?im)^(EDUCATION|EXPERIENCE)\s*\n+\s*(##\s*\1)", r"\2", text)
-        return text.strip()
+        s = s.replace(r'\%', '%')
+        s = s.replace(r'\$', '$')
+        s = s.replace(r'\&', '&')
+        s = s.replace(r'\#', '#')
+        s = s.replace(r'\_', '_')
+
+        # Preserve standalone horizontal markdown dividers (---) across white-label line scrubber
+        divider_token = "__FEXR_BILINGUAL_DIVIDER__"
+        s = re.sub(r'(?m)^\s*---\s*$', divider_token, s)
+
+        s = strip_white_label_artifacts(s)
+        s = strip_placeholders(s)
+        s = normalize_resume_text(s)
+
+        s = s.replace(divider_token, "---")
+        s = re.sub(r'\n{3,}', '\n\n', s)
+        return s.strip()
+
+    def _clean_nested_value(self, value: Any) -> Any:
+        """Recursively cleans string leaves inside dict/list assets (e.g. prep_pack JSON)."""
+        if isinstance(value, str):
+            return self._clean_latex_formatting(value)
+        if isinstance(value, list):
+            return [self._clean_nested_value(item) for item in value]
+        if isinstance(value, dict):
+            return {k: self._clean_nested_value(v) for k, v in value.items()}
+        return value
+
+    @staticmethod
+    def _coerce_raw_entries(raw_items: Any, kind: str) -> list[dict[str, Any]]:
+        if not isinstance(raw_items, list):
+            return []
+        out: list[dict[str, Any]] = []
+        for item in raw_items:
+            if isinstance(item, dict):
+                out.append(item)
+            elif item is not None:
+                txt = normalize_resume_text(strip_placeholders(strip_white_label_artifacts(str(item))))
+                if not txt or is_placeholder_text(txt):
+                    continue
+                if kind == "work":
+                    out.append({"job_title": "", "company": "", "highlights": [txt]})
+                else:
+                    out.append({"degree": txt, "institution": ""})
+        return out
+
+    def _build_baseline_structured_cv(
+        self,
+        profile: Profile,
+        role: str,
+        matched_skills: Optional[list[str]] = None,
+        jd_keywords: Optional[list[str]] = None,
+        cv_header_meta: Optional[dict[str, str]] = None,
+        user_email: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Builds a normalized StructuredCVDocument dict strictly from real candidate profile fields."""
+        raw_intake = getattr(profile, "raw_intake_answers", None)
+        if not isinstance(raw_intake, dict):
+            raw_intake = {}
+
+        first_raw = (getattr(profile, "first_name", None) or "").strip()
+        last_raw = (getattr(profile, "last_name", None) or "").strip()
+        full_clean = self._clean_candidate_name(profile)
+        if full_clean == "Candidate":
+            first_clean, last_clean = "Candidate", ""
+        else:
+            parts = full_clean.split(" ", 1)
+            first_clean = parts[0]
+            last_clean = parts[1] if len(parts) > 1 else ""
+
+        resolved_email = (
+            user_email
+            if user_email is not None
+            else (getattr(getattr(profile, "user", None), "email", "") or "")
+        ).strip() or None
+
+        target_country = str(getattr(profile, "target_country", None) or "AE").strip().upper() or "AE"
+        raw_loc = str(getattr(profile, "current_location", None) or "").strip()
+        city_in = str(raw_intake.get("city") or "").strip()
+        country_in = str(raw_intake.get("country") or "").strip()
+        city, country, formatted_loc = resolve_candidate_location(
+            raw_location=raw_loc,
+            city=city_in,
+            country=country_in,
+            target_country=target_country,
+        )
+
+        target_role_raw = getattr(profile, "target_job_title", None) or role or ""
+        clean_target_role = normalize_resume_text(
+            strip_placeholders(strip_white_label_artifacts(str(target_role_raw)))
+        ).strip()
+        if is_placeholder_text(clean_target_role):
+            clean_target_role = normalize_resume_text(strip_placeholders(strip_white_label_artifacts(str(role or "")))).strip()
+
+        explicit_skills = list(getattr(profile, "skills", None) or [])
+        transferable = list(getattr(profile, "transferable_skills", None) or [])
+        keywords = list(jd_keywords or matched_skills or [])
+        combined_skills = list(dict.fromkeys(explicit_skills + keywords + transferable))
+
+        raw_work = getattr(profile, "work_history", None) or getattr(profile, "experience", None) or []
+        raw_edu = getattr(profile, "education_history", None) or getattr(profile, "education", None) or []
+
+        raw_summary = (
+            getattr(profile, "summary", None)
+            or raw_intake.get("summary")
+            or getattr(profile, "headline", None)
+            or ""
+        )
+
+        raw_langs = list(raw_intake.get("languages") or [])
+        if isinstance(cv_header_meta, dict) and cv_header_meta.get("languages"):
+            for lang_tok in re.split(r"[,|;]+", str(cv_header_meta["languages"])):
+                lt = lang_tok.strip()
+                if lt and lt.lower() not in {x.lower() for x in raw_langs}:
+                    raw_langs.append(lt)
+
+        raw_certs = list(raw_intake.get("certifications") or [])
+        raw_refs = list(raw_intake.get("references") or [])
+
+        normalized = normalize_structured_cv({
+            "first_name": first_clean,
+            "last_name": last_clean,
+            "email": resolved_email,
+            "phone": getattr(profile, "phone", None) or "",
+            "city": city,
+            "country": country,
+            "current_location": formatted_loc,
+            "linkedin_url": getattr(profile, "linkedin_url", None) or "",
+            "portfolio_url": getattr(profile, "portfolio_url", None) or raw_intake.get("portfolio_url") or "",
+            "nationality": getattr(profile, "nationality", None) or raw_intake.get("nationality") or "",
+            "visa_status": (
+                (cv_header_meta.get("visa") if isinstance(cv_header_meta, dict) else None)
+                or getattr(profile, "visa_status", None)
+                or raw_intake.get("visa_status")
+                or ""
+            ),
+            "target_country": target_country,
+            "target_job_title": clean_target_role or None,
+            "summary": raw_summary,
+            "skills": combined_skills,
+            "languages": raw_langs,
+            "certifications": raw_certs,
+            "references": raw_refs,
+            "work_history": self._coerce_raw_entries(raw_work, "work"),
+            "education_items": self._coerce_raw_entries(raw_edu, "edu"),
+            "_allow_mock_phone": False,
+        })
+
+        # If profile had no summary, compose a strictly factual summary from real profile facts (zero generic filler)
+        if not normalized.get("summary"):
+            role_label = normalized.get("target_job_title") or clean_target_role or "Professional"
+            loc_str = normalized.get("current_location") or ""
+            work_items = normalized.get("work_history") or []
+            skills_list = normalized.get("skills") or []
+
+            summary_parts: list[str] = []
+            if loc_str:
+                summary_parts.append(f"{role_label} based in {loc_str}")
+            else:
+                summary_parts.append(role_label)
+
+            if work_items:
+                recent = work_items[0]
+                r_title = recent.get("job_title") or ""
+                r_comp = recent.get("company") or ""
+                if r_title and r_comp:
+                    summary_parts[0] += f" with hands-on experience as {r_title} at {r_comp}."
+                elif r_title:
+                    summary_parts[0] += f" with direct experience as {r_title}."
+                else:
+                    summary_parts[0] += "."
+            else:
+                summary_parts[0] += "."
+
+            if skills_list:
+                summary_parts.append(f"Core capabilities include {', '.join(skills_list[:6])}.")
+
+            normalized["summary"] = " ".join(summary_parts).strip()
+
+        # Validate strictly against StructuredCVDocument schema keys
+        doc_model = StructuredCVDocument(
+            first_name=normalized.get("first_name") or first_clean,
+            last_name=normalized.get("last_name") or last_clean,
+            email=normalized.get("email"),
+            phone=normalized.get("phone"),
+            city=normalized.get("city"),
+            country=normalized.get("country"),
+            current_location=normalized.get("current_location"),
+            linkedin_url=normalized.get("linkedin_url"),
+            portfolio_url=normalized.get("portfolio_url"),
+            nationality=normalized.get("nationality"),
+            visa_status=normalized.get("visa_status"),
+            target_country=normalized.get("target_country") or target_country,
+            target_job_title=normalized.get("target_job_title"),
+            summary=normalized.get("summary"),
+            skills=normalized.get("skills") or [],
+            languages=normalized.get("languages") or [],
+            certifications=normalized.get("certifications") or [],
+            references=normalized.get("references") or [],
+            work_history=normalized.get("work_history") or [],
+            education_items=normalized.get("education_items") or [],
+        )
+        return doc_model.model_dump()
+
+    @staticmethod
+    def _format_structured_cv_markdown(
+        structured: dict[str, Any],
+        cv_header_meta: Optional[dict[str, str]] = None,
+    ) -> str:
+        """Formats a normalized StructuredCVDocument dict into canonical single-column ATS Markdown."""
+        full_name = f"{structured.get('first_name') or ''} {structured.get('last_name') or ''}".strip() or "Candidate"
+        contact_parts = [
+            p for p in [
+                structured.get("current_location") or "",
+                structured.get("phone") or "",
+                structured.get("email") or "",
+                structured.get("linkedin_url") or "",
+                structured.get("portfolio_url") or "",
+            ] if p and str(p).strip()
+        ]
+        contact_line = " | ".join(contact_parts)
+
+        meta_parts: list[str] = []
+        if isinstance(cv_header_meta, dict):
+            if cv_header_meta.get("visa"):
+                meta_parts.append(f"Visa Status: {cv_header_meta['visa']}")
+            if cv_header_meta.get("availability"):
+                meta_parts.append(f"Availability: {cv_header_meta['availability']}")
+            if cv_header_meta.get("languages"):
+                meta_parts.append(f"Languages: {cv_header_meta['languages']}")
+        meta_line = " | ".join(meta_parts)
+
+        header_lines = [f"# {full_name}"]
+        if contact_line:
+            header_lines.append(contact_line)
+        if meta_line:
+            header_lines.append(meta_line)
+
+        sections: list[str] = ["\n".join(header_lines)]
+
+        summary = str(structured.get("summary") or "").strip()
+        if summary and not is_placeholder_text(summary):
+            sections.append(f"## Professional Summary\n{summary}")
+
+        skills = [str(s).strip() for s in (structured.get("skills") or []) if str(s).strip() and not is_placeholder_text(str(s))]
+        if skills:
+            sections.append(f"## Core Competencies\n{' | '.join(skills[:18])}")
+
+        work_items = structured.get("work_history") or []
+        if work_items:
+            work_blocks: list[str] = []
+            for w in work_items:
+                if not isinstance(w, dict):
+                    continue
+                title = str(w.get("job_title") or "").strip()
+                company = str(w.get("company") or "").strip()
+                city = str(w.get("city") or "").strip()
+                dur = str(w.get("duration") or "").strip()
+                if not dur:
+                    sd = str(w.get("start_date") or "").strip()
+                    ed = "Present" if w.get("is_current") else str(w.get("end_date") or "").strip()
+                    dur = " – ".join(p for p in (sd, ed) if p)
+
+                comp_loc = f"{company} — {city}" if (company and city and city.lower() not in company.lower()) else (company or city)
+                header_segs = [p for p in (title, comp_loc, dur) if p]
+                bullets = clean_bullets([str(b) for b in (w.get("highlights") or [])], summary_text=summary)
+
+                if not header_segs and not bullets:
+                    continue
+                block_lines: list[str] = []
+                if header_segs:
+                    block_lines.append(f"### {' | '.join(header_segs)}")
+                for b in bullets:
+                    block_lines.append(f"- {b}")
+                work_blocks.append("\n".join(block_lines))
+
+            if work_blocks:
+                sections.append("## Professional Experience\n" + "\n\n".join(work_blocks))
+
+        edu_items = structured.get("education_items") or []
+        if edu_items:
+            edu_lines: list[str] = []
+            for ed in edu_items:
+                if not isinstance(ed, dict):
+                    continue
+                deg = str(ed.get("degree") or "").strip()
+                inst = str(ed.get("institution") or "").strip()
+                fos = str(ed.get("field_of_study") or "").strip()
+                yr = str(ed.get("year") or "").strip()
+                if fos and fos.lower() not in deg.lower():
+                    deg = f"{deg} ({fos})" if deg else fos
+                head_txt = " — ".join(p for p in (deg, inst) if p)
+                if not head_txt:
+                    continue
+                if yr:
+                    head_txt = f"{head_txt} ({yr})"
+                edu_lines.append(f"- {head_txt}")
+            if edu_lines:
+                sections.append("## Education\n" + "\n".join(edu_lines))
+
+        languages = [str(l).strip() for l in (structured.get("languages") or []) if str(l).strip() and not is_placeholder_text(str(l))]
+        if languages and not (isinstance(cv_header_meta, dict) and cv_header_meta.get("languages")):
+            sections.append(f"## Languages\n{' | '.join(languages)}")
+
+        certs = [str(c).strip() for c in (structured.get("certifications") or []) if str(c).strip() and not is_placeholder_text(str(c))]
+        if certs:
+            sections.append("## Certifications\n" + "\n".join(f"- {c}" for c in certs))
+
+        return "\n\n".join(sections)
+
+    @staticmethod
+    def _is_valid_structured_cv_payload(obj: Any) -> bool:
+        """Guards against non-CV JSON (such as test fixture matcher JSON) masquerading as StructuredCVDocument."""
+        if not isinstance(obj, dict) or not obj:
+            return False
+        if "fit_score" in obj and not any(k in obj for k in ("work_history", "education_items", "summary", "first_name")):
+            return False
+        return any(bool(obj.get(k)) for k in ("summary", "work_history", "education_items", "skills", "first_name", "target_job_title"))
+
+    @staticmethod
+    def _merge_llm_structured_cv(baseline: dict[str, Any], llm_data: dict[str, Any]) -> dict[str, Any]:
+        """Merges LLM-tailored StructuredCVDocument with Truth-Lock baseline fields."""
+        merged = dict(baseline)
+        # Preserve exact identity & contact header from baseline (never allow hallucinated contact/location)
+        for locked_key in ("first_name", "last_name", "email", "phone", "city", "country", "current_location", "linkedin_url", "portfolio_url", "nationality", "visa_status", "target_country"):
+            if baseline.get(locked_key):
+                merged[locked_key] = baseline[locked_key]
+            elif llm_data.get(locked_key):
+                merged[locked_key] = llm_data[locked_key]
+
+        if llm_data.get("target_job_title") and not is_placeholder_text(str(llm_data["target_job_title"])):
+            merged["target_job_title"] = llm_data["target_job_title"]
+        if llm_data.get("summary") and not is_placeholder_text(str(llm_data["summary"])):
+            merged["summary"] = llm_data["summary"]
+        if isinstance(llm_data.get("skills"), list) and llm_data["skills"]:
+            merged["skills"] = list(dict.fromkeys([*llm_data["skills"], *(baseline.get("skills") or [])]))
+
+        # Truth-Lock: keep real work_history employers/dates if baseline has them; allow LLM to polish bullets
+        base_work = baseline.get("work_history") or []
+        llm_work = llm_data.get("work_history") or []
+        if base_work and isinstance(llm_work, list) and llm_work:
+            reconciled_work: list[dict[str, Any]] = []
+            for idx, bw in enumerate(base_work):
+                item = dict(bw)
+                if idx < len(llm_work) and isinstance(llm_work[idx], dict):
+                    lw = llm_work[idx]
+                    # Only adopt LLM highlights if they are clean and non-empty
+                    if isinstance(lw.get("highlights"), list) and lw["highlights"]:
+                        item["highlights"] = lw["highlights"]
+                reconciled_work.append(item)
+            merged["work_history"] = reconciled_work
+        elif not base_work and isinstance(llm_work, list) and llm_work:
+            merged["work_history"] = llm_work
+
+        # Education: keep baseline verbatim if present (never invent degrees)
+        if not (baseline.get("education_items") or []) and isinstance(llm_data.get("education_items"), list):
+            merged["education_items"] = llm_data["education_items"]
+
+        normalized = normalize_structured_cv(merged)
+        doc_model = StructuredCVDocument(
+            first_name=normalized.get("first_name") or baseline.get("first_name") or "Candidate",
+            last_name=normalized.get("last_name") or baseline.get("last_name") or "",
+            email=normalized.get("email"),
+            phone=normalized.get("phone"),
+            city=normalized.get("city"),
+            country=normalized.get("country"),
+            current_location=normalized.get("current_location"),
+            linkedin_url=normalized.get("linkedin_url"),
+            portfolio_url=normalized.get("portfolio_url"),
+            nationality=normalized.get("nationality"),
+            visa_status=normalized.get("visa_status"),
+            target_country=normalized.get("target_country") or "AE",
+            target_job_title=normalized.get("target_job_title"),
+            summary=normalized.get("summary"),
+            skills=normalized.get("skills") or [],
+            languages=normalized.get("languages") or [],
+            certifications=normalized.get("certifications") or [],
+            references=normalized.get("references") or [],
+            work_history=normalized.get("work_history") or [],
+            education_items=normalized.get("education_items") or [],
+        )
+        return doc_model.model_dump()
 
     def _generate_cv(
         self,
@@ -401,130 +809,143 @@ class PrepBot:
         cv_header_meta: Optional[dict[str, str]] = None,
         user_email: Optional[str] = None,
     ) -> str:
-        """Generates strictly white-label ATS-optimized CV in English, Arabic, or stacked Bilingual format."""
+        """Generates strictly white-label ATS-optimized CV markdown in English, Arabic, or stacked Bilingual format."""
+        cv_md, _ = self._generate_cv_with_structured(
+            profile=profile,
+            role=role,
+            jd=jd,
+            matched_skills=matched_skills,
+            jd_keywords=jd_keywords,
+            language=language,
+            cv_header_meta=cv_header_meta,
+            user_email=user_email,
+        )
+        return cv_md
+
+    def _generate_cv_with_structured(
+        self,
+        profile: Profile,
+        role: str,
+        jd: str,
+        matched_skills: Optional[list[str]] = None,
+        jd_keywords: Optional[list[str]] = None,
+        language: str = "en",
+        cv_header_meta: Optional[dict[str, str]] = None,
+        user_email: Optional[str] = None,
+    ) -> tuple[str, dict[str, Any]]:
+        """Generates both canonical ATS-optimized CV markdown and normalized StructuredCVDocument dict."""
         doc_lang = normalize_document_language(language)
         lang_instruction = get_language_prompt_instruction(doc_lang, doc_kind="cv")
-        target_role = profile.target_job_title or role
-        explicit_skills = profile.skills or []
-        transferable = getattr(profile, "transferable_skills", None) or []
-        keywords = jd_keywords or matched_skills or []
-        candidate_name = self._clean_candidate_name(profile)
-        resolved_email = (
-            user_email
-            if user_email is not None
-            else (getattr(getattr(profile, "user", None), "email", "") or "")
+        baseline = self._build_baseline_structured_cv(
+            profile=profile,
+            role=role,
+            matched_skills=matched_skills,
+            jd_keywords=jd_keywords,
+            cv_header_meta=cv_header_meta,
+            user_email=user_email,
         )
+        target_role = baseline.get("target_job_title") or role
+        candidate_name = f"{baseline.get('first_name') or ''} {baseline.get('last_name') or ''}".strip() or "Candidate"
         contact_parts = [
             p for p in [
-                profile.current_location or "Dubai, UAE",
-                profile.phone or "",
-                resolved_email,
-                getattr(profile, "linkedin_url", "") or "",
+                baseline.get("current_location") or "",
+                baseline.get("phone") or "",
+                baseline.get("email") or "",
+                baseline.get("linkedin_url") or "",
             ] if p and str(p).strip()
         ]
         contact_line = " | ".join(contact_parts)
-        meta_parts: list[str] = []
-        if isinstance(cv_header_meta, dict):
-            if cv_header_meta.get("visa"):
-                meta_parts.append(f"Visa Status: {cv_header_meta['visa']}")
-            if cv_header_meta.get("availability"):
-                meta_parts.append(f"Availability: {cv_header_meta['availability']}")
-            if cv_header_meta.get("languages"):
-                meta_parts.append(f"Languages: {cv_header_meta['languages']}")
-        meta_line = " | ".join(meta_parts)
-        header_block = f"# {candidate_name}\n{contact_line}" + (f"\n{meta_line}" if meta_line else "")
+        combined_competencies = list(baseline.get("skills") or [])
 
-        # Combine explicit skills + JD keywords + transferable_skills for Core Competencies
-        combined_competencies = list(dict.fromkeys(explicit_skills + keywords + transferable))
+        proofreading_rules = (
+            "CRITICAL RULES (TRUTH-LOCK & PROOFREADING):\n"
+            "- FACT-LOCK RULE: STRICTLY preserve real companies, job titles, employment dates, degrees, institutions, and exact city/country location. NEVER invent fake employers, tools, inflated tenure dates, or unattained credentials. NEVER replace a real location (e.g. Abu Dhabi) with Dubai or emit 'Dubai, GCC'.\n"
+            "- PROOFREADING RULE: Repair PDF kerning/concatenation typos (e.g. 'DemiChefde Partie' -> 'Demi Chef de Partie', 'Sep2025' -> 'Sep 2025'), fix unbalanced parentheses/double spaces, and omit or complete truncated bullet stubs (never leave dangling fragments ending in '&', 'and', 'of', 'with').\n"
+            "- ZERO PLACEHOLDERS & ZERO DUPLICATES: NEVER emit 'Candidate Education', 'Verified Background', 'Role / Project', 'Degree / Education', 'Accredited Higher Education', 'Experienced professional ready to contribute immediately', or 'transferable strengths in fast-paced operations'. NEVER duplicate the Professional Summary inside experience bullets. Omit empty sections completely.\n"
+            "- WHITE-LABEL: NEVER include any platform name, watermark, 'ATS Fit Rating', 'Confidential', or 'admin' tags.\n"
+        )
 
+        if doc_lang == "en":
+            prompt = (
+                f"You are an expert ATS resume writer and editor.\n"
+                f"Return STRICT JSON conforming to the StructuredCVDocument schema, tailored to the target role.\n\n"
+                f"{proofreading_rules}\n"
+                f"Target Job Title: {target_role}\n"
+                f"Target Industry: {getattr(profile, 'target_industry', None) or 'General'}\n"
+                f"Baseline Normalized CV Data:\n{json.dumps(baseline)}\n\n"
+                f"Target Job Description:\n{(jd or '')[:2200]}\n\n"
+                f"Tailor 'summary', 'skills', and 'work_history[].highlights' to highlight relevant JD alignment concisely while keeping all employers, dates, education, and location fact-locked."
+            )
+            res = self._call_llm(prompt, response_schema=StructuredCVDocument, temperature=0.15)
+            if res:
+                stripped = res.lstrip()
+                if stripped.startswith(("{", "[")):
+                    clean_json = re.sub(r"^```(?:json)?\s*|\s*```$", "", res, flags=re.MULTILINE).strip()
+                    try:
+                        parsed = json.loads(clean_json)
+                        if self._is_valid_structured_cv_payload(parsed):
+                            merged_struct = self._merge_llm_structured_cv(baseline, parsed)
+                            return self._format_structured_cv_markdown(merged_struct, cv_header_meta=cv_header_meta), merged_struct
+                    except Exception:
+                        pass
+                else:
+                    return self._clean_latex_formatting(res), baseline
+
+            return self._format_structured_cv_markdown(baseline, cv_header_meta=cv_header_meta), baseline
+
+        # Arabic or Bilingual generation
+        en_md = self._format_structured_cv_markdown(baseline, cv_header_meta=cv_header_meta)
         prompt = (
-            f"You are an expert ATS (Applicant Tracking System) resume writer.\n"
-            f"Create a 100% white-label, strictly text-only, single-column ATS-optimized CV in clean Markdown format.\n"
-            f"START DIRECTLY WITH:\n{header_block}\n\n"
-            f"CRITICAL RULES:\n"
-            f"- FACT-LOCK RULE: STRICTLY preserve the candidate's real companies, job titles, employment dates, degrees, and universities verbatim. NEVER invent fake employers, inflated tenure dates, or unattained credentials.\n"
-            f"- NEVER include any platform name, watermark, 'ATS Fit Rating', 'Confidential', 'admin' role tag, or 'Role / Project:' / 'Degree / Education -' prefixes.\n"
-            f"- NEVER include photos, image placeholders, icons, or complex tables.\n"
-            f"- Deduplicate section headings (never write 'Degree / Education - EDUCATION').\n\n"
+            f"You are an expert ATS resume writer.\n"
+            f"Create a 100% white-label, strictly text-only, single-column ATS-optimized CV in clean Markdown format.\n\n"
+            f"{proofreading_rules}\n"
             f"Target Job Title: {target_role}\n"
-            f"Target Industry: {profile.target_industry or 'General'}\n"
-            f"Candidate Explicit Skills: {', '.join(explicit_skills)}\n"
-            f"Transferable Skills: {', '.join(transferable)}\n"
-            f"JD Keywords: {', '.join(keywords)}\n"
-            f"Candidate Experience: {json.dumps(profile.experience or [])}\n"
-            f"Candidate Education: {json.dumps(profile.education or [])}\n"
-            f"Target Job Description:\n{jd[:2000]}\n\n"
-            f"STRICT CV REQUIREMENTS:\n"
-            f"1. Header with Candidate Name ({candidate_name}) and contact details ({contact_line}).\n"
-            f"2. Professional Summary tailored specifically to {target_role}.\n"
-            f"3. Prominent 'Core Competencies' section combining explicit skills, JD keywords, and transferable skills: {', '.join(combined_competencies[:20])}\n"
-            f"4. Clean 'Professional Experience' bullets aligned with '{target_role}' without inventing fake companies or credentials.\n"
-            f"5. Clean 'Education' section without duplicate labels.\n"
-            f"6. Format as clean, structured ATS-ready Markdown.\n"
+            f"Target Industry: {getattr(profile, 'target_industry', None) or 'General'}\n"
+            f"Candidate Normalized CV Data:\n{json.dumps(baseline)}\n"
+            f"Target Job Description:\n{(jd or '')[:2000]}\n\n"
             f"{lang_instruction}"
         )
-        res = self._call_llm(prompt)
+        res = self._call_llm(prompt, temperature=0.15)
         if res and not res.lstrip().startswith(("{", "[")):
-            return self._clean_latex_formatting(res)
+            cleaned_res = self._clean_latex_formatting(res)
+            if doc_lang == "bilingual" and "---" not in cleaned_res:
+                pass  # fall through to deterministic stacked bilingual
+            elif doc_lang == "ar" and not re.search(r"[\u0600-\u06FF]", cleaned_res):
+                pass
+            else:
+                return cleaned_res, baseline
 
-        comp_str = ", ".join(combined_competencies[:15]) or "Project Execution, Analytical Problem Solving, Communication"
-        exp_lines = []
-        for e in (profile.experience or []):
-            if isinstance(e, dict):
-                raw_det = str(e.get("details") or e.get("description") or "").strip()
-                raw_title = str(e.get("title") or "").strip()
-                if raw_title and raw_title.lower() not in ("role / project", "experience", "candidate experience"):
-                    exp_lines.append(f"- **{raw_title}**: {raw_det}" if raw_det else f"- **{raw_title}**")
-                elif raw_det:
-                    for ln in raw_det.splitlines():
-                        clean_ln = re.sub(r"(?i)^(?:experience|work history|professional experience)\s*[:\-]?\s*$", "", ln.strip())
-                        if clean_ln:
-                            exp_lines.append(clean_ln if clean_ln.startswith("-") else f"- {clean_ln}")
-            else:
-                exp_lines.append(f"- {e}")
-        edu_lines = []
-        for ed in (profile.education or []):
-            if isinstance(ed, dict):
-                raw_det = str(ed.get("details") or ed.get("institution") or ed.get("degree") or "").strip()
-                raw_deg = str(ed.get("degree") or "").strip()
-                raw_inst = str(ed.get("institution") or "").strip()
-                if raw_deg.lower() in ("degree / education", "higher education"):
-                    raw_deg = ""
-                line_val = raw_det if not raw_deg else (f"{raw_deg} - {raw_inst}" if raw_inst and raw_inst != raw_det else raw_deg)
-                for ln in line_val.splitlines():
-                    clean_ln = re.sub(r"(?i)^(?:education|academic background|qualifications)\s*[:\-]?\s*$", "", ln.strip())
-                    if clean_ln:
-                        edu_lines.append(clean_ln if clean_ln.startswith("-") else f"- {clean_ln}")
-            else:
-                edu_lines.append(f"- {ed}")
-        en_cv = (
-            f"{header_block}\n\n"
-            f"## Professional Summary\n"
-            f"Dedicated {target_role} with transferable strengths in fast-paced operations, customer satisfaction, and quality execution.\n\n"
-            f"## Core Competencies\n{comp_str}\n\n"
-            f"## Professional Experience\n" + ("\n".join(exp_lines) or "- Experienced professional ready to contribute immediately.") + "\n\n"
-            f"## Education\n" + ("\n".join(edu_lines) or "- Accredited Higher Education")
+        # Deterministic Arabic / Bilingual fallback from normalized baseline
+        exp_lines: list[str] = []
+        for w in (baseline.get("work_history") or []):
+            header = " | ".join(p for p in (w.get("job_title"), w.get("company"), w.get("duration")) if p)
+            if header:
+                exp_lines.append(f"**{header}**")
+            for b in (w.get("highlights") or []):
+                exp_lines.append(f"- {b}")
+
+        edu_lines: list[str] = []
+        for ed in (baseline.get("education_items") or []):
+            ed_txt = " — ".join(p for p in (ed.get("degree"), ed.get("institution")) if p)
+            if ed_txt:
+                if ed.get("year"):
+                    ed_txt = f"{ed_txt} ({ed['year']})"
+                edu_lines.append(f"- {ed_txt}")
+
+        ar_cv = build_arabic_cv_markdown(
+            candidate_name=candidate_name,
+            contact_line=contact_line,
+            target_role=target_role,
+            competencies=combined_competencies[:15],
+            exp_lines=exp_lines,
+            edu_lines=edu_lines,
+            summary_text=str(baseline.get("summary") or ""),
+            languages=baseline.get("languages") or [],
+            certifications=baseline.get("certifications") or [],
         )
-        if doc_lang == "ar":
-            return build_arabic_cv_markdown(
-                candidate_name=candidate_name,
-                contact_line=contact_line,
-                target_role=target_role,
-                competencies=combined_competencies[:15],
-                exp_lines=exp_lines,
-                edu_lines=edu_lines,
-            )
         if doc_lang == "bilingual":
-            ar_cv = build_arabic_cv_markdown(
-                candidate_name=candidate_name,
-                contact_line=contact_line,
-                target_role=target_role,
-                competencies=combined_competencies[:15],
-                exp_lines=exp_lines,
-                edu_lines=edu_lines,
-            )
-            return f"{en_cv}\n\n---\n\n{ar_cv}"
-        return en_cv
+            return f"{en_md}\n\n---\n\n{ar_cv}", baseline
+        return ar_cv, baseline
 
     def _generate_cover_letter(
         self,
@@ -534,68 +955,192 @@ class PrepBot:
         jd: str,
         secondary_skills: Optional[list[str]] = None,
         language: str = "en",
+        job_location: str = "",
     ) -> str:
         doc_lang = normalize_document_language(language)
         lang_instruction = get_language_prompt_instruction(doc_lang, doc_kind="cover_letter")
-        current_date_str = datetime.now(timezone.utc).strftime("%B %d, %Y")
+        now_utc = datetime.now(timezone.utc)
+        current_date_str = now_utc.strftime("%B %d, %Y")
+        ar_date_str = format_arabic_date(now_utc)
         candidate_name = self._clean_candidate_name(profile)
-        bonus_skills = [s for s in (secondary_skills or []) if s]
+
+        raw_intake = getattr(profile, "raw_intake_answers", None)
+        if not isinstance(raw_intake, dict):
+            raw_intake = {}
+
+        posting_role = normalize_resume_text(
+            strip_placeholders(strip_white_label_artifacts(str(role or getattr(profile, "target_job_title", None) or "Target Role")))
+        ).strip() or "Target Role"
+        clean_company = normalize_resume_text(
+            strip_placeholders(strip_white_label_artifacts(str(company or "")))
+        ).strip() or "Hiring Team"
+        _, _, clean_job_loc = resolve_candidate_location(raw_location=str(job_location or ""))
+
+        target_country = str(getattr(profile, "target_country", None) or "AE").strip().upper() or "AE"
+        _, _, candidate_location = resolve_candidate_location(
+            raw_location=str(getattr(profile, "current_location", None) or ""),
+            city=str(raw_intake.get("city") or ""),
+            country=str(raw_intake.get("country") or ""),
+            target_country=target_country,
+        )
+
+        raw_work = getattr(profile, "work_history", None) or getattr(profile, "experience", None) or []
+        norm_profile = normalize_structured_cv({
+            "skills": list(getattr(profile, "skills", None) or []),
+            "work_history": self._coerce_raw_entries(raw_work, "work"),
+            "summary": getattr(profile, "headline", None) or raw_intake.get("summary") or "",
+            "target_country": target_country,
+        })
+        clean_work = norm_profile.get("work_history") or []
+        clean_skills = norm_profile.get("skills") or []
+
+        bonus_skills = [
+            normalize_resume_text(strip_placeholders(strip_white_label_artifacts(str(s)))).strip()
+            for s in (secondary_skills or [])
+            if str(s).strip()
+        ]
+        bonus_skills = [s for s in bonus_skills if s and not is_placeholder_text(s)]
         bonus_prompt = (
             f"- Mention secondary/adjacent skills ({', '.join(bonus_skills)}) ONLY as a subtle one-clause bonus "
-            f"value-add (e.g., workflow/reporting automation) without shifting focus away from the {role} role.\n"
+            f"value-add (e.g., workflow/reporting automation) without shifting focus away from the {posting_role} role.\n"
             if bonus_skills
             else ""
         )
+
+        loc_line_prompt = f"Candidate Location: {candidate_location}\n" if candidate_location else ""
+        job_loc_prompt = f"Posting Location: {clean_job_loc}\n" if clean_job_loc else ""
+        date_for_prompt = ar_date_str if doc_lang == "ar" else current_date_str
+
         prompt = (
-            f"Write a compelling 250-word STAR cover letter for candidate "
-            f"{candidate_name} applying for the {role} position at {company}.\n\n"
-            f"CRITICAL FORMATTING INSTRUCTIONS:\n"
-            f"- Write as a 100% white-label executive letter starting with the Date ({current_date_str}) and Hiring Manager greeting.\n"
-            f"- NEVER mention any platform branding, watermarks, 'Confidential', or internal system tags like 'admin'.\n"
+            f"Write a tight, 1-page (~230-280 word) executive STAR cover letter for candidate "
+            f"{candidate_name} applying for the exact '{posting_role}' position at '{clean_company}'.\n\n"
+            f"MANDATORY STRUCTURE:\n"
+            f"1. Date ({date_for_prompt})" + (f" and Candidate Location ({candidate_location})" if candidate_location else "") + "\n"
+            f"2. Greeting ('Dear Hiring Manager,')\n"
+            f"3. Strong Hook (2 sentences): Name '{posting_role}' at '{clean_company}', candidate's grounded background, and immediate alignment with the role.\n"
+            f"4. Two Quantified Proof Paragraphs (STAR): Anchor each paragraph strictly in real roles/companies/metrics from Candidate Work History below (Situation/Task -> Action -> measurable Result). NEVER invent employers, dates, or fake numbers.\n"
+            f"5. Confident UAE/GCC Closing (1-2 sentences): Express readiness to contribute immediately at '{clean_company}'.\n"
+            f"6. Sign-off: 'Sincerely,\\n{candidate_name}'\n\n"
+            f"CRITICAL RULES:\n"
+            f"- 100% white-label plain text/Markdown. NEVER mention any platform name, watermark, 'Confidential', 'admin', or placeholder phrases.\n"
+            f"- Repair any kerning typos from raw data (e.g. 'DemiChefde Partie' -> 'Demi Chef de Partie', 'Sep2025' -> 'Sep 2025') and avoid truncated stubs.\n"
             f"- DO NOT use LaTeX formatting under any circumstances.\n"
-            f"- Output plain text with standard symbols (e.g., 100%, 400+, $2.4M).\n"
             f"{bonus_prompt}"
-            f"{lang_instruction}\n"
-            f"- Sign off cleanly as '{candidate_name}'.\n\n"
-            f"Candidate Skills: {', '.join(profile.skills or [])}\n"
-            f"Candidate Experience: {json.dumps(profile.experience or [])}\n"
-            f"Job Description: {jd[:1500]}"
+            f"{lang_instruction}\n\n"
+            f"{loc_line_prompt}"
+            f"{job_loc_prompt}"
+            f"Candidate Core Skills: {', '.join(clean_skills)}\n"
+            f"Candidate Work History: {json.dumps(clean_work[:4])}\n"
+            f"Job Description: {(jd or '')[:1500]}"
         )
-        raw_output = self._call_llm(prompt)
+        raw_output = self._call_llm(prompt, temperature=0.2)
         if not raw_output or raw_output.lstrip().startswith(("{", "[")):
-            core_skills = [s for s in (profile.skills or []) if s not in bonus_skills] or ["Execution", "Quality Excellence"]
-            skills_str = ", ".join(core_skills[:5])
+            core_skills = [s for s in clean_skills if s not in bonus_skills] or clean_skills or ["Operational Execution", "Stakeholder Delivery"]
+            skills_str = ", ".join(core_skills[:4])
             bonus_clause = (
                 f" As an added bonus, my familiarity with {', '.join(bonus_skills[:2])} supports data-backed reporting and smoother team workflows."
                 if bonus_skills
                 else ""
             )
+
+            loc_intro = f" based in {candidate_location}" if candidate_location else ""
+            job_loc_clause = f" in {clean_job_loc}" if clean_job_loc else ""
+            header_prefix = f"{current_date_str}\n{candidate_location}\n\n" if candidate_location else f"{current_date_str}\n\n"
+
+            hook_para = (
+                f"I am writing to apply for the {posting_role} position at {clean_company}{job_loc_clause}. "
+                f"As a {posting_role} candidate{loc_intro} with proven capabilities in {skills_str}, I bring disciplined execution "
+                f"and immediate readiness to deliver against your operational priorities."
+            )
+
+            proof_paras: list[str] = []
+            for idx, w in enumerate(clean_work[:2]):
+                wt = str(w.get("job_title") or "").strip()
+                wc = str(w.get("company") or "").strip()
+                wd = str(w.get("duration") or "").strip()
+                wh = [str(h).strip().rstrip(".") for h in (w.get("highlights") or []) if str(h).strip()]
+                role_phrase = wt or posting_role
+                if wc:
+                    role_phrase = f"{role_phrase} at {wc}"
+                if wd:
+                    role_phrase = f"{role_phrase} ({wd})"
+
+                if idx == 0:
+                    if wh:
+                        proof_paras.append(
+                            f"Most recently as {role_phrase}, I stepped into high-accountability delivery where consistent execution was critical. "
+                            f"Taking ownership of day-to-day priorities, I {wh[0][0].lower() + wh[0][1:] if len(wh[0]) > 1 else wh[0]}"
+                            + (f" and {wh[1][0].lower() + wh[1][1:] if len(wh[1]) > 1 else wh[1]}." if len(wh) > 1 else ".")
+                        )
+                    else:
+                        proof_paras.append(
+                            f"Most recently as {role_phrase}, I managed core operational workflows using {skills_str}, maintaining reliable service standards and timely cross-team delivery."
+                        )
+                else:
+                    if wh:
+                        proof_paras.append(
+                            f"Earlier in my tenure as {role_phrase}, I partnered across teams to strengthen quality and turnaround standards—specifically, I {wh[0][0].lower() + wh[0][1:] if len(wh[0]) > 1 else wh[0]}.{bonus_clause}"
+                        )
+                    else:
+                        proof_paras.append(
+                            f"Previously as {role_phrase}, I coordinated directly with stakeholders to streamline execution and uphold strict compliance benchmarks.{bonus_clause}"
+                        )
+
+            if not proof_paras:
+                proof_paras.append(
+                    f"In my recent work applying {skills_str}, I focused on resolving delivery bottlenecks, aligning cross-functional stakeholders, and sustaining measurable quality benchmarks."
+                )
+                proof_paras.append(
+                    f"By combining structured planning with hands-on problem-solving, I consistently meet demanding timelines while protecting operational accuracy.{bonus_clause}"
+                )
+            elif len(proof_paras) == 1:
+                extra_highlights = [str(h).strip().rstrip(".") for h in (clean_work[0].get("highlights") or [])[2:4] if str(h).strip()]
+                if extra_highlights:
+                    proof_paras.append(
+                        f"Beyond core delivery, I also {extra_highlights[0][0].lower() + extra_highlights[0][1:] if len(extra_highlights[0]) > 1 else extra_highlights[0]}, reinforcing team reliability under tight deadlines.{bonus_clause}"
+                    )
+                else:
+                    proof_paras.append(
+                        f"Through disciplined execution across {skills_str}, I consistently protect turnaround times, stakeholder alignment, and service excellence.{bonus_clause}"
+                    )
+
+            closing_para = (
+                f"I would welcome the opportunity to discuss how my background aligns with {clean_company}'s goals for the {posting_role} role "
+                f"and contribute immediately to your team."
+            )
+
             en_letter = (
-                f"{current_date_str}\n\n"
+                f"{header_prefix}"
                 f"Dear Hiring Manager,\n\n"
-                f"I am writing to express my strong interest in the {role} role at {company}. "
-                f"With hands-on experience spanning {skills_str}, I bring proven discipline, customer-first execution, "
-                f"and adaptability in fast-paced cross-functional environments.{bonus_clause}\n\n"
-                f"Across my previous assignments, I consistently delivered high quality standards, supported cross-functional teams "
-                f"during peak deadlines, and maintained strict operational benchmarks. I am excited to bring these "
-                f"strengths directly to {company} as your next {role}.\n\n"
+                f"{hook_para}\n\n"
+                + "\n\n".join(proof_paras)
+                + f"\n\n{closing_para}\n\n"
                 f"Sincerely,\n{candidate_name}"
             )
+
             if doc_lang == "ar":
                 raw_output = build_arabic_cover_letter_markdown(
                     candidate_name=candidate_name,
-                    role=role,
-                    company=company,
+                    role=posting_role,
+                    company=clean_company,
                     skills=core_skills,
-                    current_date_str=current_date_str,
+                    current_date_str=ar_date_str,
+                    location=candidate_location,
+                    work_history=clean_work,
+                    summary_text=str(norm_profile.get("summary") or ""),
+                    bonus_skills=bonus_skills,
                 )
             elif doc_lang == "bilingual":
                 ar_letter = build_arabic_cover_letter_markdown(
                     candidate_name=candidate_name,
-                    role=role,
-                    company=company,
+                    role=posting_role,
+                    company=clean_company,
                     skills=core_skills,
-                    current_date_str=current_date_str,
+                    current_date_str=ar_date_str,
+                    location=candidate_location,
+                    work_history=clean_work,
+                    summary_text=str(norm_profile.get("summary") or ""),
+                    bonus_skills=bonus_skills,
                 )
                 raw_output = f"{en_letter}\n\n---\n\n{ar_letter}"
             else:
@@ -633,7 +1178,10 @@ class PrepBot:
         notice_period_days: Optional[int] = None,
         target_country: str = "AE",
     ) -> dict[str, Any]:
-        target_role = profile.target_job_title or role
+        target_role = normalize_resume_text(
+            strip_placeholders(strip_white_label_artifacts(str(role or profile.target_job_title or "Target Role")))
+        ).strip() or "Target Role"
+        candidate_name = self._clean_candidate_name(profile)
         transferable = getattr(profile, "transferable_skills", None) or []
         visa_label = visa_status or "transferable_residence"
         notice_label = f"{notice_period_days} days" if notice_period_days is not None else "30 days (negotiable)"
@@ -651,20 +1199,22 @@ class PrepBot:
             "recommended_split": salary_pkg["recommended_split"],
             "counter_offer_script": salary_pkg["counter_offer_script"],
         }
+        raw_work = getattr(profile, "work_history", None) or getattr(profile, "experience", None) or []
+        clean_work = normalize_structured_cv({"work_history": self._coerce_raw_entries(raw_work, "work")}).get("work_history") or []
         prompt = (
             f"You are a top executive interview coach for GCC recruitment.\n"
             f"Generate STAR interview preparation questions, structured answers, and UAE/GCC Visa & Notice-Period interview questions for candidate "
-            f"{profile.first_name} {profile.last_name} interviewing for {target_role}.\n"
+            f"{candidate_name} interviewing for {target_role}.\n"
             f"Candidate Visa Status: {visa_label} | Notice Period: {notice_label} | Target Country: {target_country}\n"
             f"Target JD: {jd[:1500]}\n"
             f"Candidate Skills: {', '.join(profile.skills or [])}\n"
             f"Candidate Transferable Skills: {', '.join(transferable)}\n"
-            f"Candidate Experience: {json.dumps(profile.experience or [])}\n\n"
+            f"Candidate Experience: {json.dumps(clean_work)}\n\n"
             f"Return strict JSON matching this structure:\n"
             f'{{"star_interview_answers": [{{"question": "...", "situation": "...", "task": "...", "action": "...", "result": "..."}}], "mock_assessment_questions": ["..."], "coaching_tips": ["..."]}}'
         )
         text = self._call_llm(prompt)
-        clean_text = text.strip().strip("```json").strip("```").strip()
+        clean_text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text or "", flags=re.MULTILINE).strip()
         parsed_pack: Optional[dict[str, Any]] = None
         try:
             if clean_text:
@@ -673,11 +1223,11 @@ class PrepBot:
                     parsed_pack = cand_obj
         except Exception:
             if clean_text:
-                return {
+                return self._clean_nested_value({
                     "prep_notes": clean_text,
                     "mock_assessment_questions": [visa_q],
                     "salary_negotiation": salary_section,
-                }
+                })
 
         if parsed_pack is not None:
             mq = list(parsed_pack.get("mock_assessment_questions") or [])
@@ -686,7 +1236,7 @@ class PrepBot:
             parsed_pack["mock_assessment_questions"] = mq
             if not parsed_pack.get("salary_negotiation"):
                 parsed_pack["salary_negotiation"] = salary_section
-            return parsed_pack
+            return self._clean_nested_value(parsed_pack)
 
         return {
             "star_interview_answers": [
@@ -710,8 +1260,9 @@ class PrepBot:
             "salary_negotiation": salary_section,
         }
 
-    def _generate_brief(self, company: str, jd: str) -> str:
-        prompt = f"Create an executive company and role intelligence brief for an interview at {company} based on this JD:\n{jd[:1000]}."
+    def _generate_brief(self, company: str, jd: str, role: str = "") -> str:
+        role_clause = f" for the {role} role" if role else ""
+        prompt = f"Create an executive company and role intelligence brief for an interview{role_clause} at {company} based on this JD:\n{jd[:1000]}."
         res = self._call_llm(prompt)
         if res and not res.lstrip().startswith(("{", "[")):
             return res
@@ -719,21 +1270,35 @@ class PrepBot:
             f"Executive Intelligence Brief: {company}\n\n"
             f"Focus Areas:\n"
             f"- Brand Standards: {company} expects operational excellence, measurable delivery speed, and crisp cross-team execution.\n"
-            f"- Key Role Alignment: Emphasize domain competence, ownership, and immediate regional availability.\n"
+            f"- Key Role Alignment: Emphasize domain competence{role_clause}, ownership, and immediate regional availability.\n"
             f"- Posting Summary: {jd[:400]}"
         )
 
-    def _call_llm(self, prompt: str) -> str:
+    def _call_llm(
+        self,
+        prompt: str,
+        response_schema: Any = None,
+        temperature: Optional[float] = None,
+    ) -> str:
         api_key = (getattr(settings, "GEMINI_API_KEY", "") or "").strip()
         if not api_key or api_key.startswith("AIzaSy_mock") or api_key.startswith("test_"):
             return ""
         client = genai.Client(api_key=api_key)
+        config = None
+        if response_schema is not None or temperature is not None:
+            cfg_kwargs: dict[str, Any] = {}
+            if response_schema is not None:
+                cfg_kwargs["response_mime_type"] = "application/json"
+                cfg_kwargs["response_schema"] = response_schema
+            if temperature is not None:
+                cfg_kwargs["temperature"] = temperature
+            config = genai_types.GenerateContentConfig(**cfg_kwargs)
         for model in MODELS_CASCADE:
             try:
-                response = client.models.generate_content(
-                    model=model,
-                    contents=prompt,
-                )
+                kwargs: dict[str, Any] = {"model": model, "contents": prompt}
+                if config is not None:
+                    kwargs["config"] = config
+                response = client.models.generate_content(**kwargs)
                 if response.text:
                     return response.text.strip()
             except Exception as exc:
@@ -750,6 +1315,7 @@ class PrepBot:
         content: Union[str, dict, list],
         ats_score: Optional[int] = None,
         is_json: bool = False,
+        content_json: Optional[Union[dict, list]] = None,
     ) -> PreparedAsset:
         """Safely saves asset version, deactivating previous versions."""
         max_version = (
@@ -768,10 +1334,10 @@ class PrepBot:
         ).update({"is_current": False})
 
         content_text = None
-        content_json = None
+        resolved_json = content_json
 
         if isinstance(content, (dict, list)):
-            content_json = content
+            resolved_json = content
             content_text = json.dumps(content, indent=2)
         else:
             content_text = str(content)
@@ -782,7 +1348,7 @@ class PrepBot:
             version=max_version + 1,
             is_current=True,
             content_text=content_text,
-            content_json=content_json,
+            content_json=resolved_json,
             ats_score=ats_score,
         )
         self.db.add(asset)
