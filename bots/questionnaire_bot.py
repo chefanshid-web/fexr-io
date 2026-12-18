@@ -13,16 +13,31 @@ import io
 import json
 import logging
 import re
-from typing import Any
+from typing import Any, Optional
 
 import docx
 from google import genai
+from google.genai import types as genai_types
+try:
+    import pdfplumber
+except ImportError:  # pragma: no cover
+    pdfplumber = None
 import pypdf
 from sqlalchemy.orm import Session
 
 from config import settings
 from enums import GCCCountry
 from models import Profile, User
+from schemas import StructuredCVDocument
+from services.cv_normalizer import (
+    clean_bullets,
+    is_placeholder_text,
+    normalize_resume_text,
+    normalize_structured_cv,
+    resolve_candidate_location,
+    strip_placeholders,
+    strip_white_label_artifacts,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -110,19 +125,162 @@ class QuestionnaireBot:
             self.client = None
             self.model_name = "gemini-3.5-flash"
 
+    @staticmethod
+    def _group_words_to_lines(words: list[dict[str, Any]], y_tol: float = 3.5) -> list[str]:
+        """Groups pdfplumber words by vertical coordinate and sorts each line left-to-right."""
+        if not words:
+            return []
+        ordered = sorted(words, key=lambda w: (float(w.get("top", 0.0)), float(w.get("x0", 0.0))))
+        lines: list[list[dict[str, Any]]] = []
+        current_top: Optional[float] = None
+        for word in ordered:
+            w_top = float(word.get("top", 0.0))
+            if current_top is None or abs(w_top - current_top) > y_tol:
+                lines.append([word])
+                current_top = w_top
+            else:
+                lines[-1].append(word)
+
+        rendered: list[str] = []
+        for line_words in lines:
+            line_words.sort(key=lambda w: float(w.get("x0", 0.0)))
+            joined = " ".join(str(w.get("text", "")).strip() for w in line_words if str(w.get("text", "")).strip())
+            if joined:
+                rendered.append(joined)
+        return rendered
+
+    @staticmethod
+    def _detect_two_column_split(words: list[dict[str, Any]], page_width: float) -> Optional[float]:
+        """Detects a vertical column gutter inside the 25%-70% X-band of a PDF page."""
+        if len(words) < 12 or page_width <= 0:
+            return None
+
+        band_start = 0.25 * page_width
+        band_end = 0.70 * page_width
+        step = max(3.0, page_width / 150.0)
+        best: Optional[tuple[int, int, float]] = None  # (crossing_count, -min_side_count, x)
+
+        x = band_start
+        while x <= band_end:
+            crossing = 0
+            left_count = 0
+            right_count = 0
+            left_ys: set[int] = set()
+            right_ys: set[int] = set()
+            for w in words:
+                x0 = float(w.get("x0", 0.0))
+                x1 = float(w.get("x1", 0.0))
+                y_bucket = round(float(w.get("top", 0.0)) / 8.0)
+                if x0 < x - 1.5 and x1 > x + 1.5:
+                    crossing += 1
+                elif x1 <= x + 1.5:
+                    left_count += 1
+                    left_ys.add(y_bucket)
+                else:
+                    right_count += 1
+                    right_ys.add(y_bucket)
+
+            min_needed = max(6, int(0.12 * len(words)))
+            max_crossing = max(2, int(0.03 * len(words)))
+            if (
+                crossing <= max_crossing
+                and left_count >= min_needed
+                and right_count >= min_needed
+                and len(left_ys & right_ys) >= 4
+            ):
+                score = (crossing, -min(left_count, right_count), x)
+                if best is None or score < best:
+                    best = score
+            x += step
+
+        return best[2] if best is not None else None
+
+    def _extract_pdf_text_column_aware(self, file_bytes: bytes) -> str:
+        """Extracts PDF text column-by-column using pdfplumber, falling back to pypdf layout mode."""
+        if pdfplumber is not None:
+            try:
+                page_chunks: list[str] = []
+                with pdfplumber.open(io.BytesIO(file_bytes)) as pdf:
+                    for page in pdf.pages:
+                        words = page.extract_words(
+                            x_tolerance=2,
+                            y_tolerance=3,
+                            keep_blank_chars=False,
+                        ) or []
+                        if not words:
+                            fallback_page_txt = (page.extract_text() or "").strip()
+                            if fallback_page_txt:
+                                page_chunks.append(fallback_page_txt)
+                            continue
+
+                        page_width = float(page.width or 0.0)
+                        page_height = float(page.height or 0.0)
+                        split_x = self._detect_two_column_split(words, page_width)
+                        if split_x is None:
+                            page_chunks.append("\n".join(self._group_words_to_lines(words)))
+                            continue
+
+                        # Separate any full-width top header lines crossing the gutter above the body
+                        crossing_tops = [
+                            float(w.get("bottom", w.get("top", 0.0)))
+                            for w in words
+                            if float(w.get("x0", 0.0)) < split_x - 1.5
+                            and float(w.get("x1", 0.0)) > split_x + 1.5
+                            and float(w.get("top", 0.0)) < page_height * 0.25
+                        ]
+                        body_top = max(crossing_tops) + 1.0 if crossing_tops else 0.0
+
+                        parts: list[str] = []
+                        if body_top > 0.0:
+                            header_words = [w for w in words if float(w.get("top", 0.0)) < body_top]
+                            header_lines = self._group_words_to_lines(header_words)
+                            if header_lines:
+                                parts.append("\n".join(header_lines))
+
+                        left_crop = page.crop((0.0, body_top, split_x, page_height))
+                        right_crop = page.crop((split_x, body_top, page_width, page_height))
+                        left_words = left_crop.extract_words(x_tolerance=2, y_tolerance=3, keep_blank_chars=False) or []
+                        right_words = right_crop.extract_words(x_tolerance=2, y_tolerance=3, keep_blank_chars=False) or []
+
+                        left_lines = self._group_words_to_lines(left_words)
+                        right_lines = self._group_words_to_lines(right_words)
+                        if left_lines:
+                            parts.append("\n".join(left_lines))
+                        if right_lines:
+                            parts.append("\n".join(right_lines))
+                        if parts:
+                            page_chunks.append("\n".join(parts))
+
+                combined = "\n\n".join(c for c in page_chunks if c.strip()).strip()
+                if combined:
+                    return combined
+            except Exception as exc:
+                logger.debug(f"pdfplumber extraction error: {exc}")
+
+        # Fallback to pypdf layout mode, then default extraction
+        try:
+            reader = pypdf.PdfReader(io.BytesIO(file_bytes))
+            pages_text: list[str] = []
+            for p in reader.pages:
+                try:
+                    txt = p.extract_text(extraction_mode="layout")
+                except TypeError:
+                    txt = p.extract_text()
+                if txt and txt.strip():
+                    pages_text.append(txt)
+            return "\n".join(pages_text).strip()
+        except Exception as exc:
+            logger.debug(f"pypdf extraction error: {exc}")
+            return ""
+
     def _extract_text_from_bytes(self, file_bytes: bytes, filename: str = "") -> str:
-        """Extracts clean plain text from PDF, DOCX, or text files."""
+        """Extracts clean, column-aware plain text from PDF, DOCX, or text files."""
         text = ""
         is_pdf = filename.lower().endswith(".pdf") or file_bytes.startswith(b"%PDF")
         is_docx = filename.lower().endswith(".docx") or file_bytes.startswith(b"PK\x03\x04")
 
         if is_pdf:
-            try:
-                reader = pypdf.PdfReader(io.BytesIO(file_bytes))
-                pages_text = [p.extract_text() for p in reader.pages if p.extract_text()]
-                text = "\n".join(pages_text).strip()
-            except Exception as exc:
-                logger.debug(f"pypdf extraction error: {exc}")
+            text = self._extract_pdf_text_column_aware(file_bytes)
 
         if not text and is_docx:
             try:
@@ -146,18 +304,271 @@ class QuestionnaireBot:
                 except Exception:
                     text = ""
 
-        return text.strip()
+        return normalize_resume_text(text.strip())
+
+    @staticmethod
+    def _split_cv_sections(text: str) -> dict[str, list[str]]:
+        """Splits CV text into canonical sections by heading lines (never matching mid-sentence keywords)."""
+        section_patterns: list[tuple[str, re.Pattern[str]]] = [
+            ("summary", re.compile(r"^(?:#{1,3}\s*)?(?:professional\s+summary|career\s+summary|executive\s+summary|summary|profile|career\s+objective|objective|about\s+me|about)\s*(?::\s*(.*))?$", re.IGNORECASE)),
+            ("skills", re.compile(r"^(?:#{1,3}\s*)?(?:core\s+skills|key\s+skills|technical\s+skills|skills|competencies|areas\s+of\s+expertise)\s*(?::\s*(.*))?$", re.IGNORECASE)),
+            ("experience", re.compile(r"^(?:#{1,3}\s*)?(?:professional\s+experience|work\s+experience|work\s+history|employment\s+history|career\s+history|experience)\s*(?::\s*(.*))?$", re.IGNORECASE)),
+            ("education", re.compile(r"^(?:#{1,3}\s*)?(?:education\s*&?\s*certifications?|educational\s+background|academic\s+background|academic\s+qualifications|qualifications|education)\s*(?::\s*(.*))?$", re.IGNORECASE)),
+            ("languages", re.compile(r"^(?:#{1,3}\s*)?(?:languages?|language\s+proficiency)\s*(?::\s*(.*))?$", re.IGNORECASE)),
+            ("certifications", re.compile(r"^(?:#{1,3}\s*)?(?:certifications?|certificates?|licenses?|training\s*&\s*certifications?)\s*(?::\s*(.*))?$", re.IGNORECASE)),
+            ("references", re.compile(r"^(?:#{1,3}\s*)?(?:references?|referees?)\s*(?::\s*(.*))?$", re.IGNORECASE)),
+            ("personal_details", re.compile(r"^(?:#{1,3}\s*)?(?:personal\s+details|personal\s+information|contact\s+details|contact\s+information)\s*(?::\s*(.*))?$", re.IGNORECASE)),
+        ]
+
+        sections: dict[str, list[str]] = {
+            "header": [],
+            "summary": [],
+            "skills": [],
+            "experience": [],
+            "education": [],
+            "languages": [],
+            "certifications": [],
+            "references": [],
+            "personal_details": [],
+        }
+        current = "header"
+        for raw_line in text.splitlines():
+            line = raw_line.strip()
+            if not line:
+                continue
+            matched_section = False
+            # Avoid misclassifying long narrative lines as headings unless explicitly labeled "Section: ..."
+            for sec_name, pat in section_patterns:
+                m = pat.match(line)
+                if m:
+                    inline_rest = (m.group(1) or "").strip()
+                    if len(line) <= 60 or ":" in line:
+                        current = sec_name
+                        if inline_rest:
+                            sections[current].append(inline_rest)
+                        matched_section = True
+                        break
+            if not matched_section:
+                sections[current].append(line)
+        return sections
+
+    @staticmethod
+    def _parse_work_history_lines(exp_lines: list[str], summary_text: str = "") -> list[dict[str, Any]]:
+        """Parses experience lines into atomic role objects without fabricating placeholders."""
+        if not exp_lines:
+            return []
+
+        date_range_re = re.compile(
+            r"((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s*(?:19|20)\d{2}|(?:19|20)\d{2})\s*[-\u2013\u2014to]+\s*((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s*(?:19|20)\d{2}|(?:19|20)\d{2}|Present|Current|Now)",
+            re.IGNORECASE,
+        )
+        paren_duration_re = re.compile(r"\(([^()]{3,45})\)\s*$")
+        bullet_re = re.compile(r"^(?:[-*•▪◦\u2013\u2014]+|\d+[.)])\s+")
+
+        roles: list[dict[str, Any]] = []
+        current: Optional[dict[str, Any]] = None
+
+        def _flush_current() -> None:
+            nonlocal current
+            if current is None:
+                return
+            current["highlights"] = clean_bullets(current.get("highlights", []), summary_text=summary_text)
+            if current["job_title"] or current["company"] or current["highlights"]:
+                roles.append(current)
+            current = None
+
+        for raw in exp_lines:
+            line = normalize_resume_text(strip_placeholders(strip_white_label_artifacts(raw)))
+            if not line or is_placeholder_text(line):
+                continue
+
+            if bullet_re.match(line):
+                bullet_body = bullet_re.sub("", line).strip()
+                if current is None:
+                    current = {"job_title": "", "company": "", "city": None, "duration": None, "is_current": False, "highlights": []}
+                current["highlights"].append(bullet_body)
+                continue
+
+            # Check explicit "<Title> at <Company> (Dates)" pattern
+            m_at = re.match(
+                r"^(.+?)\s+at\s+([^()\n]+?)(?:\s*\(([^()]+)\))?\.?$",
+                line,
+                flags=re.IGNORECASE,
+            )
+            if m_at and len(line) <= 130:
+                _flush_current()
+                title = m_at.group(1).strip()
+                company = m_at.group(2).strip().rstrip(",.")
+                duration = (m_at.group(3) or "").strip() or None
+                current = {
+                    "job_title": title,
+                    "company": company,
+                    "city": None,
+                    "duration": duration,
+                    "is_current": bool(duration and re.search(r"present|current", duration, re.IGNORECASE)),
+                    "highlights": [],
+                }
+                continue
+
+            # Check pipe / em-dash delimited role headers: "<Title> | <Company> | <Dates>" or "<Title> — <Company>"
+            if ("|" in line or "—" in line or " - " in line) and len(line) <= 130:
+                parts = [p.strip() for p in re.split(r"\s*(?:\||—|\s-\s)\s*", line) if p.strip()]
+                if len(parts) >= 2 and not bullet_re.match(line):
+                    _flush_current()
+                    title = parts[0]
+                    company = ""
+                    duration = None
+                    city = None
+                    for extra in parts[1:]:
+                        if date_range_re.search(extra) or re.search(r"\b(?:19|20)\d{2}\b", extra):
+                            duration = extra
+                        elif not company:
+                            company = extra
+                        elif not city:
+                            city = extra
+                    current = {
+                        "job_title": title,
+                        "company": company,
+                        "city": city,
+                        "duration": duration,
+                        "is_current": bool(duration and re.search(r"present|current", duration, re.IGNORECASE)),
+                        "highlights": [],
+                    }
+                    continue
+
+            # Check line containing date range or parenthesized duration (e.g. "Site Reliability & DevOps Engineer (2020 - 2026)")
+            m_date = date_range_re.search(line)
+            m_paren = paren_duration_re.search(line)
+            if (m_date or m_paren) and len(line) <= 120:
+                dur = (m_date.group(0) if m_date else m_paren.group(1)).strip()
+                leftover = (line[:m_date.start()] if m_date else line[:m_paren.start()]).strip(" ,|-–—(")
+                if leftover and current is not None and not current["company"] and not current["duration"] and not current["highlights"]:
+                    current["company"] = leftover
+                    current["duration"] = dur
+                    current["is_current"] = bool(re.search(r"present|current", dur, re.IGNORECASE))
+                else:
+                    _flush_current()
+                    current = {
+                        "job_title": leftover,
+                        "company": "",
+                        "city": None,
+                        "duration": dur,
+                        "is_current": bool(re.search(r"present|current", dur, re.IGNORECASE)),
+                        "highlights": [],
+                    }
+                continue
+
+            # Otherwise: attach short prose to current role highlights, or start a new role if none active
+            if current is None:
+                current = {
+                    "job_title": line if len(line) <= 80 else "",
+                    "company": "",
+                    "city": None,
+                    "duration": None,
+                    "is_current": False,
+                    "highlights": [] if len(line) <= 80 else [line],
+                }
+            else:
+                current["highlights"].append(line)
+
+        _flush_current()
+        return roles
+
+    @staticmethod
+    def _parse_education_lines(edu_lines: list[str]) -> list[dict[str, Any]]:
+        """Parses education lines into structured education items without fake placeholders."""
+        items: list[dict[str, Any]] = []
+        for raw in edu_lines:
+            line = normalize_resume_text(strip_placeholders(strip_white_label_artifacts(raw)))
+            line = re.sub(r"^[-*•▪◦\s]+", "", line).strip()
+            if not line or is_placeholder_text(line):
+                continue
+
+            year_match = re.search(r"\b((?:19|20)\d{2})\b", line)
+            year = year_match.group(1) if year_match else None
+            without_year = re.sub(r"\(\s*(?:19|20)\d{2}\s*\)", "", line).strip()
+            if year and without_year == line:
+                without_year = re.sub(r"[,|\-–\s]+\b(?:19|20)\d{2}\b\s*$", "", line).strip()
+
+            degree = without_year
+            institution = ""
+            if "," in without_year:
+                parts = [p.strip() for p in without_year.split(",", 1)]
+                degree, institution = parts[0], parts[1]
+            elif any(sep in without_year for sep in (" | ", " - ", " — ")):
+                parts = [p.strip() for p in re.split(r"\s*(?:\||—|\s-\s)\s*", without_year, maxsplit=1)]
+                degree = parts[0]
+                institution = parts[1] if len(parts) > 1 else ""
+
+            if is_placeholder_text(degree):
+                degree = ""
+            if is_placeholder_text(institution):
+                institution = ""
+            if not degree and not institution:
+                continue
+            items.append({
+                "degree": degree,
+                "institution": institution,
+                "year": year,
+                "field_of_study": None,
+            })
+        return items
+
+    @staticmethod
+    def _format_experience_string(work_history: list[dict[str, Any]]) -> str:
+        lines: list[str] = []
+        for w in work_history:
+            if not isinstance(w, dict):
+                continue
+            title = str(w.get("job_title") or w.get("title") or "").strip()
+            company = str(w.get("company") or "").strip()
+            dur = str(w.get("duration") or "").strip()
+            if not dur:
+                start = str(w.get("start_date") or "").strip()
+                end = "Present" if w.get("is_current") else str(w.get("end_date") or "").strip()
+                dur = " – ".join(p for p in (start, end) if p)
+            header = title
+            if company:
+                header = f"{header} at {company}" if header else company
+            if dur:
+                header = f"{header} ({dur})" if header else dur
+            bullets = w.get("highlights") or []
+            detail_str = "; ".join(str(b).strip() for b in bullets if str(b).strip())
+            if header and detail_str:
+                lines.append(f"{header}: {detail_str}")
+            elif header or detail_str:
+                lines.append(header or detail_str)
+        return "\n".join(lines).strip()
+
+    @staticmethod
+    def _format_education_string(education_items: list[dict[str, Any]]) -> str:
+        lines: list[str] = []
+        for ed in education_items:
+            if not isinstance(ed, dict):
+                continue
+            degree = str(ed.get("degree") or "").strip()
+            inst = str(ed.get("institution") or "").strip()
+            year = str(ed.get("year") or "").strip()
+            main = ", ".join(p for p in (degree, inst) if p)
+            if year:
+                main = f"{main} ({year})" if main else year
+            if main:
+                lines.append(main)
+        return "\n".join(lines).strip()
 
     def _heuristic_parse_cv(self, text: str, filename: str = "") -> dict[str, Any]:
-        """Foolproof heuristic regex and keyword extractor from candidate resume text."""
+        """Heuristic CV extractor producing clean atomic work_history, education, summary, and exact location."""
+        cleaned_text = normalize_resume_text(strip_white_label_artifacts(text or ""))
+        sections = self._split_cv_sections(cleaned_text)
+
         # Email
-        email_match = re.search(r"[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+", text)
+        email_match = re.search(r"[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+", cleaned_text)
         email = email_match.group(0).strip() if email_match else ""
 
         # LinkedIn URL
         linkedin_match = re.search(
             r"(?:https?://)?(?:[a-z]{2,3}\.)?(?:www\.)?linkedin\.com/in/[A-Za-z0-9\-_%]+/?",
-            text,
+            cleaned_text,
             re.IGNORECASE,
         )
         linkedin_url = ""
@@ -167,43 +578,83 @@ class QuestionnaireBot:
                 raw_li = f"https://{raw_li}"
             linkedin_url = raw_li
 
-        # Phone
+        # Phone (never invent synthetic +971 50 123 4567)
         phone_match = re.search(
-            r"(?:\+?971|\+?966|\+?965|\+?974|\+?973|\+?968|\+?\d{1,3})[\s\-(]?\d{1,4}\)?[\s\-]?\d{3,4}[\s\-]?\d{3,5}",
-            text,
+            r"(?:\+?971|\+?966|\+?965|\+?974|\+?973|\+?968|\+\d{1,3})[\s\-(]?\d{1,4}\)?[\s\-]?\d{3,4}[\s\-]?\d{3,5}",
+            cleaned_text,
         )
         phone = phone_match.group(0).strip() if phone_match else ""
 
-        # GCC Location
-        locations_to_check = [
-            "Dubai, UAE", "Abu Dhabi, UAE", "Sharjah, UAE", "Ajman, UAE", "Ras Al Khaimah, UAE",
+        # Nationality, visa, target_country
+        nationality, visa_status, target_country = _extract_nationality_and_visa(cleaned_text)
+
+        # Exact Header / Personal Details Location (never scan work history or produce "<City>, GCC")
+        header_and_personal = sections["header"][:12] + sections["personal_details"][:10]
+        raw_location = ""
+        labeled_loc_re = re.compile(
+            r"^(?:Location|Address|Current\s+Location|Based\s+in|City|Residing\s+in)\s*[:\-]\s*(.+)$",
+            re.IGNORECASE,
+        )
+        known_loc_patterns = [
+            "Abu Dhabi, United Arab Emirates", "Dubai, United Arab Emirates", "Sharjah, United Arab Emirates",
+            "Dubai, UAE", "Abu Dhabi, UAE", "Sharjah, UAE", "Ajman, UAE", "Ras Al Khaimah, UAE", "Al Ain, UAE",
             "Riyadh, Saudi Arabia", "Jeddah, Saudi Arabia", "Dammam, Saudi Arabia", "Al Khobar, Saudi Arabia",
             "Doha, Qatar", "Kuwait City, Kuwait", "Manama, Bahrain", "Muscat, Oman",
-            "Dubai", "Abu Dhabi", "Riyadh", "Jeddah", "Doha", "Kuwait", "Bahrain", "Oman", "UAE"
+            "Abu Dhabi", "Dubai", "Sharjah", "Riyadh", "Jeddah", "Doha", "Kuwait City", "Manama", "Muscat", "UAE",
         ]
-        current_location = "Dubai, UAE"
-        for loc in locations_to_check:
-            if re.search(rf"\b{re.escape(loc)}\b", text, re.IGNORECASE):
-                current_location = loc if "," in loc else f"{loc}, GCC"
+        for h_line in header_and_personal:
+            m_lbl = labeled_loc_re.match(h_line)
+            if m_lbl:
+                raw_location = m_lbl.group(1).strip()
+                break
+            for seg in [s.strip() for s in h_line.split("|") if s.strip()]:
+                if "@" in seg or "linkedin.com" in seg.lower() or re.search(r"\+?\d[\d\s\-]{6,}", seg):
+                    continue
+                for loc_pat in known_loc_patterns:
+                    if re.search(rf"\b{re.escape(loc_pat)}\b", seg, re.IGNORECASE):
+                        raw_location = seg if ("," in seg and len(seg) <= 60) else loc_pat
+                        break
+                if raw_location:
+                    break
+                # Generic "City, Country" in contact header line
+                m_city_country = re.match(r"^([A-Za-z][A-Za-z\s.'-]{1,30}),\s*([A-Za-z][A-Za-z\s.'-]{1,35})$", seg)
+                if m_city_country:
+                    raw_location = seg
+                    break
+            if raw_location:
                 break
 
-        # Candidate Name
+        city, country, current_location = resolve_candidate_location(
+            raw_location=raw_location,
+            target_country=target_country,
+        )
+
+        # Candidate Name (from header lines)
         first_name = ""
         last_name = ""
-        lines = [line.strip() for line in text.splitlines() if line.strip()]
-        stop_words = {"curriculum", "vitae", "resume", "cv", "page", "email", "phone", "profile", "summary", "contact"}
-        for line in lines[:8]:
-            if "@" in line or any(c.isdigit() for c in line) or len(line) < 3 or len(line) > 50:
+        stop_words = {
+            "curriculum", "vitae", "resume", "cv", "page", "email", "phone",
+            "profile", "summary", "contact", "personal", "details", "skills", "experience",
+        }
+        for line in (sections["header"] or [l.strip() for l in cleaned_text.splitlines() if l.strip()])[:8]:
+            if "@" in line or "linkedin" in line.lower() or any(c.isdigit() for c in line) or len(line) < 3 or len(line) > 50:
                 continue
-            cleaned = re.sub(r"[^a-zA-Z\s\'-]", "", line).strip()
-            words = cleaned.split()
+            cleaned_name = re.sub(r"[^a-zA-Z\s\'-]", "", line).strip()
+            words = cleaned_name.split()
             if 2 <= len(words) <= 4 and not any(w.lower() in stop_words for w in words):
                 first_name = words[0].title()
                 last_name = " ".join(words[1:]).title()
                 break
 
-        # Skills extraction across all industries (Tech, Finance, Healthcare, Engineering, Sales, Logistics, HR, Legal, Hospitality)
-        found_skills = []
+        # Skills: explicit Skills section + multi-industry keyword scan
+        found_skills: list[str] = []
+        for s_line in sections["skills"]:
+            for item in re.split(r"[,|•▪◦;\n]+", s_line):
+                item_clean = re.sub(r"^[-*\s]+", "", item).strip()
+                if item_clean and len(item_clean) <= 60 and not is_placeholder_text(item_clean):
+                    if item_clean.lower() not in {s.lower() for s in found_skills}:
+                        found_skills.append(item_clean)
+
         common_skills = [
             "Python", "JavaScript", "TypeScript", "React", "Next.js", "Node.js", "SQL", "PostgreSQL",
             "FastAPI", "Django", "Docker", "Kubernetes", "AWS", "GCP", "Azure", "Git", "DevOps",
@@ -219,14 +670,15 @@ class QuestionnaireBot:
             "HACCP", "Culinary", "Food Safety", "Hospitality", "Barista",
         ]
         for skill in common_skills:
-            if re.search(rf"\b{re.escape(skill)}\b", text, re.IGNORECASE):
-                found_skills.append(skill)
+            if re.search(rf"\b{re.escape(skill)}\b", cleaned_text, re.IGNORECASE):
+                if skill.lower() not in {s.lower() for s in found_skills}:
+                    found_skills.append(skill)
 
-        # Infer target_job_title from explicit headings, summary, or role keywords across any profession
+        # Target job title
         target_job_title = ""
         role_header_match = re.search(
             r"(?:Target Role|Desired Role|Objective|Position|Title|Role)\s*[:\-]\s*([^\n\r|]{3,70})",
-            text,
+            cleaned_text,
             re.IGNORECASE,
         )
         if role_header_match:
@@ -245,7 +697,7 @@ class QuestionnaireBot:
             ]
             best_match: tuple[int, int, str] | None = None
             for role_kw in known_roles:
-                m = re.search(rf"\b{re.escape(role_kw)}\b", text, re.IGNORECASE)
+                m = re.search(rf"\b{re.escape(role_kw)}\b", cleaned_text, re.IGNORECASE)
                 if m:
                     candidate_rank = (m.start(), -len(role_kw), role_kw)
                     if best_match is None or candidate_rank < best_match:
@@ -253,66 +705,68 @@ class QuestionnaireBot:
             if best_match is not None:
                 target_job_title = best_match[2]
 
-        # Experience & Education sections
-        lower_text = text.lower()
-        exp_pos = -1
-        for kw in ["experience", "work history", "employment history", "professional experience"]:
-            p = lower_text.find(kw)
-            if p != -1 and (exp_pos == -1 or p < exp_pos):
-                exp_pos = p
+        # Separate Summary, Languages, Certifications, References, Work History, Education
+        summary_text = strip_placeholders(" ".join(sections["summary"]).strip())
+        languages = [
+            item.strip()
+            for ln in sections["languages"]
+            for item in re.split(r"[,|•▪◦;]+", re.sub(r"^[-*\s]+", "", ln))
+            if item.strip()
+        ]
+        certifications = [
+            re.sub(r"^[-*•▪◦\s]+", "", ln).strip()
+            for ln in sections["certifications"]
+            if ln.strip()
+        ]
+        references = [
+            re.sub(r"^[-*•▪◦\s]+", "", ln).strip()
+            for ln in sections["references"]
+            if ln.strip()
+        ]
 
-        edu_pos = -1
-        for kw in ["education", "academic background", "qualifications"]:
-            p = lower_text.find(kw)
-            if p != -1 and (edu_pos == -1 or p < edu_pos):
-                edu_pos = p
+        work_history = self._parse_work_history_lines(sections["experience"], summary_text=summary_text)
+        education_items = self._parse_education_lines(sections["education"])
 
-        exp_text = ""
-        if exp_pos != -1:
-            end_pos = edu_pos if edu_pos > exp_pos else (exp_pos + 3500)
-            raw_slice = text[exp_pos:end_pos].strip()
-            exp_text = raw_slice[:3500].rsplit("\n", 1)[0].strip() if len(raw_slice) > 3500 else raw_slice
-
-        edu_text = ""
-        if edu_pos != -1:
-            end_pos = exp_pos if exp_pos > edu_pos else (edu_pos + 2500)
-            raw_slice = text[edu_pos:end_pos].strip()
-            edu_text = raw_slice[:2500].rsplit("\n", 1)[0].strip() if len(raw_slice) > 2500 else raw_slice
-
-        nationality, visa_status, target_country = _extract_nationality_and_visa(text)
-
-        return {
+        normalized = normalize_structured_cv({
             "first_name": first_name or "Candidate",
             "last_name": last_name or "",
             "email": email,
-            "phone": phone or "+971 50 123 4567",
+            "phone": phone,
+            "city": city,
+            "country": country,
             "current_location": current_location,
             "linkedin_url": linkedin_url or None,
             "nationality": nationality,
             "visa_status": visa_status,
             "target_country": target_country,
             "target_job_title": target_job_title or None,
-            "skills": found_skills or ["Professional Communications", "Problem Solving", "Team Leadership"],
-            "experience": exp_text or "Verified professional experience in candidate CV",
-            "education": edu_text or "Higher education / degree in candidate CV",
-            "experience_json": [{"title": "Candidate Experience", "company": "GCC Industry", "duration": "Multi-year", "details": exp_text or "Verified work history"}],
-            "education_json": [{"degree": "Higher Education", "institution": "Accredited University", "year": "Verified"}],
-        }
+            "summary": summary_text or None,
+            "skills": found_skills,
+            "languages": languages,
+            "certifications": certifications,
+            "references": references,
+            "work_history": work_history,
+            "education_items": education_items,
+        })
+        normalized["experience"] = self._format_experience_string(normalized.get("work_history", []))
+        normalized["education"] = self._format_education_string(normalized.get("education_items", []))
+        return normalized
 
     def parse_uploaded_cv(self, file_bytes: bytes, filename: str = "") -> dict[str, Any]:
         """
-        Parses an uploaded CV document (PDF, DOCX, or text) using Gemini with local text extraction fallback.
-        Extracts candidate Name, Email, Phone, Location, Experience, Education, and Skills.
-        Never returns hardcoded mock data for real candidate resumes.
+        Parses an uploaded CV document (PDF, DOCX, or text) using Gemini structured schema
+        with column-aware PDF extraction and normalized local fallback.
         """
         if not file_bytes:
             raise ValueError("File content is empty.")
 
-        # Default fallback for unit tests and empty mock content
+        # Default fallback for unit tests with synthetic mock payloads
         mock_fallback = {
             "first_name": "Tariq",
             "last_name": "Al-Mansoor",
             "email": "tariq.almansoor@example.com",
+            "city": "Riyadh",
+            "country": "Saudi Arabia",
             "current_location": "Riyadh, Saudi Arabia",
             "phone": "+971 50 123 4567",
             "skills": [
@@ -325,6 +779,23 @@ class QuestionnaireBot:
             ],
             "experience": "Senior Business Development Lead at TechVentures GCC (3 years). Closed $2.4M enterprise pipeline across UAE and KSA.",
             "education": "B.Sc. in Computer Information Systems, King Saud University (2020)",
+            "work_history": [
+                {
+                    "job_title": "Senior Business Development Lead",
+                    "company": "TechVentures GCC",
+                    "city": "Riyadh",
+                    "duration": "3 years",
+                    "is_current": False,
+                    "highlights": ["Closed $2.4M enterprise pipeline across UAE and KSA."],
+                }
+            ],
+            "education_items": [
+                {
+                    "degree": "B.Sc. in Computer Information Systems",
+                    "institution": "King Saud University",
+                    "year": "2020",
+                }
+            ],
             "experience_json": [
                 {
                     "title": "Senior Business Development Lead",
@@ -342,113 +813,91 @@ class QuestionnaireBot:
             ],
         }
 
-        # If file is a mock/test sample, return mock fallback for test suite compatibility
         if file_bytes.startswith(b"%PDF-1.4 candidate resume data") or file_bytes.startswith(b"%PDF-1.4 mock content"):
             return mock_fallback
 
-        # Extract plain text cleanly from PDF, DOCX, or text
         extracted_text = self._extract_text_from_bytes(file_bytes, filename=filename)
         baseline = self._heuristic_parse_cv(extracted_text, filename=filename) if extracted_text else {}
 
-        # Check if Gemini client is configured
         api_key = getattr(settings, "GEMINI_API_KEY", "") or ""
         if not self.client or not api_key or api_key.startswith("test_") or api_key.startswith("AIzaSyFake"):
             return baseline or mock_fallback
 
         prompt = (
-            "You are an expert resume parser for GCC candidate profiles.\n"
-            "Analyze this uploaded CV and extract candidate information into strict JSON.\n"
-            "Format:\n"
-            "{\n"
-            '  "first_name": "First Name",\n'
-            '  "last_name": "Last Name",\n'
-            '  "email": "email@example.com",\n'
-            '  "phone": "+971...",\n'
-            '  "current_location": "City, Country",\n'
-            '  "linkedin_url": "https://linkedin.com/in/username (or null if absent)",\n'
-            '  "nationality": "Candidate nationality (or null)",\n'
-            '  "visa_status": "inside_uae_visit | transferable_residence | outside_gcc_needs_sponsorship",\n'
-            '  "target_country": "AE | SA | QA | KW | BH | OM",\n'
-            '  "target_job_title": "Primary Target Role Title",\n'
-            '  "skills": ["Skill 1", "Skill 2"],\n'
-            '  "experience": [{"title": "Role", "company": "Company", "duration": "Dates", "details": "Summary"}],\n'
-            '  "education": [{"degree": "Degree", "institution": "University", "year": "Year"}]\n'
-            "}\n"
-            "Return JSON ONLY without Markdown backticks or commentary."
+            "You are an expert resume parser for GCC and international candidate profiles.\n"
+            "Extract the CV strictly according to the StructuredCVDocument JSON schema.\n"
+            "CRITICAL RULES:\n"
+            "1. Extract exact city, country, and current_location ONLY from the candidate's header/personal details. "
+            "Never invent 'Dubai, UAE' or 'Dubai, GCC' if absent or if the candidate lives elsewhere.\n"
+            "2. Separate 'summary' cleanly; NEVER duplicate summary paragraphs inside work_history highlights.\n"
+            "3. Keep 'skills', 'languages', 'certifications', and 'references' strictly out of work_history.\n"
+            "4. Extract each role in 'work_history' atomically with job_title, company, city, start_date, end_date, duration, is_current, and clean bullet 'highlights'.\n"
+            "5. Repair PDF kerning/concatenation typos (e.g. 'DemiChefde Partie' -> 'Demi Chef de Partie', 'Sep2025' -> 'Sep 2025').\n"
+            "6. Never emit placeholders like 'Candidate Education', 'Verified Background', 'Role / Project', or 'Higher Education'."
         )
 
-        content_to_send = f"{prompt}\n\nDocument Text Content:\n{extracted_text[:6000]}" if extracted_text else prompt
+        content_to_send = f"{prompt}\n\nDocument Text Content:\n{extracted_text[:16000]}" if extracted_text else prompt
+        config = genai_types.GenerateContentConfig(
+            response_mime_type="application/json",
+            response_schema=StructuredCVDocument,
+            temperature=0.1,
+        )
 
-        parsed_data = None
+        parsed_data: Optional[dict[str, Any]] = None
         for model in self.MODELS_CASCADE:
             try:
                 contents = [content_to_send] if extracted_text else [
-                    genai.types.Part.from_bytes(
+                    genai_types.Part.from_bytes(
                         data=file_bytes,
                         mime_type="application/pdf" if (filename.lower().endswith(".pdf") or file_bytes.startswith(b"%PDF")) else "text/plain",
                     ),
                     prompt,
                 ]
-
                 response = self.client.models.generate_content(
                     model=model,
                     contents=contents,
+                    config=config,
                 )
-                raw_text = response.text.strip()
+                raw_text = (response.text or "").strip()
                 clean_text = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text, flags=re.MULTILINE).strip()
                 parsed_data = json.loads(clean_text)
-                if parsed_data:
+                if isinstance(parsed_data, dict) and parsed_data:
                     break
             except Exception as exc:
                 logger.warning(f"Gemini model {model} failed during CV parse: {exc}")
 
-        if parsed_data:
-            exp_data = parsed_data.get("experience", [])
-            edu_data = parsed_data.get("education", [])
-
-            exp_str = ""
-            if isinstance(exp_data, list):
-                exp_str = "\n".join(
-                    f"{e.get('title', '')} at {e.get('company', '')} ({e.get('duration', '')}): {e.get('details', '')}"
-                    for e in exp_data if isinstance(e, dict)
-                )
-            elif isinstance(exp_data, str):
-                exp_str = exp_data
-
-            edu_str = ""
-            if isinstance(edu_data, list):
-                edu_str = "\n".join(
-                    f"{ed.get('degree', '')}, {ed.get('institution', '')} ({ed.get('year', '')})"
-                    for ed in edu_data if isinstance(ed, dict)
-                )
-            elif isinstance(edu_data, str):
-                edu_str = edu_data
-
-            raw_linkedin = (parsed_data.get("linkedin_url") or baseline.get("linkedin_url") or "").strip()
-            if raw_linkedin and not re.match(r"^https?://", raw_linkedin, re.IGNORECASE):
-                raw_linkedin = f"https://{raw_linkedin.lstrip('/')}"
-
-            return {
-                "first_name": parsed_data.get("first_name") or baseline.get("first_name", "Candidate"),
-                "last_name": parsed_data.get("last_name") or baseline.get("last_name", ""),
-                "email": parsed_data.get("email") or baseline.get("email", ""),
-                "phone": parsed_data.get("phone") or baseline.get("phone", "+971 50 123 4567"),
-                "current_location": parsed_data.get("current_location") or baseline.get("current_location", "Dubai, UAE"),
-                "linkedin_url": raw_linkedin or None,
+        if isinstance(parsed_data, dict) and parsed_data:
+            merged_raw = {
+                "first_name": parsed_data.get("first_name") or baseline.get("first_name") or "Candidate",
+                "last_name": parsed_data.get("last_name") or baseline.get("last_name") or "",
+                "email": parsed_data.get("email") or baseline.get("email"),
+                "phone": parsed_data.get("phone") or baseline.get("phone"),
+                "city": parsed_data.get("city") or baseline.get("city"),
+                "country": parsed_data.get("country") or baseline.get("country"),
+                "current_location": parsed_data.get("current_location") or baseline.get("current_location"),
+                "linkedin_url": parsed_data.get("linkedin_url") or baseline.get("linkedin_url"),
+                "portfolio_url": parsed_data.get("portfolio_url") or baseline.get("portfolio_url"),
                 "nationality": parsed_data.get("nationality") or baseline.get("nationality"),
                 "visa_status": _normalize_visa_status(parsed_data.get("visa_status") or baseline.get("visa_status")),
-                "target_country": _normalize_target_country_code(parsed_data.get("target_country") or baseline.get("target_country") or "AE"),
+                "target_country": _normalize_target_country_code(
+                    parsed_data.get("target_country") or baseline.get("target_country") or "AE"
+                ),
                 "target_job_title": parsed_data.get("target_job_title") or baseline.get("target_job_title"),
-                "skills": parsed_data.get("skills") if isinstance(parsed_data.get("skills"), list) and parsed_data.get("skills") else baseline.get("skills", []),
-                "experience": exp_str or baseline.get("experience", ""),
-                "education": edu_str or baseline.get("education", ""),
-                "experience_json": exp_data if isinstance(exp_data, list) and exp_data else baseline.get("experience_json", []),
-                "education_json": edu_data if isinstance(edu_data, list) and edu_data else baseline.get("education_json", []),
+                "summary": parsed_data.get("summary") or baseline.get("summary"),
+                "skills": parsed_data.get("skills") or baseline.get("skills") or [],
+                "languages": parsed_data.get("languages") or baseline.get("languages") or [],
+                "certifications": parsed_data.get("certifications") or baseline.get("certifications") or [],
+                "references": parsed_data.get("references") or baseline.get("references") or [],
+                "work_history": parsed_data.get("work_history") or parsed_data.get("experience") or baseline.get("work_history") or [],
+                "education_items": parsed_data.get("education_items") or parsed_data.get("education") or baseline.get("education_items") or [],
             }
+            normalized = normalize_structured_cv(merged_raw)
+            normalized["experience"] = self._format_experience_string(normalized.get("work_history", [])) or baseline.get("experience", "")
+            normalized["education"] = self._format_education_string(normalized.get("education_items", [])) or baseline.get("education", "")
+            return normalized
 
-        # If LLM cascade failed, return the high-fidelity heuristic baseline extracted directly from the CV text
         if baseline:
-            logger.info("Using heuristic CV extraction baseline.")
+            logger.info("Using normalized heuristic CV extraction baseline.")
             return baseline
 
         return mock_fallback

@@ -142,17 +142,72 @@ class AdminRoleEmailRequest(BaseModel):
 # INTAKE / PROFILE SCHEMAS (QuestionnaireBot)
 # ==============================================================================
 
+class StructuredWorkItem(BaseModel):
+    """Atomic work experience item extracted from a candidate CV."""
+    job_title: str = ""
+    company: str = ""
+    city: Optional[str] = None
+    start_date: Optional[str] = None
+    end_date: Optional[str] = None
+    duration: Optional[str] = None
+    is_current: bool = False
+    highlights: List[str] = Field(default_factory=list)
+
+
+class StructuredEducationItem(BaseModel):
+    """Atomic education or qualification item extracted from a candidate CV."""
+    degree: str = ""
+    institution: str = ""
+    year: Optional[str] = None
+    field_of_study: Optional[str] = None
+
+
+class StructuredCVDocument(BaseModel):
+    """Strict structured CV schema for Gemini extraction and normalization."""
+    first_name: str = ""
+    last_name: str = ""
+    email: Optional[str] = None
+    phone: Optional[str] = None
+    city: Optional[str] = None
+    country: Optional[str] = None
+    current_location: Optional[str] = None
+    linkedin_url: Optional[str] = None
+    portfolio_url: Optional[str] = None
+    nationality: Optional[str] = None
+    visa_status: Optional[str] = None
+    target_country: Optional[str] = "AE"
+    target_job_title: Optional[str] = None
+    summary: Optional[str] = None
+    skills: List[str] = Field(default_factory=list)
+    languages: List[str] = Field(default_factory=list)
+    certifications: List[str] = Field(default_factory=list)
+    references: List[str] = Field(default_factory=list)
+    work_history: List[StructuredWorkItem] = Field(default_factory=list)
+    education_items: List[StructuredEducationItem] = Field(default_factory=list)
+
+
 class CVParseResponse(BaseModel):
     first_name: str
     last_name: str
     email: Optional[str] = None
-    current_location: Optional[str] = "Dubai, UAE"
-    phone: Optional[str] = "+971 50 123 4567"
+    current_location: Optional[str] = None
+    city: Optional[str] = None
+    country: Optional[str] = None
+    phone: Optional[str] = None
     linkedin_url: Optional[str] = None
     nationality: Optional[str] = None
     visa_status: Optional[str] = None
     target_country: Optional[str] = "AE"
-    skills: List[str] = []
+    target_job_title: Optional[str] = None
+    summary: Optional[str] = None
+    skills: List[str] = Field(default_factory=list)
+    languages: List[str] = Field(default_factory=list)
+    certifications: List[str] = Field(default_factory=list)
+    references: List[str] = Field(default_factory=list)
+    work_history: List[StructuredWorkItem] = Field(default_factory=list)
+    education_items: List[StructuredEducationItem] = Field(default_factory=list)
+    experience_json: List[dict[str, Any]] = Field(default_factory=list)
+    education_json: List[dict[str, Any]] = Field(default_factory=list)
     experience: Any = ""
     education: Any = ""
 
