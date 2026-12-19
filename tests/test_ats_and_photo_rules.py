@@ -682,3 +682,58 @@ def test_long_first_role_flows_across_page_1_without_blank_gap():
     markdown_pdf = generate_cv_pdf(cv_markdown=cv_markdown, candidate_name="Tariq Al-Mansoor")
     _assert_two_page_flow(markdown_pdf, "markdown_fallback")
 
+
+def test_white_label_filename_formatting_rules():
+    from services.cv_normalizer import format_white_label_filename
+
+    assert (
+        format_white_label_filename("Sarah Al-Hashimi", "Senior Registered Nurse", "cv", "pdf")
+        == "Sarah_Al-Hashimi_Senior_Registered_Nurse_CV.pdf"
+    )
+    assert (
+        format_white_label_filename("Sarah Al-Hashimi", "Mediclinic Dubai", "cover_letter", "docx")
+        == "Sarah_Al-Hashimi_Mediclinic_Dubai_Cover_Letter.docx"
+    )
+    assert (
+        format_white_label_filename("Sara Ahmed", "Head Chef", "prep_pack", "pdf")
+        == "Sara_Ahmed_Head_Chef_Prep_Pack.pdf"
+    )
+    assert (
+        format_white_label_filename("Sara Ahmed", "Acme Holdings", "brief", "pdf")
+        == "Sara_Ahmed_Acme_Holdings_Executive_Brief.pdf"
+    )
+
+
+def test_white_label_filename_never_contains_flexir_prefix_or_bad_chars():
+    from services.cv_normalizer import format_white_label_filename
+
+    filename = format_white_label_filename(
+        "FLEXIR_ Sarah  O'Neil / Al-Mansoor",
+        "FEXR_ Director of  Operations & Growth!!!",
+        "cv",
+        "PDF",
+    )
+    assert filename.endswith("_CV.pdf")
+    assert "FLEXIR" not in filename.upper()
+    assert "FEXR" not in filename.upper()
+    assert "  " not in filename
+    assert "__" not in filename
+    assert "&" not in filename and "!" not in filename and "/" not in filename
+    assert len(filename) <= 80
+    assert filename.startswith("Sarah_")
+
+    long_name = format_white_label_filename("A" * 90, "B" * 90, "cv", "pdf")
+    assert len(long_name) <= 80
+    assert long_name.endswith("_CV.pdf")
+
+
+def test_white_label_filename_handles_placeholders_and_empty_values():
+    from services.cv_normalizer import format_white_label_filename
+
+    cv_name = format_white_label_filename("[Your Name]", "", "cv", "pdf")
+    assert cv_name == "Candidate_CV.pdf"
+    cover = format_white_label_filename("", "", "cover_letter", "docx")
+    assert cover == "Candidate_Company_Cover_Letter.docx"
+    prep = format_white_label_filename("Layla Hassan", "", "prep_pack", "pdf")
+    assert prep == "Layla_Hassan_Position_Prep_Pack.pdf"
+

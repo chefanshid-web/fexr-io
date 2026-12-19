@@ -32,7 +32,9 @@ from schemas import StructuredCVDocument
 from services.cv_normalizer import (
     clean_bullets,
     is_placeholder_text,
+    normalize_duration_range,
     normalize_resume_text,
+    rejoin_wrapped_bullets,
     normalize_structured_cv,
     resolve_candidate_location,
     strip_placeholders,
@@ -377,8 +379,37 @@ class QuestionnaireBot:
                 roles.append(current)
             current = None
 
+        # First pass: stitch wrapped bullet fragments cleanly across PDF line wraps
+        preprocessed_lines: list[str] = []
         for raw in exp_lines:
-            line = normalize_resume_text(strip_placeholders(strip_white_label_artifacts(raw)))
+            ln = normalize_resume_text(strip_placeholders(strip_white_label_artifacts(raw)))
+            if not ln or is_placeholder_text(ln):
+                continue
+            looks_like_hdr = (
+                bool(date_range_re.search(ln))
+                or bool(re.match(r"^.+?\s+at\s+[^()\n]+", ln, flags=re.IGNORECASE))
+                or (("|" in ln or "—" in ln or " - " in ln) and len(ln) <= 130 and not bullet_re.match(ln))
+            )
+            if (
+                preprocessed_lines
+                and not looks_like_hdr
+                and not bullet_re.match(ln)
+                and bullet_re.match(preprocessed_lines[-1])
+                and not re.search(r"[.!?)]$", preprocessed_lines[-1].strip())
+                and (ln[:1].islower() or re.search(r"\b(?:and|or|of|for|with|in|to|the|a|an|&)$", preprocessed_lines[-1].strip(), re.IGNORECASE))
+            ):
+                if re.search(r"\s*[•▪◦]\s*", ln):
+                    segs = [seg.strip() for seg in re.split(r"\s*[•▪◦]\s*", ln) if seg.strip()]
+                    if segs:
+                        preprocessed_lines[-1] = f"{preprocessed_lines[-1].rstrip()} {segs[0]}".strip()
+                        for extra_seg in segs[1:]:
+                            preprocessed_lines.append(f"- {extra_seg}")
+                else:
+                    preprocessed_lines[-1] = f"{preprocessed_lines[-1].rstrip()} {ln}".strip()
+            else:
+                preprocessed_lines.append(ln)
+
+        for line in preprocessed_lines:
             if not line or is_placeholder_text(line):
                 continue
 
@@ -386,7 +417,11 @@ class QuestionnaireBot:
                 bullet_body = bullet_re.sub("", line).strip()
                 if current is None:
                     current = {"job_title": "", "company": "", "city": None, "duration": None, "is_current": False, "highlights": []}
-                current["highlights"].append(bullet_body)
+                # Split inline bullet glyphs cleanly into separate bullets
+                for sub_b in re.split(r"\s*[•▪◦]\s*", bullet_body):
+                    sb = sub_b.strip()
+                    if sb:
+                        current["highlights"].append(sb)
                 continue
 
             # Check explicit "<Title> at <Company> (Dates)" pattern
@@ -723,6 +758,11 @@ class QuestionnaireBot:
             for ln in sections["references"]
             if ln.strip()
         ]
+        personal_details = [
+            re.sub(r"^[-*•▪◦\s]+", "", ln).strip()
+            for ln in sections["personal_details"]
+            if ln.strip()
+        ]
 
         work_history = self._parse_work_history_lines(sections["experience"], summary_text=summary_text)
         education_items = self._parse_education_lines(sections["education"])
@@ -742,6 +782,7 @@ class QuestionnaireBot:
             "target_job_title": target_job_title or None,
             "summary": summary_text or None,
             "skills": found_skills,
+            "personal_details": personal_details,
             "languages": languages,
             "certifications": certifications,
             "references": references,
@@ -830,8 +871,8 @@ class QuestionnaireBot:
             "1. Extract exact city, country, and current_location ONLY from the candidate's header/personal details. "
             "Never invent 'Dubai, UAE' or 'Dubai, GCC' if absent or if the candidate lives elsewhere.\n"
             "2. Separate 'summary' cleanly; NEVER duplicate summary paragraphs inside work_history highlights.\n"
-            "3. Keep 'skills', 'languages', 'certifications', and 'references' strictly out of work_history.\n"
-            "4. Extract each role in 'work_history' atomically with job_title, company, city, start_date, end_date, duration, is_current, and clean bullet 'highlights'.\n"
+            "3. Keep 'skills', 'personal_details', 'languages', 'certifications', and 'references' strictly separated from each other and out of work_history.\n"
+            "4. Extract each role in 'work_history' atomically with job_title, company, outlet (if distinct restaurant/venue), city, start_date, end_date (formatted as 'Mon YYYY' or 'Present'), duration, is_current, and clean bullet 'highlights' (split any dual-date role blocks into two separate roles).\n"
             "5. Repair PDF kerning/concatenation typos (e.g. 'DemiChefde Partie' -> 'Demi Chef de Partie', 'Sep2025' -> 'Sep 2025').\n"
             "6. Never emit placeholders like 'Candidate Education', 'Verified Background', 'Role / Project', or 'Higher Education'."
         )
@@ -885,6 +926,7 @@ class QuestionnaireBot:
                 "target_job_title": parsed_data.get("target_job_title") or baseline.get("target_job_title"),
                 "summary": parsed_data.get("summary") or baseline.get("summary"),
                 "skills": parsed_data.get("skills") or baseline.get("skills") or [],
+                "personal_details": parsed_data.get("personal_details") or baseline.get("personal_details") or [],
                 "languages": parsed_data.get("languages") or baseline.get("languages") or [],
                 "certifications": parsed_data.get("certifications") or baseline.get("certifications") or [],
                 "references": parsed_data.get("references") or baseline.get("references") or [],

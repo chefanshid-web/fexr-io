@@ -39,6 +39,7 @@ from bots.questionnaire_bot import QuestionnaireBot
 from bots.network_bot import NetworkBot, draft_manager_intro, find_line_manager
 from config import settings
 from services.cv_normalizer import (
+    format_white_label_filename,
     is_placeholder_text,
     normalize_resume_text,
     normalize_structured_cv,
@@ -47,6 +48,7 @@ from services.cv_normalizer import (
     strip_white_label_artifacts,
 )
 from services.email_service import email_service
+from services.system_monitor import record_bot_failure
 from services.enrichment_pipeline import (
     fetch_linkedin_profile_by_id,
     get_connector_status,
@@ -273,6 +275,7 @@ def analyze_job(
 
     except Exception as exc:
         db.rollback()
+        record_bot_failure("MatcherBot", exc, context="applications.analyze", route="/api/v1/applications/analyze")
         # 3. Auto-refund credit if AI analysis crashed
         if credit_deducted:
             credit_service.grant_credits_package(
@@ -1094,6 +1097,12 @@ def generate_discovery_application(
             photo_data_override=override.photo_data if override is not None else None,
         )
     except Exception as exc:
+        record_bot_failure(
+            "PrepHeadPipeline",
+            exc,
+            context=f"application_id={application.id}",
+            route="/api/v1/applications/generate",
+        )
         logger.warning(f"Prep/Head pipeline warning during discovery generation for {application.id}: {exc}")
 
     db.refresh(application)
@@ -2021,10 +2030,12 @@ def download_asset_pdf_endpoint(
         candidate_linkedin=candidate_linkedin,
     )
 
-    clean_candidate = _safe_ascii_filename_part(candidate_name, fallback="Candidate")
-    clean_role = _safe_ascii_filename_part(job_title, fallback="Position")
-    clean_company = _safe_ascii_filename_part(company_name, fallback="Company")
-    filename = f"{clean_candidate}_{asset_type_clean}_{clean_role}_{clean_company}.pdf"
+    filename = format_white_label_filename(
+        candidate_name,
+        job_title if asset_type_clean != "cover_letter" else company_name,
+        doc_kind=asset_type_clean,
+        ext="pdf",
+    )
     record_activity_event(
         db,
         "pack_downloaded",
@@ -2129,10 +2140,12 @@ def download_asset_docx_endpoint(
             candidate_email=candidate_email,
         )
 
-    clean_candidate = _safe_ascii_filename_part(candidate_name, fallback="Candidate")
-    clean_role = _safe_ascii_filename_part(job_title, fallback="Position")
-    clean_company = _safe_ascii_filename_part(company_name, fallback="Company")
-    filename = f"{clean_candidate}_{asset_type_clean}_{clean_role}_{clean_company}.docx"
+    filename = format_white_label_filename(
+        candidate_name,
+        job_title if asset_type_clean != "cover_letter" else company_name,
+        doc_kind=asset_type_clean,
+        ext="docx",
+    )
     record_activity_event(
         db,
         "pack_downloaded",

@@ -40,6 +40,8 @@ from reportlab.platypus import (
 
 from services.cv_normalizer import (
     clean_bullets,
+    clean_role_metadata,
+    format_work_role_two_lines,
     is_internal_platform_email,
     is_placeholder_text,
     normalize_resume_text,
@@ -92,10 +94,17 @@ _CANONICAL_SECTION_MAP: Dict[str, str] = {
     "education & training": "education",
     "languages": "languages",
     "language": "languages",
+    "education & certification": "education",
+    "education & certifications": "education",
+    "personal details": "personal_details",
+    "personal information": "personal_details",
     "certifications": "certifications",
     "certificates": "certifications",
     "licenses & certifications": "certifications",
     "certifications & licenses": "certifications",
+    "references": "references",
+    "reference": "references",
+    "referees": "references",
 }
 
 _CANONICAL_SECTION_ORDER: Tuple[str, ...] = (
@@ -103,26 +112,31 @@ _CANONICAL_SECTION_ORDER: Tuple[str, ...] = (
     "skills",
     "experience",
     "education",
+    "personal_details",
     "languages",
-    "certifications",
+    "references",
 )
 
 _CANONICAL_SECTION_TITLES_EN: Dict[str, str] = {
     "summary": "PROFESSIONAL SUMMARY",
     "skills": "CORE SKILLS",
     "experience": "PROFESSIONAL EXPERIENCE",
-    "education": "EDUCATION",
+    "education": "EDUCATION & CERTIFICATION",
+    "personal_details": "PERSONAL DETAILS",
     "languages": "LANGUAGES",
     "certifications": "CERTIFICATIONS",
+    "references": "REFERENCE",
 }
 
 _CANONICAL_SECTION_TITLES_AR: Dict[str, str] = {
     "summary": "الملخص التنفيذي",
     "skills": "الكفاءات الأساسية",
     "experience": "الخبرات المهنية",
-    "education": "التعليم والمؤهلات",
+    "education": "التعليم والشهادات",
+    "personal_details": "البيانات الشخصية",
     "languages": "اللغات",
     "certifications": "الشهادات المهنية",
+    "references": "المراجع",
 }
 
 
@@ -438,10 +452,10 @@ def _get_styles() -> Any:
         parent=styles["Heading3"],
         fontName="Helvetica-Bold",
         fontSize=9.5,
-        leading=13,
-        textColor=colors.HexColor("#1e293b"),
+        leading=12.5,
+        textColor=colors.HexColor("#0f172a"),
         spaceBefore=5,
-        spaceAfter=2,
+        spaceAfter=0.5,
         keepWithNext=True,
     ))
 
@@ -450,10 +464,35 @@ def _get_styles() -> Any:
         parent=styles["Heading3"],
         fontName=ar_bold,
         fontSize=10,
-        leading=14.5,
+        leading=14,
         alignment=TA_RIGHT,
-        textColor=colors.HexColor("#1e293b"),
+        textColor=colors.HexColor("#0f172a"),
         spaceBefore=5,
+        spaceAfter=0.5,
+        keepWithNext=True,
+    ))
+
+    styles.add(ParagraphStyle(
+        name="SubRoleMeta",
+        parent=styles["Normal"],
+        fontName="Helvetica-Oblique",
+        fontSize=8.5,
+        leading=11.5,
+        textColor=colors.HexColor("#475569"),
+        spaceBefore=0,
+        spaceAfter=2,
+        keepWithNext=True,
+    ))
+
+    styles.add(ParagraphStyle(
+        name="SubRoleMetaRTL",
+        parent=styles["Normal"],
+        fontName=ar_reg,
+        fontSize=9,
+        leading=13,
+        alignment=TA_RIGHT,
+        textColor=colors.HexColor("#475569"),
+        spaceBefore=0,
         spaceAfter=2,
         keepWithNext=True,
     ))
@@ -682,7 +721,7 @@ def _build_cv_markdown_sections(raw_text: str, candidate_name: str = "") -> Dict
         header_name = _clean_candidate_name(candidate_name)
 
     # Group canonical sections and keep custom/Arabic sections
-    canon_buckets: Dict[str, List[str]] = {k: [] for k in _CANONICAL_SECTION_ORDER}
+    canon_buckets: Dict[str, List[str]] = {k: [] for k in (*_CANONICAL_SECTION_ORDER, "certifications")}
     extra_sections: List[Dict[str, Any]] = []
 
     for sec in sections:
@@ -760,17 +799,26 @@ def _build_cv_markdown_sections(raw_text: str, candidate_name: str = "") -> Dict
             if blk["header"] or blk["bullets"] or blk["paragraphs"]
         ]
 
+    skills_cleaned = _clean_simple_section(canon_buckets["skills"])
+    if skills_cleaned:
+        header_subtitles = [
+            s for s in header_subtitles
+            if s.count("•") < 2 and "gcc regional experience" not in s.lower()
+        ]
+
     return {
         "header_name": header_name,
         "header_subtitles": header_subtitles,
         "header_contacts": header_contacts,
         "pre_section_body": pre_section_body,
         "summary": summary_text,
-        "skills_lines": _clean_simple_section(canon_buckets["skills"]),
+        "skills_lines": skills_cleaned,
         "experience_blocks": _group_role_blocks(canon_buckets["experience"], dedup_summary=summary_text),
         "education_blocks": _group_role_blocks(clean_edu_lines, dedup_summary=""),
+        "personal_details_lines": _clean_simple_section(canon_buckets["personal_details"]),
         "languages_lines": _clean_simple_section(canon_buckets["languages"]),
         "certifications_lines": _clean_simple_section(canon_buckets["certifications"]),
+        "references_lines": _clean_simple_section(canon_buckets["references"]),
         "extra_sections": extra_sections,
         "group_role_blocks_fn": _group_role_blocks,
     }
@@ -782,8 +830,10 @@ def _structured_cv_has_content(norm: Dict[str, Any]) -> bool:
         or norm.get("skills")
         or norm.get("work_history")
         or norm.get("education_items")
+        or norm.get("personal_details")
         or norm.get("languages")
         or norm.get("certifications")
+        or norm.get("references")
     )
 
 
@@ -841,34 +891,86 @@ def _build_pdf_section_flowables(
     return [heading, hr, *body_flowables]
 
 
+def _header_text_to_two_lines(header_text: str) -> Tuple[str, str]:
+    """Normalizes markdown role header string into 2 crisp ATS lines: (Title — Company, Outlet/Loc | Dates)."""
+    s = strip_placeholders(strip_white_label_artifacts(str(header_text or "").replace("**", "").strip()))
+    if not s:
+        return "", ""
+    parts = [p.strip() for p in s.split("|") if p.strip()]
+    if len(parts) >= 2:
+        t_part = parts[0]
+        c_part = parts[1] if len(parts) >= 2 else ""
+        d_part = parts[2] if len(parts) >= 3 else ""
+        if len(parts) == 2 and re.search(r"\b(?:19|20)\d{2}|present\b", parts[1], re.IGNORECASE):
+            d_part = parts[1]
+            c_part = ""
+            if "—" in t_part or " at " in t_part.lower():
+                spl = re.split(r"\s*(?:—|\bat\b)\s*", t_part, maxsplit=1, flags=re.IGNORECASE)
+                t_part = spl[0].strip()
+                c_part = spl[1].strip() if len(spl) > 1 else ""
+        city_part = ""
+        if "—" in c_part:
+            cl = [x.strip() for x in c_part.split("—", 1) if x.strip()]
+            c_part = cl[0]
+            city_part = cl[1] if len(cl) > 1 else ""
+        return format_work_role_two_lines(
+            {"job_title": t_part, "company": c_part, "city": city_part, "duration": d_part}
+        )
+    if _is_role_header_line(header_text) and (" at " in s.lower() or "—" in s or "(" in s):
+        m_at = re.match(r"^(.+?)\s+at\s+([^()\n]+?)(?:\s*\(([^()]+)\))?$", s, flags=re.IGNORECASE)
+        if m_at:
+            return format_work_role_two_lines(
+                {"job_title": m_at.group(1), "company": m_at.group(2), "duration": m_at.group(3) or ""}
+            )
+    meta = clean_role_metadata({"job_title": s})
+    if meta["company"] or meta["duration"] or meta["outlet"]:
+        return format_work_role_two_lines(meta)
+    return s, ""
+
+
 def _build_pdf_role_flowable(
     header_text: Optional[str],
     bullets: List[str],
     paragraphs: List[str],
     styles: Any,
+    meta_text: Optional[str] = None,
 ) -> List[Any]:
-    """Builds flat flowables for one role header + its bullets with keepWithNext=True on the role header."""
+    """Builds natural-flowing flowables for 2-line role headers (keepWithNext) + clean '• ' bullet list."""
     role_items: List[Any] = []
-    if header_text:
-        is_rtl = _contains_arabic(header_text)
-        role_txt = _sanitize_markdown_text(header_text, shape_arabic=is_rtl)
+    line1 = (header_text or "").strip()
+    line2 = (meta_text or "").strip()
+    if line1 and meta_text is None:
+        line1, line2 = _header_text_to_two_lines(line1)
+
+    if line1:
+        is_rtl = _contains_arabic(line1)
+        role_txt = _sanitize_markdown_text(line1, shape_arabic=is_rtl)
         role_items.append(
             _make_paragraph(role_txt, styles["SubSectionHeaderRTL" if is_rtl else "SubSectionHeader"], is_rtl=is_rtl)
+        )
+    if line2:
+        is_rtl = _contains_arabic(line2)
+        meta_txt = _sanitize_markdown_text(line2, shape_arabic=is_rtl)
+        role_items.append(
+            _make_paragraph(meta_txt, styles["SubRoleMetaRTL" if is_rtl else "SubRoleMeta"], is_rtl=is_rtl)
         )
 
     for p_str in paragraphs:
         is_rtl = _contains_arabic(p_str)
-        p_txt = _sanitize_markdown_text(p_str, shape_arabic=is_rtl)
+        p_txt = _sanitize_markdown_text(p_str.rstrip(), shape_arabic=is_rtl)
         role_items.append(_make_paragraph(p_txt, styles["BodyATSRTL" if is_rtl else "BodyATS"], is_rtl=is_rtl))
 
     for b_str in bullets:
-        is_rtl = _contains_arabic(b_str)
-        b_txt = _sanitize_markdown_text(b_str, shape_arabic=is_rtl)
+        clean_b = str(b_str or "").strip()
+        if not clean_b:
+            continue
+        is_rtl = _contains_arabic(clean_b)
+        b_txt = _sanitize_markdown_text(clean_b, shape_arabic=is_rtl)
         if is_rtl:
-            logical_b = f"\u2022  {b_txt}"
+            logical_b = f"\u2022 {b_txt}"
             role_items.append(_make_paragraph(logical_b, styles["BulletATSRTL"], is_rtl=True))
         else:
-            role_items.append(_make_paragraph(f"&bull;&nbsp;&nbsp;{b_txt}", styles["BulletATS"], is_rtl=False))
+            role_items.append(_make_paragraph(f"&bull; {b_txt}", styles["BulletATS"], is_rtl=False))
 
     return role_items
 
@@ -946,37 +1048,61 @@ def _structured_cv_to_pdf_flowables(
         )
         flowables.extend(_build_pdf_section_flowables(titles["skills"], [sk_p], styles, is_rtl=is_ar_doc or is_rtl))
 
-    # 4. PROFESSIONAL EXPERIENCE
+    # 4. PROFESSIONAL EXPERIENCE (2-line role headers + crisp '• ' bullets)
     work_items = norm.get("work_history") or []
     exp_flowables: List[Any] = []
     for w in work_items:
-        role_hdr = _format_work_role_header(w)
+        line1, line2 = format_work_role_two_lines(w)
         bullets = _clean_bullets_preserving_bold([str(b) for b in (w.get("highlights") or [])], summary_text=summary)
-        if not role_hdr and not bullets:
+        if not line1 and not line2 and not bullets:
             continue
-        exp_flowables.extend(_build_pdf_role_flowable(role_hdr or None, bullets, [], styles))
+        exp_flowables.extend(_build_pdf_role_flowable(line1 or None, bullets, [], styles, meta_text=line2 or ""))
     if exp_flowables:
         flowables.extend(_build_pdf_section_flowables(titles["experience"], exp_flowables, styles, is_rtl=is_ar_doc))
 
-    # 5. EDUCATION
+    # 5. EDUCATION & CERTIFICATION
     edu_items = norm.get("education_items") or []
-    edu_flowables: List[Any] = []
+    certs = [c for c in (norm.get("certifications") or []) if c and not is_placeholder_text(c)]
+    edu_cert_flowables: List[Any] = []
     for e in edu_items:
         edu_line = _format_education_line(e)
         if not edu_line:
             continue
         is_rtl = _contains_arabic(edu_line)
-        edu_flowables.append(
+        edu_cert_flowables.append(
             _make_paragraph(
                 _sanitize_markdown_text(f"**{edu_line}**", shape_arabic=is_rtl),
                 styles["BodyATSRTL" if is_rtl else "BodyATS"],
                 is_rtl=is_rtl,
             )
         )
-    if edu_flowables:
-        flowables.extend(_build_pdf_section_flowables(titles["education"], edu_flowables, styles, is_rtl=is_ar_doc))
+    for c in certs:
+        c_clean = str(c or "").strip()
+        if not c_clean:
+            continue
+        is_rtl = _contains_arabic(c_clean)
+        c_txt = _sanitize_markdown_text(c_clean, shape_arabic=is_rtl)
+        if is_rtl:
+            edu_cert_flowables.append(_make_paragraph(f"\u2022 {c_txt}", styles["BulletATSRTL"], is_rtl=True))
+        else:
+            edu_cert_flowables.append(_make_paragraph(f"&bull; {c_txt}", styles["BulletATS"], is_rtl=False))
+    if edu_cert_flowables:
+        flowables.extend(_build_pdf_section_flowables(titles["education"], edu_cert_flowables, styles, is_rtl=is_ar_doc))
 
-    # 6. LANGUAGES
+    # 6. PERSONAL DETAILS (optional, only if present)
+    p_details = [pd for pd in (norm.get("personal_details") or []) if pd and not is_placeholder_text(pd)]
+    if p_details:
+        pd_flowables: List[Any] = []
+        for pd in p_details:
+            is_rtl = _contains_arabic(pd)
+            pd_txt = _sanitize_markdown_text(str(pd).strip(), shape_arabic=is_rtl)
+            if is_rtl:
+                pd_flowables.append(_make_paragraph(f"\u2022 {pd_txt}", styles["BulletATSRTL"], is_rtl=True))
+            else:
+                pd_flowables.append(_make_paragraph(f"&bull; {pd_txt}", styles["BulletATS"], is_rtl=False))
+        flowables.extend(_build_pdf_section_flowables(titles["personal_details"], pd_flowables, styles, is_rtl=is_ar_doc))
+
+    # 7. LANGUAGES (optional, only if present)
     langs = [l for l in (norm.get("languages") or []) if l and not is_placeholder_text(l)]
     if langs:
         lang_str = " \u2022 ".join(langs)
@@ -988,18 +1114,31 @@ def _structured_cv_to_pdf_flowables(
         )
         flowables.extend(_build_pdf_section_flowables(titles["languages"], [lang_p], styles, is_rtl=is_ar_doc or is_rtl))
 
-    # 7. CERTIFICATIONS
-    certs = [c for c in (norm.get("certifications") or []) if c and not is_placeholder_text(c)]
-    if certs:
-        cert_flowables: List[Any] = []
-        for c in certs:
-            is_rtl = _contains_arabic(c)
-            c_txt = _sanitize_markdown_text(c, shape_arabic=is_rtl)
-            if is_rtl:
-                cert_flowables.append(_make_paragraph(f"\u2022  {c_txt}", styles["BulletATSRTL"], is_rtl=True))
-            else:
-                cert_flowables.append(_make_paragraph(f"&bull;&nbsp;&nbsp;{c_txt}", styles["BulletATS"], is_rtl=False))
-        flowables.extend(_build_pdf_section_flowables(titles["certifications"], cert_flowables, styles, is_rtl=is_ar_doc))
+    # 8. REFERENCE (optional, only if present)
+    refs = [r for r in (norm.get("references") or []) if r and not is_placeholder_text(r)]
+    if refs:
+        ref_str = " | ".join(refs) if len(refs) <= 2 and all(len(r) <= 45 for r in refs) else ""
+        if ref_str:
+            is_rtl = _contains_arabic(ref_str)
+            ref_p = _make_paragraph(
+                _sanitize_markdown_text(ref_str, shape_arabic=is_rtl),
+                styles["BodyATSRTL" if is_rtl else "BodyATS"],
+                is_rtl=is_rtl,
+            )
+            flowables.extend(_build_pdf_section_flowables(titles["references"], [ref_p], styles, is_rtl=is_ar_doc or is_rtl))
+        else:
+            ref_flowables: List[Any] = []
+            for r in refs:
+                is_rtl = _contains_arabic(r)
+                r_txt = _sanitize_markdown_text(str(r).strip(), shape_arabic=is_rtl)
+                ref_flowables.append(
+                    _make_paragraph(
+                        f"\u2022 {r_txt}" if is_rtl else f"&bull; {r_txt}",
+                        styles["BulletATSRTL" if is_rtl else "BulletATS"],
+                        is_rtl=is_rtl,
+                    )
+                )
+            flowables.extend(_build_pdf_section_flowables(titles["references"], ref_flowables, styles, is_rtl=is_ar_doc))
 
     return flowables
 
@@ -1111,16 +1250,52 @@ def _parsed_sections_to_pdf_flowables(
                 )
             flowables.extend(_build_pdf_section_flowables("PROFESSIONAL EXPERIENCE", exp_flowables, styles))
 
-        # 5. EDUCATION
+        # 5. EDUCATION & CERTIFICATION
+        edu_cert_flowables: List[Any] = []
         if parsed["education_blocks"]:
-            edu_flowables: List[Any] = []
             for blk in parsed["education_blocks"]:
-                edu_flowables.extend(
-                    _build_pdf_role_flowable(blk["header"], blk["bullets"], blk["paragraphs"], styles)
+                edu_cert_flowables.extend(
+                    _build_pdf_role_flowable(blk["header"], blk["bullets"], blk["paragraphs"], styles, meta_text="")
                 )
-            flowables.extend(_build_pdf_section_flowables("EDUCATION", edu_flowables, styles))
+        if parsed["certifications_lines"]:
+            for ln in parsed["certifications_lines"]:
+                s = ln.strip()
+                raw_b = s[2:].strip() if s.startswith(("- ", "* ", "• ")) else s
+                if not raw_b:
+                    continue
+                is_rtl = _contains_arabic(raw_b)
+                b_txt = _sanitize_markdown_text(raw_b, shape_arabic=is_rtl)
+                edu_cert_flowables.append(
+                    _make_paragraph(
+                        f"\u2022 {b_txt}" if is_rtl else f"&bull; {b_txt}",
+                        styles["BulletATSRTL" if is_rtl else "BulletATS"],
+                        is_rtl=is_rtl,
+                    )
+                )
+        if edu_cert_flowables:
+            flowables.extend(_build_pdf_section_flowables("EDUCATION & CERTIFICATION", edu_cert_flowables, styles))
 
-        # 6. LANGUAGES
+        # 6. PERSONAL DETAILS (only if present)
+        if parsed.get("personal_details_lines"):
+            pd_flowables: List[Any] = []
+            for ln in parsed["personal_details_lines"]:
+                s = ln.strip()
+                raw_b = s[2:].strip() if s.startswith(("- ", "* ", "• ")) else s
+                if not raw_b:
+                    continue
+                is_rtl = _contains_arabic(raw_b)
+                b_txt = _sanitize_markdown_text(raw_b, shape_arabic=is_rtl)
+                pd_flowables.append(
+                    _make_paragraph(
+                        f"\u2022 {b_txt}" if is_rtl else f"&bull; {b_txt}",
+                        styles["BulletATSRTL" if is_rtl else "BulletATS"],
+                        is_rtl=is_rtl,
+                    )
+                )
+            if pd_flowables:
+                flowables.extend(_build_pdf_section_flowables("PERSONAL DETAILS", pd_flowables, styles))
+
+        # 7. LANGUAGES (only if present)
         if parsed["languages_lines"]:
             lang_flowables: List[Any] = []
             for ln in parsed["languages_lines"]:
@@ -1131,7 +1306,7 @@ def _parsed_sections_to_pdf_flowables(
                     b_txt = _sanitize_markdown_text(raw_b, shape_arabic=is_rtl)
                     lang_flowables.append(
                         _make_paragraph(
-                            f"\u2022  {b_txt}" if is_rtl else f"&bull;&nbsp;&nbsp;{b_txt}",
+                            f"\u2022 {b_txt}" if is_rtl else f"&bull; {b_txt}",
                             styles["BulletATSRTL" if is_rtl else "BulletATS"],
                             is_rtl=is_rtl,
                         )
@@ -1147,22 +1322,25 @@ def _parsed_sections_to_pdf_flowables(
                     )
             flowables.extend(_build_pdf_section_flowables("LANGUAGES", lang_flowables, styles))
 
-        # 7. CERTIFICATIONS
-        if parsed["certifications_lines"]:
-            cert_flowables: List[Any] = []
-            for ln in parsed["certifications_lines"]:
+        # 8. REFERENCE (only if present)
+        if parsed.get("references_lines"):
+            ref_flowables: List[Any] = []
+            for ln in parsed["references_lines"]:
                 s = ln.strip()
                 raw_b = s[2:].strip() if s.startswith(("- ", "* ", "• ")) else s
+                if not raw_b:
+                    continue
                 is_rtl = _contains_arabic(raw_b)
                 b_txt = _sanitize_markdown_text(raw_b, shape_arabic=is_rtl)
-                cert_flowables.append(
+                ref_flowables.append(
                     _make_paragraph(
-                        f"\u2022  {b_txt}" if is_rtl else f"&bull;&nbsp;&nbsp;{b_txt}",
+                        f"\u2022 {b_txt}" if is_rtl else f"&bull; {b_txt}",
                         styles["BulletATSRTL" if is_rtl else "BulletATS"],
                         is_rtl=is_rtl,
                     )
                 )
-            flowables.extend(_build_pdf_section_flowables("CERTIFICATIONS", cert_flowables, styles))
+            if ref_flowables:
+                flowables.extend(_build_pdf_section_flowables("REFERENCE", ref_flowables, styles))
 
     # Extra / Arabic / Bilingual sections
     group_fn = parsed["group_role_blocks_fn"]

@@ -50,6 +50,12 @@ from services.activity_service import (
     record_activity_event,
 )
 from services.hierarchy_service import get_department_hierarchy_map, get_target_manager_titles
+from services.system_monitor import (
+    clear_resolved_errors,
+    get_errors_snapshot,
+    get_system_monitor_snapshot,
+    mark_error_resolved,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -643,3 +649,52 @@ def admin_delete_review(
     db.delete(review)
     db.commit()
     return {"deleted": True, "review_id": str(review_id)}
+
+
+@router.get("/system-monitor")
+def admin_get_system_monitor(
+    admin_user: User = Depends(get_current_admin_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """ADMIN GATE: Live system health, connector status, traffic spikes and error log."""
+    return get_system_monitor_snapshot(db)
+
+
+@router.get("/system-monitor/errors")
+def admin_get_system_monitor_errors(
+    status_filter: str = Query(default="all", alias="status", pattern="^(all|open|resolved)$"),
+    admin_user: User = Depends(get_current_admin_user),
+) -> dict[str, Any]:
+    """ADMIN GATE: Returns buffered monitor errors filtered by resolution state."""
+    items = get_errors_snapshot()
+    if status_filter == "open":
+        items = [item for item in items if not item.get("resolved")]
+    elif status_filter == "resolved":
+        items = [item for item in items if item.get("resolved")]
+    return {
+        "status": status_filter,
+        "count": len(items),
+        "items": items,
+    }
+
+
+@router.patch("/system-monitor/errors/{error_id}/resolve")
+def admin_resolve_system_monitor_error(
+    error_id: str,
+    resolved: bool = Query(default=True),
+    admin_user: User = Depends(get_current_admin_user),
+) -> dict[str, Any]:
+    """ADMIN GATE: One-click mark a monitored error as fixed (or reopen it)."""
+    updated = mark_error_resolved(error_id, resolved=resolved)
+    if updated is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Monitored error not found.")
+    return {"updated": True, "error": updated}
+
+
+@router.post("/system-monitor/clear-resolved")
+def admin_clear_resolved_system_monitor_errors(
+    admin_user: User = Depends(get_current_admin_user),
+) -> dict[str, Any]:
+    """ADMIN GATE: Remove all resolved error entries from the monitor buffer."""
+    cleared = clear_resolved_errors()
+    return {"cleared": cleared}

@@ -490,6 +490,66 @@ export interface AdminFunnelSummary {
   checkout_to_payment_pct: number;
 }
 
+export interface AdminSystemMonitorError {
+  id: string;
+  timestamp: string;
+  route: string;
+  method: string;
+  status_code: number;
+  error_type: string;
+  message: string;
+  duration_ms: number | null;
+  resolved: boolean;
+  resolved_at: string | null;
+  source: string;
+  context: string | null;
+}
+
+export interface AdminSystemMonitorSnapshot {
+  status: string;
+  timestamp: string;
+  uptime_seconds: number;
+  process: {
+    pid: number;
+    platform: string;
+    python_version: string;
+    threads: number;
+    memory_mb: number | null;
+    cpu_percent: number | null;
+  };
+  database: {
+    status: string;
+    latency_ms: number;
+    error?: string;
+  };
+  connectors: Record<string, boolean>;
+  traffic: {
+    total_requests: number;
+    avg_latency_ms: number;
+    slow_requests: number;
+    slow_requests_last_5m: number;
+    requests_last_minute: number;
+    slow_threshold_ms: number;
+    heavy_traffic_spike: boolean;
+    server_errors: number;
+    client_errors: number;
+    bot_failures: number;
+  };
+  spikes: {
+    heavy_traffic: boolean;
+    error_burst: boolean;
+    slow_requests_last_5m: number;
+    errors_last_5m: number;
+  };
+  errors: {
+    open: number;
+    resolved: number;
+    total: number;
+    capacity: number;
+    items: AdminSystemMonitorError[];
+  };
+}
+
 export interface AdminCandidateProfile {
   id: string;
   email: string;
@@ -1015,6 +1075,20 @@ class ApiClient {
     return response;
   }
 
+  private filenameFromDisposition(response: Response, fallback: string): string {
+    const cd = response.headers.get("content-disposition") || "";
+    const match = /filename\*?=(?:UTF-8''|")?([^";\n]+)/i.exec(cd);
+    if (match && match[1]) {
+      const raw = match[1].replace(/"$/, "").trim();
+      try {
+        return decodeURIComponent(raw);
+      } catch {
+        return raw;
+      }
+    }
+    return fallback;
+  }
+
   private triggerBlobDownload(blob: Blob, filename: string): void {
     const blobUrl = window.URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -1395,6 +1469,26 @@ class ApiClient {
     return this.request<AdminFunnelSummary>(`/admin/funnel-summary?window_days=${windowDays}`);
   }
 
+  async adminGetSystemMonitor(): Promise<AdminSystemMonitorSnapshot> {
+    return this.request<AdminSystemMonitorSnapshot>("/admin/system-monitor");
+  }
+
+  async adminResolveSystemMonitorError(
+    errorId: string,
+    resolved = true
+  ): Promise<{ updated: boolean; error: AdminSystemMonitorError }> {
+    return this.request<{ updated: boolean; error: AdminSystemMonitorError }>(
+      `/admin/system-monitor/errors/${encodeURIComponent(errorId)}/resolve?resolved=${resolved}`,
+      { method: "PATCH" }
+    );
+  }
+
+  async adminClearResolvedSystemMonitorErrors(): Promise<{ cleared: number }> {
+    return this.request<{ cleared: number }>("/admin/system-monitor/clear-resolved", {
+      method: "POST",
+    });
+  }
+
   async adminGetCandidateProfile(userId: string): Promise<AdminCandidateProfile> {
     return this.request<AdminCandidateProfile>(`/admin/users/${userId}/profile`);
   }
@@ -1464,7 +1558,7 @@ class ApiClient {
       throw new Error(await this.extractErrorMessage(response, "Failed to download asset PDF."));
     }
     const blob = await response.blob();
-    this.triggerBlobDownload(blob, filename || `FLEXIR_${assetType.toUpperCase()}.pdf`);
+    this.triggerBlobDownload(blob, this.filenameFromDisposition(response, filename || `${assetType}.pdf`));
   }
 
   async downloadAssetDocx(
@@ -1480,7 +1574,7 @@ class ApiClient {
       throw new Error(await this.extractErrorMessage(response, "Failed to download asset DOCX."));
     }
     const blob = await response.blob();
-    this.triggerBlobDownload(blob, filename || `${assetType}.docx`);
+    this.triggerBlobDownload(blob, this.filenameFromDisposition(response, filename || `${assetType}.docx`));
   }
 
   async updateApplicationStatus(
@@ -1808,7 +1902,7 @@ async startVoiceSimulator(payload: {
     }
 
     const blob = await response.blob();
-    this.triggerBlobDownload(blob, "FLEXIR_CV.pdf");
+    this.triggerBlobDownload(blob, this.filenameFromDisposition(response, "Candidate_CV.pdf"));
 
     return { status: "downloaded" };
   }

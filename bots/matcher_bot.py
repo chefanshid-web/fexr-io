@@ -336,6 +336,7 @@ def _extract_jd_keywords(
     jd_text: str,
     matched_skills: Optional[list[str]] = None,
     missing_skills: Optional[list[str]] = None,
+    limit: int = 14,
 ) -> list[str]:
     candidates: list[str] = []
     for skill in (matched_skills or []) + (missing_skills or []):
@@ -362,7 +363,7 @@ def _extract_jd_keywords(
         if key not in seen:
             seen.add(key)
             deduped.append(item)
-        if len(deduped) >= 14:
+        if len(deduped) >= max(1, int(limit or 14)):
             break
     return deduped or ["Domain Execution", "Stakeholder Alignment", "KPI Delivery"]
 
@@ -527,6 +528,179 @@ def get_language_prompt_instruction(language: str, doc_kind: str = "cv") -> str:
             "## الكفاءات الأساسية, ## الخبرة المهنية, and ## المؤهلات العلمية. Omit empty sections and maintain 100% white-label output."
         )
     return ""
+
+
+_EVIDENCED_DOMAIN_KEYWORDS: tuple[str, ...] = (
+    "HACCP", "Food Safety", "ISO 22000", "Menu Costing", "Hot Kitchen", "Cold Kitchen",
+    "Pastry", "Banquet Operations", "Mise en Place", "Inventory Control", "Stock Rotation",
+    "FIFO", "Portion Control", "Kitchen Hygiene", "Fine Dining", "A La Carte", "Buffet Service",
+    "Python", "FastAPI", "Django", "TypeScript", "JavaScript", "React", "Next.js", "PostgreSQL",
+    "Docker", "Kubernetes", "AWS", "Terraform", "CI/CD", "REST APIs", "SQL", "Redis",
+    "IFRS", "VAT", "Financial Modeling", "SAP", "ERP", "Audit", "Reconciliation", "Budgeting",
+    "B2B Sales", "Account Management", "CRM", "Salesforce", "Lead Generation", "Negotiation",
+    "QA/QC", "HSE", "ISO 9001", "AutoCAD", "Revit", "BIM", "MEP", "Project Management",
+    "Stakeholder Management", "Vendor Management", "Supply Chain", "Procurement", "Logistics",
+)
+
+_IMPACT_METRICS_RE = re.compile(
+    r"(?:\b\d+[+%]?\s*(?:covers|guests|clients|accounts|team|staff|chefs|stations|tables|hotels|outlets|projects|users|orders|items)\b|\b\d+%\b|(?:AED|USD|SAR|\$|€)\s*\d+|\bzero[-\s]waste\b|\b100%\b)",
+    re.IGNORECASE,
+)
+_AWARD_IMPACT_RE = re.compile(
+    r"\b(?:michelin|forbes|five[-\s]?star|5[-\s]?star|award|commended|promoted|achieved|exceeded|reduced|increased|saved|generated|launched|spearheaded)\b",
+    re.IGNORECASE,
+)
+
+
+def promote_evidenced_keywords(
+    profile_skills: list[str],
+    work_history: list[dict[str, Any]],
+    jd_text: str = "",
+    extra_keywords: Optional[list[str]] = None,
+    summary_text: str = "",
+) -> list[str]:
+    """
+    Promotes high-value keywords already evidenced in the candidate's own work bullets/summary
+    into CORE SKILLS without fabricating any unverified skills, and drops redundant generic tags.
+    """
+    base_skills: list[str] = []
+    seen_low: set[str] = set()
+    low_value_drop = {"gcc regional experience", "regional experience", "fast-paced operations"}
+
+    def _add_skill(val: str) -> None:
+        clean = _clean_text_fragment(val)
+        if not clean or clean.lower() in low_value_drop:
+            return
+        if clean.lower() not in seen_low:
+            seen_low.add(clean.lower())
+            base_skills.append(clean)
+
+    for s in (profile_skills or []):
+        _add_skill(str(s))
+
+    # Build Truth-Lock evidence corpus exclusively from candidate's own real CV/work data
+    evidence_parts: list[str] = [summary_text or ""]
+    for w in (work_history or []):
+        if isinstance(w, dict):
+            evidence_parts.append(str(w.get("job_title") or w.get("title") or ""))
+            evidence_parts.append(str(w.get("company") or ""))
+            evidence_parts.append(str(w.get("outlet") or ""))
+            for b in (w.get("highlights") or []):
+                evidence_parts.append(str(b))
+    evidence_corpus = " ".join(evidence_parts)
+
+    # Candidate-evidenced JD keywords + evidenced domain keywords
+    jd_candidates = _extract_jd_keywords("", jd_text or "", limit=24)
+    for kw in [*jd_candidates, *(extra_keywords or []), *_EVIDENCED_DOMAIN_KEYWORDS]:
+        kw_clean = _clean_text_fragment(kw)
+        if not kw_clean or len(kw_clean) < 3 or kw_clean.lower() in seen_low:
+            continue
+        if re.search(rf"(?<!\w){re.escape(kw_clean)}(?!\w)", evidence_corpus, re.IGNORECASE):
+            _add_skill(kw_clean)
+
+    return base_skills[:16]
+
+
+def prioritize_impact_bullets(bullets: list[str]) -> list[str]:
+    """Places each role's highest-impact quantified or award bullet first (Bullet #1)."""
+    if not bullets or len(bullets) <= 1:
+        return list(bullets or [])
+
+    best_idx = 0
+    best_score = -1
+    for idx, b in enumerate(bullets):
+        txt = str(b or "")
+        score = 0
+        score += len(_IMPACT_METRICS_RE.findall(txt)) * 3
+        score += len(_AWARD_IMPACT_RE.findall(txt)) * 2
+        if re.search(r"\b\d+\b", txt):
+            score += 1
+        if score > best_score:
+            best_score = score
+            best_idx = idx
+
+    if best_idx == 0 or best_score <= 0:
+        return list(bullets)
+    return [bullets[best_idx], *bullets[:best_idx], *bullets[best_idx + 1:]]
+
+
+def tighten_executive_summary(
+    summary_text: str,
+    target_role: str = "",
+    work_history: Optional[list[dict[str, Any]]] = None,
+    skills: Optional[list[str]] = None,
+    location: str = "",
+) -> str:
+    """
+    Normalizes PROFESSIONAL SUMMARY to 35-50 words (max ~3 lines), front-loaded
+    with exact role title, top real employers, and evidenced domain keywords.
+    """
+    clean = _clean_text_fragment(summary_text or "")
+    role_clean = _clean_text_fragment(target_role or "") or "Specialist"
+    _, _, loc_clean = resolve_candidate_location(raw_location=location or "")
+
+    employers: list[str] = []
+    for w in (work_history or []):
+        if isinstance(w, dict):
+            comp = _clean_text_fragment(str(w.get("company") or ""))
+            if comp and comp.lower() not in {e.lower() for e in employers}:
+                employers.append(comp)
+        if len(employers) >= 2:
+            break
+
+    top_skills = [_clean_text_fragment(s) for s in (skills or []) if _clean_text_fragment(s)][:5]
+    words = clean.split() if clean else []
+
+    if not clean:
+        parts: list[str] = []
+        loc_seg = f" based in {loc_clean}" if loc_clean else ""
+        emp_seg = f" with recent experience at {' and '.join(employers)}" if employers else ""
+        parts.append(f"{role_clean}{loc_seg}{emp_seg}.")
+        if top_skills:
+            parts.append(f"Demonstrated strengths across {', '.join(top_skills[:4])}.")
+        parts.append("Focused on consistent execution, quality standards, and measurable operational results.")
+        clean = " ".join(parts)
+        words = clean.split()
+
+    # Expand too-short factual summaries strictly from real profile/work facts
+    if len(words) < 35:
+        extra_clauses: list[str] = []
+        if role_clean.lower() not in clean.lower():
+            extra_clauses.append(f"Targeting {role_clean} opportunities" + (f" in {loc_clean}" if loc_clean else "") + ".")
+        missing_emps = [e for e in employers if e.lower() not in clean.lower()]
+        if missing_emps:
+            extra_clauses.append(f"Previous employers include {' and '.join(missing_emps)}.")
+        missing_skills = [s for s in top_skills if s.lower() not in clean.lower()]
+        if missing_skills:
+            extra_clauses.append(f"Core capabilities include {', '.join(missing_skills[:4])}.")
+        for cl in extra_clauses:
+            candidate_txt = f"{clean.rstrip('.')}." + f" {cl}" if clean else cl
+            if len(candidate_txt.split()) <= 50:
+                clean = candidate_txt
+                words = clean.split()
+            if len(words) >= 35:
+                break
+
+    # Tighten overly long summaries cleanly at 50 words max
+    if len(words) > 50:
+        # Try keeping complete sentences up to 50 words first
+        sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", clean) if s.strip()]
+        kept: list[str] = []
+        for sent in sents:
+            tentative = " ".join([*kept, sent]).split()
+            if len(tentative) <= 50:
+                kept.append(sent)
+            else:
+                break
+        if kept and len(" ".join(kept).split()) >= 35:
+            clean = " ".join(kept)
+        else:
+            trimmed = " ".join(words[:50]).rstrip(",;:-")
+            if not trimmed.endswith((".", "!", "?")):
+                trimmed += "."
+            clean = trimmed
+
+    return clean.strip()
 
 
 def build_arabic_cv_markdown(

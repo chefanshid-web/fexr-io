@@ -146,6 +146,7 @@ class StructuredWorkItem(BaseModel):
     """Atomic work experience item extracted from a candidate CV."""
     job_title: str = ""
     company: str = ""
+    outlet: Optional[str] = None
     city: Optional[str] = None
     start_date: Optional[str] = None
     end_date: Optional[str] = None
@@ -179,6 +180,7 @@ class StructuredCVDocument(BaseModel):
     target_job_title: Optional[str] = None
     summary: Optional[str] = None
     skills: List[str] = Field(default_factory=list)
+    personal_details: List[str] = Field(default_factory=list)
     languages: List[str] = Field(default_factory=list)
     certifications: List[str] = Field(default_factory=list)
     references: List[str] = Field(default_factory=list)
@@ -201,6 +203,7 @@ class CVParseResponse(BaseModel):
     target_job_title: Optional[str] = None
     summary: Optional[str] = None
     skills: List[str] = Field(default_factory=list)
+    personal_details: List[str] = Field(default_factory=list)
     languages: List[str] = Field(default_factory=list)
     certifications: List[str] = Field(default_factory=list)
     references: List[str] = Field(default_factory=list)

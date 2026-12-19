@@ -19,6 +19,7 @@ from bots.questionnaire_bot import QuestionnaireBot
 from database import get_db
 from models import Profile, User
 from schemas import CVParseResponse, ProfileIntake, ProfileResponse, QuestionItem
+from services.system_monitor import record_bot_failure
 from services.cv_normalizer import (
     normalize_resume_text,
     normalize_structured_cv,
@@ -101,6 +102,7 @@ async def parse_cv(
         target_job_title=normalized.get("target_job_title"),
         summary=normalized.get("summary"),
         skills=list(normalized.get("skills") or []),
+        personal_details=list(normalized.get("personal_details") or []),
         languages=list(normalized.get("languages") or []),
         certifications=list(normalized.get("certifications") or []),
         references=list(normalized.get("references") or []),
@@ -169,6 +171,7 @@ def submit_intake(
         )
     except Exception as exc:
         db.rollback()
+        record_bot_failure("QuestionnaireBot", exc, context=f"user_id={current_user.id}", route="/api/v1/intake/submit")
         logger.exception(f"QuestionnaireBot failed for user {current_user.id}: {exc}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

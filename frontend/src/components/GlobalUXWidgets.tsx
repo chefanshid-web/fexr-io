@@ -120,7 +120,7 @@ export default function GlobalUXWidgets() {
         >
           <span className="w-3.5 h-3.5 border-2 border-emerald-400 border-t-transparent rounded-full animate-spin shrink-0" />
           <span>
-            Waking up our AI career engine (takes ~20 seconds on the first visit)...
+            We are experiencing heavy user traffic right now — please wait a moment while we process your request...
           </span>
         </div>
       )}

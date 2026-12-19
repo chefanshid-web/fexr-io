@@ -20,6 +20,7 @@ from typing import Any, Dict, List, Optional
 from config import settings
 from services.pdf_service import generate_asset_pdf, generate_cover_letter_pdf, generate_cv_pdf, generate_prep_pack_pdf
 from services.docx_service import generate_cv_docx, generate_cover_letter_docx
+from services.cv_normalizer import format_white_label_filename
 
 logger = logging.getLogger(__name__)
 
@@ -443,7 +444,7 @@ def _build_package_html(
                                 <div style="color: #cbd5e1; font-size: 14px;">Tailored specifically for <b>{job_title}</b> at <b>{company_name}</b></div>
                                 <div style="margin-top: 14px;">
                                     <span style="display: inline-block; background: #22c55e; color: #ffffff; padding: 4px 12px; border-radius: 9999px; font-size: 12px; font-weight: 800;">ATS Match Score: {ats_score}%</span>
-                                    <span style="display: inline-block; background: rgba(255,255,255,0.15); color: #ffffff; padding: 4px 12px; border-radius: 9999px; font-size: 12px; font-weight: 600; margin-left: 6px;">4 PDF Attachments Included</span>
+                                    <span style="display: inline-block; background: rgba(255,255,255,0.15); color: #ffffff; padding: 4px 12px; border-radius: 9999px; font-size: 12px; font-weight: 600; margin-left: 6px;">PDF &amp; DOCX Attachments Included</span>
                                 </div>
                             </td>
                         </tr>
@@ -461,12 +462,12 @@ def _build_package_html(
 
                                 <!-- Attached Assets Notice -->
                                 <div style="background: #f1f5f9; border-radius: 10px; padding: 16px; margin: 20px 0;">
-                                    <div style="font-weight: 700; color: #0f172a; font-size: 13px; margin-bottom: 8px;">📎 4 Downloadable PDF Attachments Included:</div>
+                                    <div style="font-weight: 700; color: #0f172a; font-size: 13px; margin-bottom: 8px;">📎 Downloadable Attachments Included:</div>
                                     <ul style="margin: 0; padding-left: 20px; color: #334155; font-size: 12.5px; line-height: 1.8;">
-                                        <li><b>Tailored_CV.pdf</b> &mdash; ATS keyword-aligned single-column resume scored at {ats_score}%.</li>
-                                        <li><b>STAR_Cover_Letter.pdf</b> &mdash; Company-specific cover letter using the STAR framework.</li>
-                                        <li><b>Interview_Prep_Pack.pdf</b> &mdash; Behavioral Q&As, situational assessments, and coaching tips.</li>
-                                        <li><b>Executive_Brief.pdf</b> &mdash; Strategic employer intelligence & leadership priorities.</li>
+                                        <li><b>CV (PDF &amp; DOCX)</b> &mdash; ATS keyword-aligned single-column resume scored at {ats_score}%.</li>
+                                        <li><b>Cover Letter (PDF &amp; DOCX)</b> &mdash; Company-specific cover letter using the STAR framework.</li>
+                                        <li><b>Interview Prep Pack</b> &mdash; Behavioral Q&amp;As, situational assessments, and coaching tips.</li>
+                                        <li><b>Executive Brief</b> &mdash; Strategic employer intelligence &amp; leadership priorities.</li>
                                     </ul>
                                 </div>
 
@@ -538,9 +539,9 @@ def _build_bundle_attachments(
                 target_company=company_name,
                 ats_score=None,
             )
-            safe_job_part = re.sub(r"[^A-Za-z0-9._-]+", "_", job_title).strip("_") or "Position"
+            cv_filename = format_white_label_filename(clean_candidate, job_title, doc_kind="cv", ext="pdf")
             attachments.append({
-                "filename": f"Tailored_CV_{safe_job_part}.pdf",
+                "filename": cv_filename,
                 "content": list(cv_bytes),
             })
             try:
@@ -551,7 +552,7 @@ def _build_bundle_attachments(
                     target_company=company_name,
                 )
                 attachments.append({
-                    "filename": f"Tailored_CV_{safe_job_part}.docx",
+                    "filename": format_white_label_filename(clean_candidate, job_title, doc_kind="cv", ext="docx"),
                     "content": list(cv_docx_bytes),
                 })
             except Exception as cv_docx_err:
@@ -566,9 +567,9 @@ def _build_bundle_attachments(
                 target_company=company_name,
                 photo_data=photo_data,
             )
-            safe_company_part = re.sub(r"[^A-Za-z0-9._-]+", "_", company_name).strip("_") or "Company"
+            cl_filename = format_white_label_filename(clean_candidate, company_name, doc_kind="cover_letter", ext="pdf")
             attachments.append({
-                "filename": f"STAR_Cover_Letter_{safe_company_part}.pdf",
+                "filename": cl_filename,
                 "content": list(cl_bytes),
             })
             try:
@@ -580,7 +581,7 @@ def _build_bundle_attachments(
                     photo_data=photo_data,
                 )
                 attachments.append({
-                    "filename": f"STAR_Cover_Letter_{safe_company_part}.docx",
+                    "filename": format_white_label_filename(clean_candidate, company_name, doc_kind="cover_letter", ext="docx"),
                     "content": list(cl_docx_bytes),
                 })
             except Exception as cl_docx_err:
@@ -588,19 +589,17 @@ def _build_bundle_attachments(
 
         prep_text = assets_map.get("prep_pack", "")
         if prep_text:
-            safe_job_part = re.sub(r"[^A-Za-z0-9._-]+", "_", job_title).strip("_") or "Position"
             prep_bytes = generate_prep_pack_pdf(prep_text, target_role=job_title, target_company=company_name)
             attachments.append({
-                "filename": f"Interview_Prep_Pack_{safe_job_part}.pdf",
+                "filename": format_white_label_filename(clean_candidate, job_title, doc_kind="prep_pack", ext="pdf"),
                 "content": list(prep_bytes),
             })
 
         brief_text = assets_map.get("brief", "")
         if brief_text:
-            safe_company_part = re.sub(r"[^A-Za-z0-9._-]+", "_", company_name).strip("_") or "Company"
             brief_bytes = generate_asset_pdf("brief", brief_text, job_title, company_name, clean_candidate)
             attachments.append({
-                "filename": f"Executive_Brief_{safe_company_part}.pdf",
+                "filename": format_white_label_filename(clean_candidate, company_name, doc_kind="brief", ext="pdf"),
                 "content": list(brief_bytes),
             })
     except Exception as pdf_err:

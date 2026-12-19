@@ -1,4 +1,4 @@
-﻿# Project Progress Log
+# Project Progress Log
 
 ## 2026-12-18 02:10 [Antigravity]
 Implemented the 4 Trust, UX, and Conversion upgrades plus finalized OKLCH UI & test coverage (`165 passed` in pytest, `tsc`/`lint`/`next build` exit 0):
@@ -17,3 +17,23 @@ Completed full-stack `/plan` & `/web-perf` audit and bugfix sweep (`171 passed` 
 - App routes fixed & hardened (clicks, buttons, forms, accessibility, state sync, payment returns): `frontend/src/app/admin/page.tsx`, `frontend/src/app/community/page.tsx`, `frontend/src/app/dashboard/page.tsx`, `frontend/src/app/login/page.tsx`, `frontend/src/app/match/page.tsx`, `frontend/src/app/onboarding/page.tsx`, `frontend/src/app/profile/edit/page.tsx`, `frontend/src/app/profile/page.tsx`, `frontend/src/app/recruiter/onboarding/page.tsx`, `frontend/src/app/recruiter/page.tsx`, `frontend/src/app/settings/page.tsx`, `frontend/src/app/simulator/chat/[id]/page.tsx`, `frontend/src/app/simulator/page.tsx`, `frontend/src/app/simulator/results/[id]/page.tsx`, `frontend/src/app/tools/page.tsx`, `frontend/src/components/simulator/ProgressRail.tsx`, `frontend/src/lib/simulator/useAudioLevel.ts`, `frontend/src/lib/simulator/useSpeechRecognition.ts`
 - Tests: `tests/test_community_and_support.py`, `tests/test_audit_regressions.py`
 
+## 2026-12-19 03:00 [Antigravity]
+Fixed CV & Cover Letter scrambling, placeholder leak, location override, and kerning typo carry-over across column-aware extraction, LLM schemas, deterministic single-column renderers, and STAR Cover Letters (`174 passed` in `pytest`; `tsc`/`lint`/`next build` exit `0` across 20 routes):
+- Shared normalizer & schema/column extraction: `services/cv_normalizer.py`, `requirements.txt` (`pdfplumber>=0.11.0`), `schemas.py`, `bots/questionnaire_bot.py`
+- Bots tailoring, proofreading, STAR cover letters & HeadBot isolation: `bots/matcher_bot.py`, `bots/prep_bot.py`, `bots/head_bot.py`, `services/email_service.py`
+- Structured profile, intake & proxy/download fixes: `api/v1/intake.py`, `api/v1/profile.py`, `api/v1/applications.py`
+- Deterministic single-column ATS PDF/DOCX & photo STAR Cover Letter renderers: `services/pdf_service.py`, `services/docx_service.py`
+- Regression tests: `tests/test_ats_and_photo_rules.py`, `tests/test_admin_and_email.py`
+
+## 2026-12-19 03:27 [Antigravity]
+Fixed Blank Page 1 whitespace in generated CV PDFs (`175 passed` in `pytest -q`, commit `4e6f182` pushed to `origin/main`):
+- Replaced oversized `KeepTogether` role/section wrappers with `keepWithNext=True` natural flow (`_build_pdf_section_flowables`, `_build_pdf_role_flowable`, `markdown_to_flowables`) and set uniform `0.58 * inch` (~42 pt) margins in `services/pdf_service.py`.
+- Added `test_long_first_role_flows_across_page_1_without_blank_gap` (`cv_data` + `cv_markdown` multi-page `pdfplumber` verification) in `tests/test_ats_and_photo_rules.py`.
+
+## 2026-12-19 04:59 [T3 Code]
+Delivered all three upgrades with full verification (`184 passed` in `pytest -q`; frontend `npx tsc --noEmit`, `npm run lint`, `npm run build` exit 0, 21 routes including `/admin/monitor`):
+- Upgrade A (ATS pipeline B→A): keyword evidence promotion, impact/quantified bullet prioritization, 35–50 word executive summaries, canonical section ordering and 2-line `Company | Title | Dates` headers across markdown/PDF/DOCX; white-label filenames `{Candidate}_{Role}_CV.pdf` / `{Candidate}_{Company}_Cover_Letter.ext` (hyphen-preserving, no `FLEXIR_`/`FEXR_`, placeholders fallback) in downloads and email bundles.
+  - Files: `services/cv_normalizer.py`, `services/pdf_service.py`, `services/docx_service.py`, `bots/matcher_bot.py`, `bots/prep_bot.py`, `bots/questionnaire_bot.py`, `api/v1/intake.py`, `api/v1/applications.py`, `api/v1/profile.py`, `services/email_service.py`, `schemas.py`, `frontend/src/lib/api.ts`, `frontend/src/app/dashboard/page.tsx`, `frontend/src/app/admin/page.tsx`, `tests/test_ats_and_photo_rules.py`
+- Upgrade B (cold-start copy): replaced startup banner text in `frontend/src/components/GlobalUXWidgets.tsx` with heavy user traffic message.
+- Upgrade C (Admin God Mode System Health & Bug Monitor): in-memory 100-entry telemetry ring buffer capturing 5xx, critical 4xx, >3.5s slow requests and bot failures; admin-only endpoints `GET /api/v1/admin/system-monitor`, `GET /api/v1/admin/system-monitor/errors?status=`, `PATCH /api/v1/admin/system-monitor/errors/{id}/resolve`, `POST /api/v1/admin/system-monitor/clear-resolved`; new admin header button opening `/admin/monitor` in a new tab with auto-refresh, DB/process/traffic/connector cards, spike alerts and one-click Mark Fixed.
+  - Files: `services/system_monitor.py` (new), `main.py`, `api/v1/admin.py`, `api/v1/applications.py`, `api/v1/intake.py`, `frontend/src/lib/api.ts`, `frontend/src/app/admin/page.tsx`, `frontend/src/app/admin/monitor/page.tsx` (new), `tests/test_admin_system_monitor.py` (new)

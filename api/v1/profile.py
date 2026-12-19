@@ -37,6 +37,7 @@ from services.pdf_service import generate_asset_pdf
 from services.activity_service import record_activity_event
 from services.cv_normalizer import (
     clean_bullets,
+    format_white_label_filename,
     is_internal_platform_email,
     is_placeholder_text,
     normalize_resume_text,
@@ -883,7 +884,7 @@ def download_default_cv(
     )
     db.commit()
 
-    filename = f"{_safe_ascii_filename_part(cv.full_name, fallback='Candidate')}_CV.pdf"
+    filename = format_white_label_filename(cv.full_name, cv.target_job_title or "", doc_kind="cv", ext="pdf")
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
@@ -929,7 +930,7 @@ def email_default_cv(
         candidate_email=cv_data.get("email") or "",
         candidate_linkedin=cv.linkedin_url or "",
     )
-    filename = f"{_safe_ascii_filename_part(cv.full_name, fallback='Candidate')}_CV.pdf"
+    filename = format_white_label_filename(cv.full_name, cv.target_job_title or "", doc_kind="cv", ext="pdf")
     if not send_pdf_attachment_email(current_user.email, filename, pdf_bytes):
         logger.error("Unable to deliver purchased CV PDF to account email.")
         raise HTTPException(

@@ -519,6 +519,16 @@ export default function AdminDashboardPage() {
               </button>
             </div>
 
+            <button
+              type="button"
+              onClick={() => window.open("/admin/monitor", "_blank", "noopener,noreferrer")}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-[11px] sm:text-xs font-bold transition-colors shadow-sm cursor-pointer whitespace-nowrap"
+              title="Open System Health & Bug Monitor in a new window"
+            >
+              System Health &amp; Bug Monitor
+              <span aria-hidden="true">↗</span>
+            </button>
+
             <Link
               href="/dashboard"
               className="text-xs font-semibold text-gray-300 hover:text-white transition-colors whitespace-nowrap"
@@ -1054,7 +1064,7 @@ export default function AdminDashboardPage() {
                               <button
                                 type="button"
                                 disabled={downloadingProxyAsset === `${bundle.application_id}-cv-pdf`}
-                                onClick={() => void handleProxyDownload(bundle.application_id, "cv", "pdf", `${proxyForm.full_name.replace(/\s+/g, "_")}_CV.pdf`)}
+                                onClick={() => void handleProxyDownload(bundle.application_id, "cv", "pdf", "Candidate_CV.pdf")}
                                 className="px-2.5 py-1 bg-white border border-emerald-300 rounded-lg font-bold text-emerald-800 cursor-pointer disabled:opacity-50"
                               >
                                 {downloadingProxyAsset === `${bundle.application_id}-cv-pdf` ? "Downloading..." : "Download CV (PDF)"}
@@ -1062,7 +1072,7 @@ export default function AdminDashboardPage() {
                               <button
                                 type="button"
                                 disabled={downloadingProxyAsset === `${bundle.application_id}-cv-docx`}
-                                onClick={() => void handleProxyDownload(bundle.application_id, "cv", "docx", `${proxyForm.full_name.replace(/\s+/g, "_")}_CV.docx`)}
+                                onClick={() => void handleProxyDownload(bundle.application_id, "cv", "docx", "Candidate_CV.docx")}
                                 className="px-2.5 py-1 bg-white border border-emerald-300 rounded-lg font-bold text-emerald-800 cursor-pointer disabled:opacity-50"
                               >
                                 {downloadingProxyAsset === `${bundle.application_id}-cv-docx` ? "Downloading..." : "CV (DOCX)"}
@@ -1070,7 +1080,7 @@ export default function AdminDashboardPage() {
                               <button
                                 type="button"
                                 disabled={downloadingProxyAsset === `${bundle.application_id}-cover_letter-pdf`}
-                                onClick={() => void handleProxyDownload(bundle.application_id, "cover_letter", "pdf", `${proxyForm.full_name.replace(/\s+/g, "_")}_Cover_Letter.pdf`)}
+                                onClick={() => void handleProxyDownload(bundle.application_id, "cover_letter", "pdf", "Candidate_Cover_Letter.pdf")}
                                 className="px-2.5 py-1 bg-white border border-emerald-300 rounded-lg font-bold text-emerald-800 cursor-pointer disabled:opacity-50"
                               >
                                 {downloadingProxyAsset === `${bundle.application_id}-cover_letter-pdf` ? "Downloading..." : "Cover Letter (PDF)"}
@@ -1078,7 +1088,7 @@ export default function AdminDashboardPage() {
                               <button
                                 type="button"
                                 disabled={downloadingProxyAsset === `${bundle.application_id}-prep_pack-pdf`}
-                                onClick={() => void handleProxyDownload(bundle.application_id, "prep_pack", "pdf", `${proxyForm.full_name.replace(/\s+/g, "_")}_Prep_Pack.pdf`)}
+                                onClick={() => void handleProxyDownload(bundle.application_id, "prep_pack", "pdf", "Candidate_Prep_Pack.pdf")}
                                 className="px-2.5 py-1 bg-white border border-emerald-300 rounded-lg font-bold text-emerald-800 cursor-pointer disabled:opacity-50"
                               >
                                 {downloadingProxyAsset === `${bundle.application_id}-prep_pack-pdf` ? "Downloading..." : "Prep Pack (PDF)"}

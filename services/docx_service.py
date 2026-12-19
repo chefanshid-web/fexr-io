@@ -25,6 +25,8 @@ from docx.shared import Inches, Pt, RGBColor
 
 from services.cv_normalizer import (
     clean_bullets,
+    clean_role_metadata,
+    format_work_role_two_lines,
     is_internal_platform_email,
     is_placeholder_text,
     normalize_resume_text,
@@ -43,6 +45,7 @@ from services.pdf_service import (
     _contains_arabic,
     _format_education_line,
     _format_work_role_header,
+    _header_text_to_two_lines,
     _is_role_header_line,
     _strip_role_heading_markers,
     _structured_cv_has_content,
@@ -209,19 +212,47 @@ def _add_cv_section_heading(doc: Document, title: str, is_rtl: bool = False, all
     return p
 
 
+def _add_docx_bullet(doc: Document, text: str, space_after_pt: float = 2) -> Any:
+    """Adds a plain ATS-friendly bullet paragraph with explicit bullet glyph and hanging indent."""
+    clean_b = str(text or "").strip()
+    is_rtl = _contains_arabic(clean_b)
+    p = doc.add_paragraph()
+    p.paragraph_format.space_after = Pt(space_after_pt)
+    p.paragraph_format.left_indent = Inches(0.18)
+    p.paragraph_format.first_line_indent = Inches(-0.18)
+    _add_formatted_runs(p, f"\u2022 {clean_b}", is_rtl=is_rtl, font_size_pt=10.5, color_rgb=_COLOR_SLATE)
+    _set_paragraph_rtl(p, is_rtl)
+    return p
+
+
 def _add_cv_role_and_bullets(
     doc: Document,
     header_text: Optional[str],
     bullets: List[str],
     paragraphs: List[str],
+    meta_text: Optional[str] = None,
 ) -> None:
-    if header_text:
-        is_rtl = _contains_arabic(header_text)
+    line1 = (header_text or "").strip()
+    line2 = (meta_text or "").strip()
+    if line1 and meta_text is None:
+        line1, line2 = _header_text_to_two_lines(line1)
+
+    if line1:
+        is_rtl = _contains_arabic(line1)
         p = doc.add_paragraph()
         p.paragraph_format.space_before = Pt(5)
-        p.paragraph_format.space_after = Pt(1.5)
+        p.paragraph_format.space_after = Pt(0.5 if line2 else 1.5)
         p.paragraph_format.keep_with_next = True
-        _add_formatted_runs(p, header_text, is_rtl=is_rtl, font_size_pt=10.5, color_rgb=_COLOR_SLATE, base_bold=True)
+        _add_formatted_runs(p, line1, is_rtl=is_rtl, font_size_pt=10.5, color_rgb=_COLOR_NAVY, base_bold=True)
+        _set_paragraph_rtl(p, is_rtl)
+
+    if line2:
+        is_rtl = _contains_arabic(line2)
+        p = doc.add_paragraph()
+        p.paragraph_format.space_before = Pt(0)
+        p.paragraph_format.space_after = Pt(2)
+        p.paragraph_format.keep_with_next = True
+        _add_formatted_runs(p, line2, is_rtl=is_rtl, font_size_pt=8.5, color_rgb=_COLOR_MUTED, base_italic=True)
         _set_paragraph_rtl(p, is_rtl)
 
     for p_str in paragraphs:
@@ -232,11 +263,9 @@ def _add_cv_role_and_bullets(
         _set_paragraph_rtl(p, is_rtl)
 
     for b_str in bullets:
-        is_rtl = _contains_arabic(b_str)
-        p = doc.add_paragraph(style="List Bullet")
-        p.paragraph_format.space_after = Pt(2)
-        _add_formatted_runs(p, b_str, is_rtl=is_rtl, font_size_pt=10.5, color_rgb=_COLOR_SLATE)
-        _set_paragraph_rtl(p, is_rtl)
+        clean_b = str(b_str or "").strip()
+        if clean_b:
+            _add_docx_bullet(doc, clean_b)
 
 
 def _render_structured_cv_to_docx(
@@ -308,32 +337,42 @@ def _render_structured_cv_to_docx(
         _add_formatted_runs(p, skills_str, is_rtl=is_rtl, font_size_pt=10.5, color_rgb=_COLOR_SLATE)
         _set_paragraph_rtl(p, is_rtl)
 
-    # 4. PROFESSIONAL EXPERIENCE
+    # 4. PROFESSIONAL EXPERIENCE (2-line role headers + crisp ATS bullets)
     work_items = norm.get("work_history") or []
-    rendered_roles: List[Tuple[str, List[str]]] = []
+    rendered_roles: List[Tuple[str, str, List[str]]] = []
     for w in work_items:
-        role_hdr = _format_work_role_header(w)
+        line1, line2 = format_work_role_two_lines(w)
         bullets = _clean_bullets_preserving_bold([str(b) for b in (w.get("highlights") or [])], summary_text=summary)
-        if role_hdr or bullets:
-            rendered_roles.append((role_hdr, bullets))
+        if line1 or line2 or bullets:
+            rendered_roles.append((line1, line2, bullets))
     if rendered_roles:
         _add_cv_section_heading(doc, titles["experience"], is_rtl=is_ar_doc)
-        for role_hdr, bullets in rendered_roles:
-            _add_cv_role_and_bullets(doc, role_hdr or None, bullets, [])
+        for line1, line2, bullets in rendered_roles:
+            _add_cv_role_and_bullets(doc, line1 or None, bullets, [], meta_text=line2 or "")
 
-    # 5. EDUCATION
+    # 5. EDUCATION & CERTIFICATION (education entries + certification bullets together)
     edu_items = norm.get("education_items") or []
     edu_lines = [ln for ln in (_format_education_line(e) for e in edu_items) if ln]
-    if edu_lines:
+    certs = [str(c).strip() for c in (norm.get("certifications") or []) if c and not is_placeholder_text(str(c))]
+    if edu_lines or certs:
         _add_cv_section_heading(doc, titles["education"], is_rtl=is_ar_doc)
         for ln in edu_lines:
             is_rtl = _contains_arabic(ln)
             p = doc.add_paragraph()
             p.paragraph_format.space_after = Pt(2.5)
-            _add_formatted_runs(p, ln, is_rtl=is_rtl, font_size_pt=10.5, color_rgb=_COLOR_SLATE, base_bold=True)
+            _add_formatted_runs(p, f"**{ln}**", is_rtl=is_rtl, font_size_pt=10.5, color_rgb=_COLOR_SLATE, base_bold=True)
             _set_paragraph_rtl(p, is_rtl)
+        for c in certs:
+            _add_docx_bullet(doc, c)
 
-    # 6. LANGUAGES
+    # 6. PERSONAL DETAILS (optional, only if present)
+    p_details = [str(pd).strip() for pd in (norm.get("personal_details") or []) if pd and not is_placeholder_text(str(pd))]
+    if p_details:
+        _add_cv_section_heading(doc, titles["personal_details"], is_rtl=is_ar_doc)
+        for pd in p_details:
+            _add_docx_bullet(doc, pd)
+
+    # 7. LANGUAGES (optional, only if present)
     langs = [l for l in (norm.get("languages") or []) if l and not is_placeholder_text(l)]
     if langs:
         lang_str = " \u2022 ".join(langs)
@@ -344,16 +383,20 @@ def _render_structured_cv_to_docx(
         _add_formatted_runs(p, lang_str, is_rtl=is_rtl, font_size_pt=10.5, color_rgb=_COLOR_SLATE)
         _set_paragraph_rtl(p, is_rtl)
 
-    # 7. CERTIFICATIONS
-    certs = [c for c in (norm.get("certifications") or []) if c and not is_placeholder_text(c)]
-    if certs:
-        _add_cv_section_heading(doc, titles["certifications"], is_rtl=is_ar_doc)
-        for c in certs:
-            is_rtl = _contains_arabic(c)
-            p = doc.add_paragraph(style="List Bullet")
-            p.paragraph_format.space_after = Pt(2)
-            _add_formatted_runs(p, c, is_rtl=is_rtl, font_size_pt=10.5, color_rgb=_COLOR_SLATE)
+    # 8. REFERENCE (optional, only if present)
+    refs = [str(r).strip() for r in (norm.get("references") or []) if r and not is_placeholder_text(str(r))]
+    if refs:
+        _add_cv_section_heading(doc, titles["references"], is_rtl=is_ar_doc)
+        ref_str = " | ".join(refs) if len(refs) <= 2 and all(len(r) <= 45 for r in refs) else ""
+        if ref_str:
+            is_rtl = _contains_arabic(ref_str)
+            p = doc.add_paragraph()
+            p.paragraph_format.space_after = Pt(3)
+            _add_formatted_runs(p, ref_str, is_rtl=is_rtl, font_size_pt=10.5, color_rgb=_COLOR_SLATE)
             _set_paragraph_rtl(p, is_rtl)
+        else:
+            for r in refs:
+                _add_docx_bullet(doc, r)
 
     return True
 
@@ -393,11 +436,7 @@ def _render_parsed_sections_to_docx(
             s = ln.strip()
             if s.startswith(("- ", "* ", "• ")):
                 b_raw = s[2:].strip()
-                is_rtl = _contains_arabic(b_raw)
-                p = doc.add_paragraph(style="List Bullet")
-                p.paragraph_format.space_after = Pt(2)
-                _add_formatted_runs(p, b_raw, is_rtl=is_rtl, font_size_pt=10.5, color_rgb=_COLOR_SLATE)
-                _set_paragraph_rtl(p, is_rtl)
+                _add_docx_bullet(doc, b_raw)
             else:
                 is_rtl = _contains_arabic(s)
                 p = doc.add_paragraph()
@@ -422,11 +461,8 @@ def _render_parsed_sections_to_docx(
                 s = ln.strip()
                 if s.startswith(("- ", "* ", "• ")):
                     raw_b = s[2:].strip()
-                    is_rtl = _contains_arabic(raw_b)
-                    p = doc.add_paragraph(style="List Bullet")
-                    p.paragraph_format.space_after = Pt(2)
-                    _add_formatted_runs(p, raw_b, is_rtl=is_rtl, font_size_pt=10.5, color_rgb=_COLOR_SLATE)
-                    _set_paragraph_rtl(p, is_rtl)
+                    if raw_b:
+                        _add_docx_bullet(doc, raw_b)
                 else:
                     is_rtl = _contains_arabic(s)
                     p = doc.add_paragraph()
@@ -439,10 +475,30 @@ def _render_parsed_sections_to_docx(
             for blk in parsed["experience_blocks"]:
                 _add_cv_role_and_bullets(doc, blk["header"], blk["bullets"], blk["paragraphs"])
 
-        if parsed["education_blocks"]:
-            _add_cv_section_heading(doc, "EDUCATION")
-            for blk in parsed["education_blocks"]:
-                _add_cv_role_and_bullets(doc, blk["header"], blk["bullets"], blk["paragraphs"])
+        edu_blocks = parsed.get("education_blocks") or []
+        cert_lines = parsed.get("certifications_lines") or []
+        if edu_blocks or cert_lines:
+            _add_cv_section_heading(doc, "EDUCATION & CERTIFICATION")
+            for blk in edu_blocks:
+                _add_cv_role_and_bullets(doc, blk["header"], blk["bullets"], blk["paragraphs"], meta_text="")
+            for ln in cert_lines:
+                s = ln.strip()
+                raw_b = s[2:].strip() if s.startswith(("- ", "* ", "• ")) else s
+                if raw_b:
+                    _add_docx_bullet(doc, raw_b)
+
+        pd_lines = parsed.get("personal_details_lines") or []
+        if pd_lines:
+            pd_clean = []
+            for ln in pd_lines:
+                s = ln.strip()
+                raw_b = s[2:].strip() if s.startswith(("- ", "* ", "• ")) else s
+                if raw_b:
+                    pd_clean.append(raw_b)
+            if pd_clean:
+                _add_cv_section_heading(doc, "PERSONAL DETAILS")
+                for raw_b in pd_clean:
+                    _add_docx_bullet(doc, raw_b)
 
         if parsed["languages_lines"]:
             _add_cv_section_heading(doc, "LANGUAGES")
@@ -450,11 +506,8 @@ def _render_parsed_sections_to_docx(
                 s = ln.strip()
                 if s.startswith(("- ", "* ", "• ")):
                     raw_b = s[2:].strip()
-                    is_rtl = _contains_arabic(raw_b)
-                    p = doc.add_paragraph(style="List Bullet")
-                    p.paragraph_format.space_after = Pt(2)
-                    _add_formatted_runs(p, raw_b, is_rtl=is_rtl, font_size_pt=10.5, color_rgb=_COLOR_SLATE)
-                    _set_paragraph_rtl(p, is_rtl)
+                    if raw_b:
+                        _add_docx_bullet(doc, raw_b)
                 else:
                     is_rtl = _contains_arabic(s)
                     p = doc.add_paragraph()
@@ -462,16 +515,26 @@ def _render_parsed_sections_to_docx(
                     _add_formatted_runs(p, s, is_rtl=is_rtl, font_size_pt=10.5, color_rgb=_COLOR_SLATE)
                     _set_paragraph_rtl(p, is_rtl)
 
-        if parsed["certifications_lines"]:
-            _add_cv_section_heading(doc, "CERTIFICATIONS")
-            for ln in parsed["certifications_lines"]:
+        ref_lines = parsed.get("references_lines") or []
+        if ref_lines:
+            ref_clean = []
+            for ln in ref_lines:
                 s = ln.strip()
                 raw_b = s[2:].strip() if s.startswith(("- ", "* ", "• ")) else s
-                is_rtl = _contains_arabic(raw_b)
-                p = doc.add_paragraph(style="List Bullet")
-                p.paragraph_format.space_after = Pt(2)
-                _add_formatted_runs(p, raw_b, is_rtl=is_rtl, font_size_pt=10.5, color_rgb=_COLOR_SLATE)
-                _set_paragraph_rtl(p, is_rtl)
+                if raw_b:
+                    ref_clean.append(raw_b)
+            if ref_clean:
+                _add_cv_section_heading(doc, "REFERENCE")
+                ref_str = " | ".join(ref_clean) if len(ref_clean) <= 2 and all(len(r) <= 45 for r in ref_clean) else ""
+                if ref_str:
+                    is_rtl = _contains_arabic(ref_str)
+                    p = doc.add_paragraph()
+                    p.paragraph_format.space_after = Pt(3)
+                    _add_formatted_runs(p, ref_str, is_rtl=is_rtl, font_size_pt=10.5, color_rgb=_COLOR_SLATE)
+                    _set_paragraph_rtl(p, is_rtl)
+                else:
+                    for raw_b in ref_clean:
+                        _add_docx_bullet(doc, raw_b)
 
     group_fn = parsed["group_role_blocks_fn"]
     for extra in parsed["extra_sections"]:

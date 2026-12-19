@@ -562,6 +562,202 @@ def normalize_resume_text(text: str) -> str:
     return _restore_tokens(result, tokens)
 
 
+_MONTH_ABBR_MAP: dict[str, str] = {
+    "jan": "Jan", "january": "Jan",
+    "feb": "Feb", "february": "Feb",
+    "mar": "Mar", "march": "Mar",
+    "apr": "Apr", "april": "Apr",
+    "may": "May",
+    "jun": "Jun", "june": "Jun",
+    "jul": "Jul", "july": "Jul",
+    "aug": "Aug", "august": "Aug",
+    "sep": "Sep", "sept": "Sep", "september": "Sep",
+    "oct": "Oct", "october": "Oct",
+    "nov": "Nov", "november": "Nov",
+    "dec": "Dec", "december": "Dec",
+}
+
+_DATE_SINGLE_RE = re.compile(
+    r"^(?:(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+)?((?:19|20)\d{2})$",
+    re.IGNORECASE,
+)
+
+_DATE_RANGE_SCAN_RE = re.compile(
+    r"((?:(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s*)?(?:19|20)\d{2})"
+    r"\s*(?:[-–—]+|\bto\b)\s*"
+    r"((?:(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s*)?(?:19|20)\d{2}|Present|Current|Now|Ongoing|Till\s*Date)",
+    re.IGNORECASE,
+)
+
+_GENERIC_LOW_VALUE_SKILL_TAGS: set[str] = {
+    "gcc regional experience",
+    "regional experience",
+    "fast-paced operations",
+    "fast paced operations",
+    "multi-tasking",
+}
+
+
+def normalize_date_token(raw: Any) -> str:
+    """Standardizes dates into 'Mon YYYY', 'YYYY', or 'Present'."""
+    s = normalize_resume_text(str(raw or "")).strip(" ()[].,;")
+    if not s:
+        return ""
+    low = s.lower()
+    if low in ("present", "current", "now", "ongoing", "till date", "to date"):
+        return "Present"
+    m = _DATE_SINGLE_RE.match(s)
+    if m:
+        mon_raw, year = m.group(1), m.group(2)
+        if mon_raw:
+            abbr = _MONTH_ABBR_MAP.get(mon_raw.rstrip(".").lower(), mon_raw[:3].title())
+            return f"{abbr} {year}"
+        return year
+    # Handle MM/YYYY or MM-YYYY
+    m_num = re.match(r"^(0?[1-9]|1[0-2])[/\-]((?:19|20)\d{2})$", s)
+    if m_num:
+        mon_idx = int(m_num.group(1))
+        mons = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+        return f"{mons[mon_idx - 1]} {m_num.group(2)}"
+    return s
+
+
+def normalize_duration_range(raw: Any) -> str:
+    """Standardizes date ranges into 'Mon YYYY – Mon YYYY' or 'Mon YYYY – Present'."""
+    s = normalize_resume_text(str(raw or "")).strip(" ()[].,;")
+    if not s:
+        return ""
+    m = _DATE_RANGE_SCAN_RE.search(s)
+    if not m:
+        return normalize_date_token(s)
+    sd = normalize_date_token(m.group(1))
+    ed = normalize_date_token(m.group(2))
+    if sd and ed:
+        return f"{sd} – {ed}"
+    return sd or ed
+
+
+def _looks_like_wrapped_continuation(prev_text: str, next_text: str) -> bool:
+    """Detects whether next_text continues an unfinished previous bullet line."""
+    p = (prev_text or "").strip()
+    n = (next_text or "").strip()
+    if not p or not n:
+        return False
+    # Explicit bullet marker at start of next_text is a distinct bullet unless preceded by a dangling stub
+    if re.match(r"^(?:[-*•▪◦–—]|\d+[.)])\s+", n):
+        return False
+    p_ends_terminal = bool(re.search(r"[.!?)]$", p))
+    if p_ends_terminal:
+        return False
+    # Continuation if next starts lowercase (e.g. '...proper' + 'technique')
+    if n[:1].islower():
+        return True
+    # Also continuation if previous ends with an incomplete preposition/conjunction word
+    if re.search(r"\b(?:and|or|of|for|with|in|to|the|a|an|&)$", p, re.IGNORECASE):
+        return True
+    return False
+
+
+def rejoin_wrapped_bullets(items: list[str]) -> list[str]:
+    """
+    Stitches wrapped PDF bullet fragments back onto the previous bullet and splits
+    any inline '•' markers into clean separate bullets.
+    """
+    if not items:
+        return []
+
+    stitched: list[str] = []
+    for raw in items:
+        line = str(raw or "").strip()
+        if not line:
+            continue
+        # If line contains an inline bullet (e.g. "technique • Assisted sous chef"),
+        # the part BEFORE the first bullet marker may continue the previous incomplete line.
+        if re.search(r"\s*[•▪◦]\s*", line) and not re.match(r"^[•▪◦]\s*", line):
+            parts = [pt.strip() for pt in re.split(r"\s*[•▪◦]\s*", line) if pt.strip()]
+            if parts and stitched and _looks_like_wrapped_continuation(stitched[-1], parts[0]):
+                stitched[-1] = f"{stitched[-1].rstrip()} {parts[0]}".strip()
+                parts = parts[1:]
+            for pt in parts:
+                stitched.append(pt)
+            continue
+
+        stripped_marker = re.sub(r"^[\s\-*•▪◦–—]+", "", line).strip()
+        has_explicit_marker = bool(re.match(r"^[\s\-*•▪◦–—]+", line))
+        if stitched and not has_explicit_marker and _looks_like_wrapped_continuation(stitched[-1], line):
+            stitched[-1] = f"{stitched[-1].rstrip()} {stripped_marker}".strip()
+        elif stitched and has_explicit_marker and stripped_marker[:1].islower() and not re.search(r"[.!?)]$", stitched[-1]):
+            stitched[-1] = f"{stitched[-1].rstrip()} {stripped_marker}".strip()
+        else:
+            stitched.append(stripped_marker if has_explicit_marker else line)
+
+    split_out: list[str] = []
+    for item in stitched:
+        for sub in re.split(r"\s*[•▪◦]\s*", item):
+            sub_clean = sub.strip()
+            if sub_clean:
+                split_out.append(sub_clean)
+    return split_out
+
+
+def format_white_label_filename(
+    candidate_name: str,
+    context_label: str,
+    doc_kind: str = "cv",
+    ext: str = "pdf",
+) -> str:
+    """
+    Formats strictly white-label ATS download/attachment filenames (no FLEXIR_ prefix,
+    no double underscores, ASCII alphanumeric + single underscores, <= 80 chars total):
+      - '{Candidate_Name}_{Clean_Role_Title}_CV.{ext}'
+      - '{Candidate_Name}_{Clean_Company}_Cover_Letter.{ext}'
+    """
+    def _tok(val: str, fallback: str) -> str:
+        raw = str(val or "").strip()
+        if raw.startswith("[") and raw.endswith("]"):
+            raw = raw[1:-1].strip()
+        if raw.strip().lower() in {"your name", "full name", "candidate name", "role title", "company name", "job title"}:
+            raw = ""
+        clean = strip_placeholders(strip_white_label_artifacts(raw))
+        ascii_only = re.sub(r"[^A-Za-z0-9-]+", "_", clean).strip("_")
+        ascii_only = re.sub(r"(?i)(^|_)(?:flexir|fexr)_*", r"\1", ascii_only)
+        ascii_only = re.sub(r"_+", "_", ascii_only)
+        ascii_only = re.sub(r"-+", "-", ascii_only).strip("-_")
+        return ascii_only or fallback
+
+    cand = _tok(candidate_name, "Candidate")
+    kind_low = (doc_kind or "cv").strip().lower()
+    ext_clean = re.sub(r"[^A-Za-z0-9]", "", ext or "pdf").lower() or "pdf"
+
+    if kind_low in ("cover_letter", "coverletter"):
+        suffix = f"_Cover_Letter.{ext_clean}"
+        mid_raw = _tok(context_label, "Company")
+    elif kind_low in ("prep_pack", "preppack"):
+        suffix = f"_Prep_Pack.{ext_clean}"
+        mid_raw = _tok(context_label, "Position")
+    elif kind_low == "brief":
+        suffix = f"_Executive_Brief.{ext_clean}"
+        mid_raw = _tok(context_label, "Company")
+    else:
+        suffix = f"_CV.{ext_clean}"
+        mid_raw = _tok(context_label, "")
+
+    max_stem = max(20, 80 - len(suffix))
+    if mid_raw:
+        # Leave room for candidate name and role/company
+        cand_budget = min(len(cand), max(12, max_stem // 2))
+        cand_part = cand[:cand_budget].strip("_") or "Candidate"
+        mid_budget = max(0, max_stem - len(cand_part) - 1)
+        mid_part = mid_raw[:mid_budget].strip("_")
+        stem = f"{cand_part}_{mid_part}" if mid_part else cand_part
+    else:
+        stem = cand[:max_stem].strip("_") or "Candidate"
+
+    stem = re.sub(r"_+", "_", stem).strip("_")
+    # Guard against accidental FLEXIR/FEXR prefix
+    stem = re.sub(r"(?i)^(?:flexir|fexr)_*", "", stem) or "Candidate"
+    return f"{stem}{suffix}"
+
 def _content_words(text: str) -> list[str]:
     return re.findall(r"[a-z0-9]+", str(text or "").lower())
 
@@ -602,27 +798,27 @@ def _is_summary_duplicate(bullet: str, summary_text: str) -> bool:
 def clean_bullets(bullets: list[str], summary_text: str = "") -> list[str]:
     """
     Cleans CV experience bullets:
+    - rejoins wrapped bullet lines and splits inline '•' markers into clean separate bullets
     - strips white-label artifacts, placeholders, and kerning typos
-    - drops placeholders, empty/too-short items, summary duplicates, and dangling incomplete stubs
-      ending in &, and, of, with, -, /, etc.
+    - drops placeholders, summary duplicates, orphaned single-word lowercase stubs (e.g. '- frying'),
+      and dangling incomplete stubs ending in &, and, of, with, -, /, etc.
     - deduplicates case-insensitively while preserving order.
     """
     if not bullets:
         return []
 
     clean_summary = normalize_resume_text(strip_placeholders(strip_white_label_artifacts(summary_text or "")))
+    rejoined = rejoin_wrapped_bullets([str(b) for b in bullets if b is not None])
     cleaned: list[str] = []
     seen: set[str] = set()
 
-    for raw in bullets:
-        if raw is None:
-            continue
+    for raw in rejoined:
         item = str(raw).strip()
-        item = re.sub(r"^[\s\-*•▪◦\u2013\u2014]+", "", item).strip()
+        item = re.sub(r"^[\s\-*•▪◦–—]+", "", item).strip()
         item = strip_white_label_artifacts(item)
         item = strip_placeholders(item)
         item = normalize_resume_text(item)
-        item = re.sub(r"^[\s\-*•▪◦\u2013\u2014]+", "", item).strip()
+        item = re.sub(r"^[\s\-*•▪◦–—]+", "", item).strip()
         item = re.sub(r"[,;]+$", "", item).strip()
 
         if not item or len(item) < 3:
@@ -631,6 +827,10 @@ def clean_bullets(bullets: list[str], summary_text: str = "") -> list[str]:
             continue
         if _DANGLING_BULLET_END_RE.search(item):
             continue
+        # Drop orphaned incomplete 1-2 word lowercase fragments like 'frying'
+        words = item.split()
+        if len(words) <= 2 and item[:1].islower() and len(item) < 20:
+            continue
         if _is_summary_duplicate(item, clean_summary):
             continue
 
@@ -638,7 +838,7 @@ def clean_bullets(bullets: list[str], summary_text: str = "") -> list[str]:
         if not dedup_key or dedup_key in seen:
             continue
         seen.add(dedup_key)
-        cleaned.append(item)
+        cleaned.append(item.rstrip())
 
     return cleaned
 
@@ -728,18 +928,12 @@ def resolve_candidate_location(
 
 def _split_details_to_bullets(raw_details: Any) -> list[str]:
     if isinstance(raw_details, list):
-        return [str(x) for x in raw_details if str(x or "").strip()]
+        return rejoin_wrapped_bullets([str(x) for x in raw_details if str(x or "").strip()])
     text = str(raw_details or "").strip()
     if not text:
         return []
-    parts: list[str] = []
-    for line in text.splitlines():
-        sub_parts = re.split(r"\s*[•▪◦]\s*", line)
-        for sp in sub_parts:
-            sp = sp.strip()
-            if sp:
-                parts.append(sp)
-    return parts
+    raw_lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    return rejoin_wrapped_bullets(raw_lines)
 
 
 def _normalize_string_list(items: Any) -> list[str]:
@@ -757,6 +951,237 @@ def _normalize_string_list(items: Any) -> list[str]:
             seen.add(k)
             out.append(val)
     return out
+
+
+def _normalize_personal_details(raw: Any) -> list[str]:
+    items: list[str] = []
+    if isinstance(raw, dict):
+        for k, v in raw.items():
+            val = normalize_resume_text(strip_placeholders(strip_white_label_artifacts(str(v or "")))).strip()
+            key_lbl = normalize_resume_text(str(k or "").replace("_", " ")).strip().title()
+            if val and not is_placeholder_text(val):
+                items.append(f"{key_lbl}: {val}" if key_lbl else val)
+        return items
+    if isinstance(raw, list):
+        return _normalize_string_list(raw)
+    return []
+
+
+def clean_role_metadata(entry: dict[str, Any], target_country: str = "AE") -> dict[str, Any]:
+    """
+    Normalizes a role dict, strips stacked parentheses (e.g. '(Caprice Holdings)(Nov 2024 - April 2025)(Japanese Restaurant)'),
+    separates outlet/location from company name, and standardizes dates to 'Mon YYYY – Mon YYYY'.
+    """
+    raw_title = normalize_resume_text(
+        strip_placeholders(strip_white_label_artifacts(str(entry.get("job_title") or entry.get("title") or entry.get("role") or "")))
+    ).strip()
+    raw_company = normalize_resume_text(
+        strip_placeholders(strip_white_label_artifacts(str(entry.get("company") or entry.get("employer") or "")))
+    ).strip()
+    raw_outlet = normalize_resume_text(
+        strip_placeholders(strip_white_label_artifacts(str(entry.get("outlet") or "")))
+    ).strip()
+    raw_city = normalize_resume_text(
+        strip_white_label_artifacts(str(entry.get("city") or entry.get("location") or ""))
+    ).strip()
+
+    extracted_dates: list[str] = []
+    extracted_outlets: list[str] = []
+
+    def _consume_paren_groups(text_val: str, primary_company: str = "") -> str:
+        groups = re.findall(r"\(([^()]{2,80})\)", text_val)
+        cleaned_base = re.sub(r"\([^()]{2,80}\)", " ", text_val)
+        cleaned_base = re.sub(r"\s{2,}", " ", cleaned_base).strip(" ,|-–—()")
+        for grp in groups:
+            g = grp.strip()
+            if not g or is_placeholder_text(g):
+                continue
+            if _DATE_RANGE_SCAN_RE.search(g) or re.match(r"^(?:19|20)\d{2}\b", g):
+                extracted_dates.append(normalize_duration_range(g))
+            elif primary_company and g.lower() == primary_company.lower():
+                continue
+            elif re.search(r"(?:holdings|group|llc|ltd|inc|hotel|palace|resort|company)\b", g, re.IGNORECASE) and not cleaned_base:
+                cleaned_base = g
+            elif not cleaned_base and len(groups) == 1:
+                cleaned_base = g
+            else:
+                extracted_outlets.append(g)
+        return cleaned_base
+
+    # First check stacked parens on company/title
+    title = _consume_paren_groups(raw_title) if ")(" in raw_title or re.search(r"\([^()]+(?:19|20)\d{2}", raw_title) else raw_title.strip("()")
+    company = _consume_paren_groups(raw_company, primary_company="") if ("(" in raw_company and ")" in raw_company) else raw_company.strip("()")
+
+    if not company and extracted_outlets:
+        # Promote first group if company ended up empty after stripping stacked parens
+        first_cand = extracted_outlets.pop(0)
+        company = first_cand
+
+    outlet = raw_outlet.strip("()")
+    for cand in extracted_outlets:
+        if cand.lower() == company.lower():
+            continue
+        if cand.lower() in _GCC_CITY_TO_COUNTRY or cand.lower() in ("uae", "united arab emirates", "saudi arabia", "qatar"):
+            if not raw_city:
+                raw_city = cand
+        elif not outlet:
+            outlet = cand
+
+    if raw_city.lower().endswith(", gcc"):
+        _, _, raw_city = resolve_candidate_location(raw_location=raw_city, target_country=target_country)
+
+    sd = normalize_date_token(entry.get("start_date") or "")
+    ed = normalize_date_token(entry.get("end_date") or "")
+    dur_raw = str(entry.get("duration") or "").strip()
+    is_current = bool(entry.get("is_current"))
+
+    if not dur_raw and extracted_dates:
+        dur_raw = extracted_dates[0]
+
+    norm_dur = normalize_duration_range(dur_raw) if dur_raw else ""
+    if not norm_dur and (sd or ed or is_current):
+        end_lbl = "Present" if is_current else ed
+        norm_dur = " – ".join(p for p in (sd, end_lbl) if p)
+    elif norm_dur and not (sd or ed):
+        parts_d = [p.strip() for p in norm_dur.split("–", 1)]
+        if len(parts_d) == 2:
+            sd = parts_d[0]
+            if parts_d[1].lower() == "present":
+                ed = "Present"
+                is_current = True
+            else:
+                ed = parts_d[1]
+
+    if not is_current and ((ed and ed.lower() == "present") or (norm_dur and "present" in norm_dur.lower())):
+        is_current = True
+
+    if is_placeholder_text(title):
+        title = ""
+    if is_placeholder_text(company):
+        company = ""
+    if is_placeholder_text(outlet):
+        outlet = ""
+
+    return {
+        "job_title": title,
+        "company": company,
+        "outlet": outlet or None,
+        "city": raw_city or None,
+        "start_date": sd or None,
+        "end_date": ("Present" if is_current else ed) or None,
+        "duration": norm_dur or None,
+        "is_current": is_current,
+    }
+
+
+def split_dual_date_role_entry(entry: dict[str, Any], clean_summary: str = "", target_country: str = "AE") -> list[dict[str, Any]]:
+    """
+    Splits a single role block containing two distinct date ranges into two cleanly
+    dated role entries (e.g. 'Sep 2025 - Mar 2026' and '2026 - Current').
+    """
+    meta = clean_role_metadata(entry, target_country=target_country)
+    raw_bullets = entry.get("highlights")
+    if not isinstance(raw_bullets, list) or not raw_bullets:
+        raw_bullets = _split_details_to_bullets(entry.get("details") or entry.get("description") or "")
+    raw_lines = [str(b) for b in raw_bullets if str(b or "").strip()]
+
+    # Check if raw duration or header contains 2 distinct date ranges (e.g. "Sep 2025 - Mar 2026 / 2026 - Current")
+    header_probe = " | ".join(
+        p for p in (str(entry.get("duration") or ""), str(entry.get("job_title") or entry.get("title") or ""), str(entry.get("company") or ""))
+        if p
+    )
+    range_matches = list(_DATE_RANGE_SCAN_RE.finditer(header_probe))
+
+    # Also scan highlights for an embedded role+date transition line
+    split_idx: int | None = None
+    embedded_title = ""
+    embedded_company = ""
+    embedded_duration = ""
+    for idx, ln in enumerate(raw_lines):
+        if idx == 0:
+            continue
+        m_sub = _DATE_RANGE_SCAN_RE.search(ln)
+        if m_sub and len(ln) <= 120 and not ln.strip().startswith(("http", "www")):
+            split_idx = idx
+            embedded_duration = normalize_duration_range(m_sub.group(0))
+            leftover = ln[:m_sub.start()].strip(" |-–—,()")
+            if "|" in leftover:
+                l_parts = [x.strip() for x in leftover.split("|", 1) if x.strip()]
+                embedded_title = l_parts[0]
+                embedded_company = l_parts[1] if len(l_parts) > 1 else meta["company"]
+            elif " at " in leftover.lower():
+                t_c = re.split(r"\s+at\s+", leftover, maxsplit=1, flags=re.IGNORECASE)
+                embedded_title = t_c[0].strip()
+                embedded_company = t_c[1].strip() if len(t_c) > 1 else meta["company"]
+            else:
+                embedded_title = leftover or meta["job_title"]
+                embedded_company = meta["company"]
+            break
+
+    if split_idx is not None and embedded_duration:
+        first_highlights = clean_bullets(raw_lines[:split_idx], summary_text=clean_summary)
+        second_highlights = clean_bullets(raw_lines[split_idx + 1:], summary_text=clean_summary)
+        r1 = dict(meta)
+        r1["highlights"] = first_highlights
+        r2 = clean_role_metadata(
+            {
+                "job_title": embedded_title or meta["job_title"],
+                "company": embedded_company or meta["company"],
+                "outlet": meta.get("outlet"),
+                "city": meta.get("city"),
+                "duration": embedded_duration,
+            },
+            target_country=target_country,
+        )
+        r2["highlights"] = second_highlights
+        return [r for r in (r1, r2) if r["job_title"] or r["company"] or r["highlights"]]
+
+    highlights = clean_bullets(raw_lines, summary_text=clean_summary)
+    if len(range_matches) >= 2:
+        d1 = normalize_duration_range(range_matches[0].group(0))
+        d2 = normalize_duration_range(range_matches[1].group(0))
+        if d1 and d2 and d1 != d2:
+            mid = max(1, len(highlights) // 2) if len(highlights) >= 2 else len(highlights)
+            r1 = clean_role_metadata({**meta, "duration": d1, "start_date": "", "end_date": "", "is_current": "present" in d1.lower()}, target_country=target_country)
+            r1["highlights"] = highlights[:mid]
+            r2 = clean_role_metadata({**meta, "duration": d2, "start_date": "", "end_date": "", "is_current": "present" in d2.lower()}, target_country=target_country)
+            r2["highlights"] = highlights[mid:]
+            return [r for r in (r1, r2) if r["job_title"] or r["company"] or r["highlights"]]
+
+    if not meta["job_title"] and not meta["company"] and not highlights:
+        return []
+    meta["highlights"] = highlights
+    return [meta]
+
+
+def format_work_role_two_lines(work_item: dict[str, Any]) -> tuple[str, str]:
+    """
+    Formats a single work role onto strictly 2 clean ATS lines:
+      Line 1: 'Job Title — Company Name'
+      Line 2: 'Outlet / Location | Mon YYYY – Mon YYYY'
+    """
+    meta = clean_role_metadata(work_item)
+    title = meta["job_title"]
+    company = meta["company"]
+    outlet = (meta.get("outlet") or "").strip()
+    city = (meta.get("city") or "").strip()
+    dates = (meta.get("duration") or "").strip()
+
+    if title and company:
+        line1 = f"{title} — {company}"
+    else:
+        line1 = title or company
+
+    loc_parts: list[str] = []
+    if outlet and outlet.lower() != company.lower():
+        loc_parts.append(outlet)
+    if city and city.lower() not in (outlet.lower() if outlet else ""):
+        loc_parts.append(city)
+    loc_str = ", ".join(loc_parts)
+
+    line2_parts = [p for p in (loc_str, dates) if p and not is_placeholder_text(p)]
+    line2 = " | ".join(line2_parts)
+    return line1, line2
 
 
 def normalize_structured_cv(data: dict[str, Any]) -> dict[str, Any]:
@@ -815,7 +1240,10 @@ def normalize_structured_cv(data: dict[str, Any]) -> dict[str, Any]:
         clean_summary = ""
     out["summary"] = clean_summary or None
 
-    out["skills"] = _normalize_string_list(out.get("skills") or out.get("core_skills") or [])
+    raw_skills = _normalize_string_list(out.get("skills") or out.get("core_skills") or [])
+    filtered_skills = [s for s in raw_skills if s.lower() not in _GENERIC_LOW_VALUE_SKILL_TAGS]
+    out["skills"] = filtered_skills or raw_skills
+    out["personal_details"] = _normalize_personal_details(out.get("personal_details") or [])
     out["languages"] = _normalize_string_list(out.get("languages") or [])
     out["certifications"] = _normalize_string_list(out.get("certifications") or [])
     out["references"] = _normalize_string_list(out.get("references") or [])
@@ -845,48 +1273,15 @@ def normalize_structured_cv(data: dict[str, Any]) -> dict[str, Any]:
                         out["summary"] = clean_summary
                 continue
 
-            if is_placeholder_text(job_title):
-                job_title = ""
-            if is_placeholder_text(company):
-                company = ""
-
-            entry_city = normalize_resume_text(strip_white_label_artifacts(str(entry.get("city") or entry.get("location") or ""))).strip()
-            if entry_city.lower().endswith(", gcc"):
-                _, _, entry_city = resolve_candidate_location(raw_location=entry_city, target_country=target_country)
-
-            start_date = normalize_resume_text(str(entry.get("start_date") or "")).strip() or None
-            end_date = normalize_resume_text(str(entry.get("end_date") or "")).strip() or None
-            duration = normalize_resume_text(str(entry.get("duration") or "")).strip() or None
-            is_current = bool(entry.get("is_current"))
-            if not is_current and ((end_date and "present" in end_date.lower()) or (duration and "present" in duration.lower())):
-                is_current = True
-
-            raw_bullets = entry.get("highlights")
-            if not isinstance(raw_bullets, list) or not raw_bullets:
-                raw_bullets = _split_details_to_bullets(entry.get("details") or entry.get("description") or "")
-            highlights = clean_bullets([str(b) for b in raw_bullets], summary_text=clean_summary)
-
-            if not job_title and not company and not highlights:
-                continue
-
-            clean_work.append(
-                {
-                    "job_title": job_title,
-                    "company": company,
-                    "city": entry_city or None,
-                    "start_date": start_date,
-                    "end_date": end_date,
-                    "duration": duration or (" – ".join(p for p in (start_date, "Present" if is_current else end_date) if p) or None),
-                    "is_current": is_current,
-                    "highlights": highlights,
-                }
-            )
+            split_roles = split_dual_date_role_entry(entry, clean_summary=clean_summary, target_country=target_country)
+            clean_work.extend(split_roles)
 
     out["work_history"] = clean_work
     out["experience_json"] = [
         {
             "title": w["job_title"],
             "company": w["company"],
+            "outlet": w.get("outlet"),
             "city": w["city"],
             "start_date": w["start_date"],
             "end_date": w["end_date"],

@@ -6,6 +6,7 @@ FastAPI entrypoint for FLEXIR.AI API.
 
 from contextlib import asynccontextmanager
 import logging
+import time
 from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -14,6 +15,7 @@ from config import settings
 from database import engine
 from models import Base, RefreshToken
 from api.v1.router import api_router
+from services.system_monitor import record_http_request
 
 # Setup logging
 logging.basicConfig(
@@ -82,6 +84,32 @@ app.add_middleware(
     allow_headers=["*"],
     expose_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def system_monitor_middleware(request: Request, call_next):
+    """Capture anomalous HTTP traffic for the Admin System Health monitor."""
+    started = time.perf_counter()
+    try:
+        response = await call_next(request)
+    except Exception as exc:
+        elapsed_ms = (time.perf_counter() - started) * 1000.0
+        route_obj = request.scope.get("route")
+        route_path = getattr(route_obj, "path", None) or request.url.path
+        record_http_request(
+            route_path,
+            request.method,
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            elapsed_ms,
+            error_detail=f"{type(exc).__name__}: {exc}",
+            error_kind="unhandled_exception",
+        )
+        raise
+    elapsed_ms = (time.perf_counter() - started) * 1000.0
+    route_obj = request.scope.get("route")
+    route_path = getattr(route_obj, "path", None) or request.url.path
+    record_http_request(route_path, request.method, response.status_code, elapsed_ms)
+    return response
 
 
 @app.exception_handler(HTTPException)

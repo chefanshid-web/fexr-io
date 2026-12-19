@@ -35,6 +35,9 @@ from bots.matcher_bot import (
     format_arabic_date,
     get_language_prompt_instruction,
     normalize_document_language,
+    prioritize_impact_bullets,
+    promote_evidenced_keywords,
+    tighten_executive_summary,
 )
 from config import settings
 from enums import ApplicationStatus
@@ -537,6 +540,21 @@ class PrepBot:
 
         raw_certs = list(raw_intake.get("certifications") or [])
         raw_refs = list(raw_intake.get("references") or [])
+        raw_personal = list(raw_intake.get("personal_details") or [])
+
+        # If profile explicitly carries nationality / visa_status without a populated personal_details list,
+        # keep them available only if present (never fabricate).
+        nat_val = (getattr(profile, "nationality", None) or raw_intake.get("nationality") or "").strip()
+        visa_val = (
+            (cv_header_meta.get("visa") if isinstance(cv_header_meta, dict) else None)
+            or getattr(profile, "visa_status", None)
+            or raw_intake.get("visa_status")
+            or ""
+        ).strip()
+        if nat_val and not any("nationality" in str(p).lower() for p in raw_personal):
+            raw_personal.append(f"Nationality: {nat_val}")
+        if visa_val and not any("visa" in str(p).lower() for p in raw_personal):
+            raw_personal.append(f"Visa Status: {visa_val}")
 
         normalized = normalize_structured_cv({
             "first_name": first_clean,
@@ -548,17 +566,13 @@ class PrepBot:
             "current_location": formatted_loc,
             "linkedin_url": getattr(profile, "linkedin_url", None) or "",
             "portfolio_url": getattr(profile, "portfolio_url", None) or raw_intake.get("portfolio_url") or "",
-            "nationality": getattr(profile, "nationality", None) or raw_intake.get("nationality") or "",
-            "visa_status": (
-                (cv_header_meta.get("visa") if isinstance(cv_header_meta, dict) else None)
-                or getattr(profile, "visa_status", None)
-                or raw_intake.get("visa_status")
-                or ""
-            ),
+            "nationality": nat_val,
+            "visa_status": visa_val,
             "target_country": target_country,
             "target_job_title": clean_target_role or None,
             "summary": raw_summary,
             "skills": combined_skills,
+            "personal_details": raw_personal,
             "languages": raw_langs,
             "certifications": raw_certs,
             "references": raw_refs,
@@ -567,36 +581,28 @@ class PrepBot:
             "_allow_mock_phone": False,
         })
 
-        # If profile had no summary, compose a strictly factual summary from real profile facts (zero generic filler)
-        if not normalized.get("summary"):
-            role_label = normalized.get("target_job_title") or clean_target_role or "Professional"
-            loc_str = normalized.get("current_location") or ""
-            work_items = normalized.get("work_history") or []
-            skills_list = normalized.get("skills") or []
+        # Promote high-value keywords already evidenced in the candidate's own bullets & impact-sort Bullet #1
+        work_items = normalized.get("work_history") or []
+        for w in work_items:
+            if isinstance(w, dict) and w.get("highlights"):
+                w["highlights"] = prioritize_impact_bullets(w["highlights"])
 
-            summary_parts: list[str] = []
-            if loc_str:
-                summary_parts.append(f"{role_label} based in {loc_str}")
-            else:
-                summary_parts.append(role_label)
+        promoted_skills = promote_evidenced_keywords(
+            profile_skills=normalized.get("skills") or [],
+            work_history=work_items,
+            jd_text="",
+            extra_keywords=list(jd_keywords or matched_skills or []),
+            summary_text=normalized.get("summary") or "",
+        )
+        normalized["skills"] = promoted_skills
 
-            if work_items:
-                recent = work_items[0]
-                r_title = recent.get("job_title") or ""
-                r_comp = recent.get("company") or ""
-                if r_title and r_comp:
-                    summary_parts[0] += f" with hands-on experience as {r_title} at {r_comp}."
-                elif r_title:
-                    summary_parts[0] += f" with direct experience as {r_title}."
-                else:
-                    summary_parts[0] += "."
-            else:
-                summary_parts[0] += "."
-
-            if skills_list:
-                summary_parts.append(f"Core capabilities include {', '.join(skills_list[:6])}.")
-
-            normalized["summary"] = " ".join(summary_parts).strip()
+        normalized["summary"] = tighten_executive_summary(
+            summary_text=normalized.get("summary") or "",
+            target_role=normalized.get("target_job_title") or clean_target_role or role,
+            work_history=work_items,
+            skills=promoted_skills,
+            location=normalized.get("current_location") or "",
+        )
 
         # Validate strictly against StructuredCVDocument schema keys
         doc_model = StructuredCVDocument(
@@ -615,10 +621,11 @@ class PrepBot:
             target_job_title=normalized.get("target_job_title"),
             summary=normalized.get("summary"),
             skills=normalized.get("skills") or [],
+            personal_details=normalized.get("personal_details") or [],
             languages=normalized.get("languages") or [],
             certifications=normalized.get("certifications") or [],
             references=normalized.get("references") or [],
-            work_history=normalized.get("work_history") or [],
+            work_history=work_items,
             education_items=normalized.get("education_items") or [],
         )
         return doc_model.model_dump()
@@ -665,7 +672,8 @@ class PrepBot:
 
         skills = [str(s).strip() for s in (structured.get("skills") or []) if str(s).strip() and not is_placeholder_text(str(s))]
         if skills:
-            sections.append(f"## Core Competencies\n{' | '.join(skills[:18])}")
+            skills_joined = " \u2022 ".join(skills[:16])
+            sections.append(f"## Core Skills\n{skills_joined}")
 
         work_items = structured.get("work_history") or []
         if work_items:
@@ -699,8 +707,8 @@ class PrepBot:
                 sections.append("## Professional Experience\n" + "\n\n".join(work_blocks))
 
         edu_items = structured.get("education_items") or []
+        edu_lines: list[str] = []
         if edu_items:
-            edu_lines: list[str] = []
             for ed in edu_items:
                 if not isinstance(ed, dict):
                     continue
@@ -716,16 +724,24 @@ class PrepBot:
                 if yr:
                     head_txt = f"{head_txt} ({yr})"
                 edu_lines.append(f"- {head_txt}")
-            if edu_lines:
-                sections.append("## Education\n" + "\n".join(edu_lines))
+
+        certs = [str(c).strip() for c in (structured.get("certifications") or []) if str(c).strip() and not is_placeholder_text(str(c))]
+        edu_cert_lines = list(edu_lines) + [f"- {c}" for c in certs]
+        if edu_cert_lines:
+            sections.append("## Education & Certification\n" + "\n".join(edu_cert_lines))
+
+        personal_details = [str(pd).strip() for pd in (structured.get("personal_details") or []) if str(pd).strip() and not is_placeholder_text(str(pd))]
+        if personal_details:
+            sections.append("## Personal Details\n" + "\n".join(f"- {pd}" for pd in personal_details))
 
         languages = [str(l).strip() for l in (structured.get("languages") or []) if str(l).strip() and not is_placeholder_text(str(l))]
         if languages and not (isinstance(cv_header_meta, dict) and cv_header_meta.get("languages")):
-            sections.append(f"## Languages\n{' | '.join(languages)}")
+            languages_joined = " \u2022 ".join(languages)
+            sections.append(f"## Languages\n{languages_joined}")
 
-        certs = [str(c).strip() for c in (structured.get("certifications") or []) if str(c).strip() and not is_placeholder_text(str(c))]
-        if certs:
-            sections.append("## Certifications\n" + "\n".join(f"- {c}" for c in certs))
+        references = [str(r).strip() for r in (structured.get("references") or []) if str(r).strip() and not is_placeholder_text(str(r))]
+        if references:
+            sections.append("## Reference\n" + "\n".join(f"- {r}" for r in references))
 
         return "\n\n".join(sections)
 
@@ -778,6 +794,24 @@ class PrepBot:
             merged["education_items"] = llm_data["education_items"]
 
         normalized = normalize_structured_cv(merged)
+        work_items = normalized.get("work_history") or []
+        for w in work_items:
+            if isinstance(w, dict) and w.get("highlights"):
+                w["highlights"] = prioritize_impact_bullets(w["highlights"])
+
+        promoted_skills = promote_evidenced_keywords(
+            profile_skills=normalized.get("skills") or [],
+            work_history=work_items,
+            summary_text=normalized.get("summary") or "",
+        )
+        tight_sum = tighten_executive_summary(
+            summary_text=normalized.get("summary") or "",
+            target_role=normalized.get("target_job_title") or baseline.get("target_job_title") or "",
+            work_history=work_items,
+            skills=promoted_skills,
+            location=normalized.get("current_location") or "",
+        )
+
         doc_model = StructuredCVDocument(
             first_name=normalized.get("first_name") or baseline.get("first_name") or "Candidate",
             last_name=normalized.get("last_name") or baseline.get("last_name") or "",
@@ -792,12 +826,13 @@ class PrepBot:
             visa_status=normalized.get("visa_status"),
             target_country=normalized.get("target_country") or "AE",
             target_job_title=normalized.get("target_job_title"),
-            summary=normalized.get("summary"),
-            skills=normalized.get("skills") or [],
+            summary=tight_sum,
+            skills=promoted_skills,
+            personal_details=normalized.get("personal_details") or baseline.get("personal_details") or [],
             languages=normalized.get("languages") or [],
             certifications=normalized.get("certifications") or [],
             references=normalized.get("references") or [],
-            work_history=normalized.get("work_history") or [],
+            work_history=work_items,
             education_items=normalized.get("education_items") or [],
         )
         return doc_model.model_dump()

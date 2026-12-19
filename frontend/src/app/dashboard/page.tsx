@@ -62,12 +62,7 @@ export default function DashboardPage() {
     setDownloadingPdf(assetType);
     setError("");
     try {
-      const role = selectedApp?.job_posting?.job_title || "Role";
-      const comp = selectedApp?.job_posting?.company_name || "Company";
-      const cleanRole = role.replace(/[^a-zA-Z0-9]/g, "_");
-      const cleanComp = comp.replace(/[^a-zA-Z0-9]/g, "_");
-      const filename = `FLEXIR_${assetType.toUpperCase()}_${cleanRole}_${cleanComp}.pdf`;
-      await api.downloadAssetPdf(appId, assetType, filename);
+      await api.downloadAssetPdf(appId, assetType, `${assetType}.pdf`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to download PDF.");
     } finally {
@@ -75,14 +70,11 @@ export default function DashboardPage() {
     }
   };
 
-  const handleDownloadDocx = async (appId: string, assetType: "cv" | "cover_letter", fallbackTitle?: string) => {
+  const handleDownloadDocx = async (appId: string, assetType: "cv" | "cover_letter") => {
     setDownloadingDocx(`${appId}:${assetType}`);
     setError("");
     try {
-      const role = fallbackTitle || selectedApp?.job_posting?.job_title || "Role";
-      const cleanRole = role.replace(/[^a-zA-Z0-9]/g, "_");
-      const filename = `${cleanRole}_${assetType.toUpperCase()}.docx`;
-      await api.downloadAssetDocx(appId, assetType, filename);
+      await api.downloadAssetDocx(appId, assetType, `${assetType}.docx`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to download DOCX.");
     } finally {
@@ -1803,7 +1795,7 @@ export default function DashboardPage() {
                                 <button
                                   type="button"
                                   disabled={downloadingDocx === `${activeAppId}:cv`}
-                                  onClick={() => void handleDownloadDocx(activeAppId, "cv", job.job_title)}
+                                  onClick={() => void handleDownloadDocx(activeAppId, "cv")}
                                   className="slate-ghost"
                                 >
                                   {downloadingDocx === `${activeAppId}:cv` ? "Downloading DOCX..." : "CV (DOCX)"}
