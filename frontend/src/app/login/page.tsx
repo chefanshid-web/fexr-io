@@ -630,6 +630,10 @@ function LoginContent() {
             Refund Policy
           </Link>
           <span>•</span>
+          <Link href="/about" className="hover:text-slate-300 transition-colors">
+            About
+          </Link>
+          <span>•</span>
           <a
             href={
               (process.env.NEXT_PUBLIC_SUPPORT_WHATSAPP || "").replace(/[^\d]/g, "")

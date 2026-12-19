@@ -1129,6 +1129,9 @@ export default function InstantMatchPage() {
             <Link href="/refund" className="transition-colors hover:text-[var(--ink-primary)]">
               Refund Policy
             </Link>
+            <Link href="/about" className="transition-colors hover:text-[var(--ink-primary)]">
+              About
+            </Link>
           </div>
         </div>
       </footer>

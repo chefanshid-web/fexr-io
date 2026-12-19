@@ -29,9 +29,18 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata = {
+  metadataBase: new URL("https://flexir-ai.pages.dev"),
   title: "FLEXIR.AI — GCC Career Intelligence & Direct Outreach Workbench",
   description:
     "Candidate-controlled ATS alignment, hiring manager identification, and structured interview preparation for the UAE and GCC.",
+  openGraph: {
+    type: "website",
+    url: "https://flexir-ai.pages.dev",
+    title: "FLEXIR.AI — GCC Career Intelligence & Direct Outreach Workbench",
+    description:
+      "Candidate-controlled ATS alignment, hiring manager identification, and structured interview preparation for the UAE and GCC.",
+    siteName: "FLEXIR.AI",
+  },
   manifest: "/manifest.json",
   icons: {
     icon: [
@@ -41,6 +50,69 @@ export const metadata = {
     shortcut: "/favicon.ico",
     apple: "/icon.png",
   },
+};
+
+const structuredData = {
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "Organization",
+      name: "FLEXIR.AI",
+      url: "https://flexir-ai.pages.dev",
+      logo: "https://flexir-ai.pages.dev/icon.png",
+      description:
+        "UAE and GCC AI Career Co-Pilot built by a UAE-based solo builder, providing candidate-controlled ATS CV alignment, white-label exports, hiring manager discovery, and interview preparation.",
+      areaServed: [
+        "United Arab Emirates",
+        "Saudi Arabia",
+        "Qatar",
+        "Kuwait",
+        "Bahrain",
+        "Oman",
+      ],
+      contactPoint: {
+        "@type": "ContactPoint",
+        contactType: "customer support",
+        email: "chefanshid@gmail.com",
+        availableLanguage: ["English", "Arabic"],
+      },
+    },
+    {
+      "@type": "SoftwareApplication",
+      name: "FLEXIR.AI",
+      applicationCategory: "BusinessApplication",
+      operatingSystem: "Web",
+      url: "https://flexir-ai.pages.dev",
+      description:
+        "Candidate-controlled ATS CV alignment, white-label exports, hiring manager discovery, and structured interview preparation for the UAE and GCC; secured by HTTPS/TLS, Google OAuth, and Dodo Payments, Paddle, Stripe, and Tap Payments checkout.",
+      offers: [
+        {
+          "@type": "Offer",
+          name: "First Application Pack (Free)",
+          price: "0",
+          priceCurrency: "AED",
+        },
+        {
+          "@type": "Offer",
+          name: "Single Application Unlock",
+          price: "10",
+          priceCurrency: "AED",
+        },
+        {
+          "@type": "Offer",
+          name: "Application Unlock + Line Manager Add-On",
+          price: "20",
+          priceCurrency: "AED",
+        },
+        {
+          "@type": "Offer",
+          name: "Pro Unlimited Monthly",
+          price: "99",
+          priceCurrency: "AED",
+        },
+      ],
+    },
+  ],
 };
 
 export const viewport = {
@@ -61,6 +133,10 @@ export default function RootLayout({
       className={`${plusJakartaSans.variable} ${instrumentSerif.variable} ${jetbrainsMono.variable} overflow-x-clip max-w-full`}
     >
       <body className="min-h-screen bg-[var(--surface-base)] text-[var(--ink-primary)] antialiased font-sans overflow-x-clip max-w-full">
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData) }}
+        />
         <Script
           id="reddit-pixel"
           strategy="afterInteractive"

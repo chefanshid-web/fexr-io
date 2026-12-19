@@ -1,0 +1,31 @@
+User-agent: *
+Allow: /
+Disallow: /admin
+Disallow: /settings
+
+User-agent: Googlebot
+Allow: /
+Disallow: /admin
+Disallow: /settings
+
+User-agent: Bingbot
+Allow: /
+Disallow: /admin
+Disallow: /settings
+
+User-agent: OAI-SearchBot
+Allow: /
+Disallow: /admin
+Disallow: /settings
+
+User-agent: PerplexityBot
+Allow: /
+Disallow: /admin
+Disallow: /settings
+
+User-agent: ClaudeBot
+Allow: /
+Disallow: /admin
+Disallow: /settings
+
+Sitemap: https://flexir-ai.pages.dev/sitemap.xml

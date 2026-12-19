@@ -99,6 +99,9 @@ export default function RefundPolicyPage() {
             <Link href="/refund" className="text-slate-300 font-semibold">
               Refund Policy
             </Link>
+            <Link href="/about" className="hover:text-slate-300 transition-colors">
+              About
+            </Link>
           </div>
         </div>
       </footer>

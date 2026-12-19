@@ -96,6 +96,9 @@ export default function TermsPage() {
             <Link href="/refund" className="hover:text-slate-300 transition-colors">
               Refund Policy
             </Link>
+            <Link href="/about" className="hover:text-slate-300 transition-colors">
+              About
+            </Link>
           </div>
         </div>
       </footer>

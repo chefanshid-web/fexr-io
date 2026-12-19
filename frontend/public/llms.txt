@@ -1,0 +1,47 @@
+# FLEXIR.AI
+
+> UAE & GCC AI Career Co-Pilot built by a UAE-based solo builder. Website: https://flexir-ai.pages.dev
+
+FLEXIR.AI helps job seekers across the UAE and GCC tailor applications, prepare for interviews, and reach hiring managers with full candidate control and zero hidden fees.
+
+## Core Features
+
+- **Candidate-Controlled White-Label Exports:** Generate text-only ATS-friendly CVs and optional photo-header Cover Letters ready to send under your own name with no FLEXIR.AI watermarks or forced branding.
+- **Hiring Manager Discovery & Gmail Compose Handoff:** Identify relevant hiring contacts and open a pre-filled draft directly in your own Gmail compose window so you review and send every message yourself.
+- **Voice Mock Interview Room:** Practice role-specific interviews with real-time voice interaction tailored to UAE and GCC hiring expectations.
+- **UAE Gratuity & Salary Tools:** Calculate end-of-service gratuity and evaluate salary packages aligned with UAE labor market standards.
+
+## Pricing (AED)
+
+- **0 AED — First Application Pack:** Free initial application pack to test the workflow before paying.
+- **10 AED — Single Unlock:** One complete application pack unlock, including 1 free revision within 30 days.
+- **20 AED — Bundle + Line Manager Add-On:** Expanded application pack with hiring manager discovery included.
+- **25 AED / 50 AED — Wallet Top-Ups:** Flexible prepaid credit balances for pay-as-you-go usage.
+- **99 AED / Month — Pro Unlimited:** Unlimited monthly access for active job seekers.
+- **Refund Policy:** Backed by a 7-day refund guarantee. See the full policy at https://flexir-ai.pages.dev/refund.
+
+## Privacy & Data Handling
+
+- **Regulatory Compliance:** Governed by the UAE Personal Data Protection Law (PDPL), Federal Decree-Law No. 45 of 2021.
+- **No CV Resale:** Candidate CVs, personal data, and contact details are never sold, rented, or brokered to third parties or recruiters.
+- **Uploaded Resume Not Retained:** Uploaded resume files are processed for the requested task and are not permanently retained.
+- **Candidate-Controlled Outreach:** Gmail handoff opens drafts inside the user's own email client; FLEXIR.AI does not send emails on a candidate's behalf without explicit action.
+- **Account Deletion:** Users can request deletion of their account and associated data at any time.
+
+## Authentication & Payment Security
+
+- **Authentication:** Google OAuth and email authentication secured over HTTPS/TLS with signed JWT sessions.
+- **Payment Processing:** Zero raw card storage on FLEXIR.AI servers. Payments are processed via Dodo Payments (Merchant of Record), Paddle, Stripe, and Tap Payments.
+
+## Contact
+
+- **Email:** chefanshid@gmail.com
+
+## Canonical Links
+
+- [Home](https://flexir-ai.pages.dev/)
+- [Match](https://flexir-ai.pages.dev/match)
+- [About](https://flexir-ai.pages.dev/about)
+- [Privacy Policy](https://flexir-ai.pages.dev/privacy)
+- [Terms of Service](https://flexir-ai.pages.dev/terms)
+- [Refund Policy](https://flexir-ai.pages.dev/refund)

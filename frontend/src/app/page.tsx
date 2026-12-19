@@ -59,6 +59,10 @@ export default function HomePage() {
         <Link href="/refund" className="hover:text-slate-300 transition-colors">
           Refund Policy
         </Link>
+        <span>•</span>
+        <Link href="/about" className="hover:text-slate-300 transition-colors">
+          About
+        </Link>
       </footer>
     </div>
   );
