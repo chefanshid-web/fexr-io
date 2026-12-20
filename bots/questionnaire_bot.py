@@ -1025,8 +1025,46 @@ class QuestionnaireBot:
 
         profile.target_company_type = answers.get("target_company_type", profile.target_company_type)
         profile.target_industry = answers.get("target_industry", profile.target_industry)
-        if "photo_data" in answers and answers["photo_data"]:
-            profile.photo_data = answers["photo_data"]
+
+        from schemas import CandidateProfile as VerifiedCandidateProfile
+        from services.candidate_verification import (
+            candidate_profile_to_work_history,
+            resolve_photo_binding,
+        )
+
+        requested_photo_mode = answers.get("photo_mode")
+        if requested_photo_mode not in ("original", "uploaded", "none"):
+            requested_photo_mode = None
+        incoming_photo = answers.get("photo_data")
+        vp_raw = answers.get("verified_profile")
+        verified_model: Optional[VerifiedCandidateProfile] = None
+        if isinstance(vp_raw, dict):
+            try:
+                verified_model = VerifiedCandidateProfile.model_validate(vp_raw)
+                if requested_photo_mode is None:
+                    requested_photo_mode = verified_model.photo_mode
+                if not incoming_photo and verified_model.photo_url:
+                    incoming_photo = verified_model.photo_url
+            except Exception:
+                verified_model = None
+
+        resolved_photo_mode, resolved_photo_url, _ = resolve_photo_binding(
+            profile=profile,
+            uploaded_photo=incoming_photo if requested_photo_mode != "original" else None,
+            requested_mode=requested_photo_mode,
+        )
+        if resolved_photo_mode == "none":
+            profile.photo_data = None
+        elif resolved_photo_url:
+            profile.photo_data = resolved_photo_url
+
+        answers_copy = dict(answers)
+        answers_copy["photo_mode"] = resolved_photo_mode
+        if resolved_photo_mode == "none":
+            answers_copy.pop("photo_data", None)
+        elif resolved_photo_url:
+            answers_copy["photo_data"] = resolved_photo_url
+
         if "transferable_skills" in answers and isinstance(answers["transferable_skills"], list):
             profile.transferable_skills = answers["transferable_skills"]
 
@@ -1036,7 +1074,18 @@ class QuestionnaireBot:
         elif answers.get("target_country"):
             profile.target_countries = [answers.get("target_country")]
 
-        profile.raw_intake_answers = answers
+        if verified_model is not None:
+            verified_model.photo_mode = resolved_photo_mode
+            verified_model.photo_url = resolved_photo_url
+            answers_copy["verified_profile"] = verified_model.model_dump()
+            if verified_model.summary and not profile.headline:
+                profile.headline = verified_model.summary[:255]
+            elif verified_model.headline_role and not profile.headline:
+                profile.headline = verified_model.headline_role[:255]
+            if verified_model.experience:
+                profile.work_history = candidate_profile_to_work_history(verified_model)
+
+        profile.raw_intake_answers = answers_copy
 
         # Normalize skills into list
         skills_raw = answers.get("skills", "")

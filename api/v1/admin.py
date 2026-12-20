@@ -19,6 +19,7 @@ from api.deps import get_current_admin_user, get_super_admin_user, guarantee_sup
 from bots.hunter_bot import search_jobs, search_jobs_for_user
 from bots.network_bot import find_line_manager
 from bots.questionnaire_bot import QuestionnaireBot
+from services.candidate_verification import build_candidate_profile_from_structured_cv
 from database import get_db
 from enums import PlanType
 from models import ActivityEvent, CreditLedger, JobApplication, SupportTicket, User, UserReview
@@ -522,6 +523,12 @@ async def admin_proxy_parse_cv(
         or ""
     )
 
+    verified_result = build_candidate_profile_from_structured_cv(
+        parsed if isinstance(parsed, dict) else {},
+        profile=None,
+        user=None,
+    )
+
     return AdminProxyParseResponse(
         full_name=full_name,
         email=parsed.get("email") or None,
@@ -532,6 +539,8 @@ async def admin_proxy_parse_cv(
         raw_cv_text=raw_text or parsed.get("experience") or "",
         skills=list(parsed.get("skills") or []),
         experience_summary=parsed.get("experience") or "",
+        verified_profile=verified_result.profile,
+        warnings=verified_result.warnings,
     )
 
 

@@ -3,9 +3,10 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { api, ProfileIntakePayload } from "@/lib/api";
+import { api, CandidateProfile, PhotoMode, ProfileIntakePayload } from "@/lib/api";
 import Logo from "@/components/Logo";
 import JourneyStepper from "@/components/JourneyStepper";
+import VerifyExtractedDetailsPanel from "@/components/VerifyExtractedDetailsPanel";
 
 /** Only same-origin, absolute paths are allowed as a post-onboarding destination. */
 function safeNextPath(value: string | null): string | null {
@@ -81,6 +82,40 @@ export default function OnboardingPage() {
   });
 
   const [academicProjects, setAcademicProjects] = useState("");
+  const [verifiedProfile, setVerifiedProfile] = useState<CandidateProfile | null>(null);
+  const [verifyWarnings, setVerifyWarnings] = useState<string[]>([]);
+  const [originalPhotoUrl, setOriginalPhotoUrl] = useState<string | null>(null);
+
+  const formatVerifiedExperienceText = (vp: CandidateProfile): string => {
+    return vp.experience
+      .map((item) => {
+        const range = [item.start_date, item.end_date].filter(Boolean).join(" – ");
+        const extra = item.additional_date_ranges?.length
+          ? ` (${[range, ...item.additional_date_ranges].filter(Boolean).join("; ")})`
+          : range
+            ? ` (${range})`
+            : "";
+        const employerPart = item.outlet_or_department
+          ? `${item.employer} (${item.outlet_or_department})`
+          : item.employer;
+        const header = `${item.job_title} at ${employerPart}${extra}`;
+        const bullets = item.bullets?.length ? `\n${item.bullets.map((b) => `- ${b}`).join("\n")}` : "";
+        return `${header}${bullets}`;
+      })
+      .join("\n\n");
+  };
+
+  const handleVerifiedProfileChange = (nextVp: CandidateProfile) => {
+    setVerifiedProfile(nextVp);
+    setForm((prev) => ({
+      ...prev,
+      photo_mode: nextVp.photo_mode,
+      photo_data: nextVp.photo_mode === "none" ? undefined : (nextVp.photo_url || undefined),
+      experience_raw: nextVp.experience.length
+        ? formatVerifiedExperienceText(nextVp)
+        : prev.experience_raw,
+    }));
+  };
 
   const expRef = useRef<HTMLTextAreaElement>(null);
   const eduRef = useRef<HTMLTextAreaElement>(null);
@@ -165,8 +200,15 @@ export default function OnboardingPage() {
                 .filter(Boolean)
                 .join("\n") || prev.education_raw
             : prev.education_raw,
-          photo_data: existing.photo_data || prev.photo_data,
+          photo_mode: existing.photo_mode || (existing.photo_data ? "original" : "none"),
+          photo_data: existing.photo_mode === "none" ? undefined : (existing.photo_data || prev.photo_data),
         }));
+        if (existing.photo_data) {
+          setOriginalPhotoUrl(existing.photo_data);
+        }
+        if (existing.verified_profile) {
+          setVerifiedProfile(existing.verified_profile);
+        }
         setStep(2);
       }
     }).catch(() => {
@@ -191,7 +233,15 @@ export default function OnboardingPage() {
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === "string") {
-        updateField("photo_data", reader.result);
+        const resultStr = reader.result;
+        setForm((prev) => ({
+          ...prev,
+          photo_mode: "uploaded",
+          photo_data: resultStr,
+        }));
+        setVerifiedProfile((prev) =>
+          prev ? { ...prev, photo_mode: "uploaded", photo_url: resultStr } : prev
+        );
         setError("");
       }
     };
@@ -236,10 +286,35 @@ export default function OnboardingPage() {
     setFieldErrors({});
 
     try {
-      const parsed = await api.parseCv(file);
+      const currentMode: PhotoMode =
+        form.photo_mode || (form.photo_data ? "original" : "none");
+      const [parsed, verified] = await Promise.all([
+        api.parseCv(file),
+        api
+          .parseCvVerified(file, {
+            photoData: currentMode === "none" ? null : form.photo_data || null,
+            photoMode: currentMode,
+          })
+          .catch(() => null),
+      ]);
+
+      if (verified?.profile) {
+        setVerifiedProfile(verified.profile);
+        setVerifyWarnings(verified.warnings || []);
+        if (verified.profile.photo_mode === "original" && verified.profile.photo_url) {
+          setOriginalPhotoUrl(verified.profile.photo_url);
+        }
+      } else {
+        setVerifiedProfile(null);
+        setVerifyWarnings([]);
+      }
 
       // Prepopulate form based on extracted CV data
-      const inferredRole = (parsed as any).target_job_title || (parsed as any).experience_json?.[0]?.title || "";
+      const inferredRole =
+        verified?.profile?.headline_role ||
+        (parsed as any).target_job_title ||
+        (parsed as any).experience_json?.[0]?.title ||
+        "";
       const textToScan = `${parsed.experience || ""} ${Array.isArray(parsed.skills) ? parsed.skills.join(" ") : ""}`.toLowerCase();
       const extractedLinkedIn = normalizeLinkedInUrl(parsed.linkedin_url);
 
@@ -284,8 +359,16 @@ export default function OnboardingPage() {
           target_job_title: detectedRole,
           target_industry: detectedIndustry,
           skills_raw: Array.isArray(parsed.skills) ? parsed.skills.join(", ") : parsed.skills || prev.skills_raw,
-          experience_raw: parsed.experience || prev.experience_raw,
+          experience_raw:
+            verified?.profile?.experience?.length
+              ? formatVerifiedExperienceText(verified.profile)
+              : parsed.experience || prev.experience_raw,
           education_raw: parsed.education || prev.education_raw,
+          photo_mode: verified?.profile?.photo_mode || prev.photo_mode || "none",
+          photo_data:
+            verified?.profile?.photo_mode === "none"
+              ? undefined
+              : verified?.profile?.photo_url || prev.photo_data,
         };
       });
 
@@ -371,6 +454,15 @@ export default function OnboardingPage() {
     setSubmitting(true);
 
     try {
+      const resolvedPhotoMode: PhotoMode =
+        verifiedProfile?.photo_mode ||
+        form.photo_mode ||
+        (form.photo_data ? "uploaded" : "none");
+      const resolvedPhotoData =
+        resolvedPhotoMode === "none"
+          ? undefined
+          : verifiedProfile?.photo_url || form.photo_data || undefined;
+
       const payloadToSend: ProfileIntakePayload = {
         ...form,
         first_name: form.first_name.trim(),
@@ -379,6 +471,23 @@ export default function OnboardingPage() {
         target_industry: form.target_industry?.trim(),
         linkedin_url: normalizedLinkedIn || undefined,
         portfolio_url: undefined,
+        photo_mode: resolvedPhotoMode,
+        photo_data: resolvedPhotoData,
+        verified_profile: verifiedProfile
+          ? {
+              ...verifiedProfile,
+              full_name: `${form.first_name.trim()} ${form.last_name.trim()}`.trim() || verifiedProfile.full_name,
+              headline_role: form.target_job_title?.trim() || verifiedProfile.headline_role,
+              phone: form.phone?.trim() || verifiedProfile.phone,
+              location: form.current_location?.trim() || verifiedProfile.location,
+              skills: form.skills_raw
+                .split(",")
+                .map((s) => s.trim())
+                .filter(Boolean),
+              photo_mode: resolvedPhotoMode,
+              photo_url: resolvedPhotoData || null,
+            }
+          : undefined,
         experience_raw: form.is_fresher
           ? `Academic Projects: ${academicProjects}\n${form.experience_raw}`
           : form.experience_raw,
@@ -521,6 +630,17 @@ export default function OnboardingPage() {
             onSubmit={handleSubmit}
             className="bg-white rounded-3xl p-8 shadow-xl border border-gray-100 space-y-6 animate-in slide-in-from-right-8 duration-300"
           >
+            {/* Verify Extracted Details Stage (when CV parsed) */}
+            {verifiedProfile && (
+              <VerifyExtractedDetailsPanel
+                profile={verifiedProfile}
+                warnings={verifyWarnings}
+                originalPhotoUrl={originalPhotoUrl}
+                allowOriginalPhoto={Boolean(originalPhotoUrl)}
+                onChange={handleVerifiedProfileChange}
+              />
+            )}
+
             {/* Target Career Pivot (Highlighted) */}
             <div className="bg-gradient-to-r from-blue-50 to-indigo-50 border border-blue-200 rounded-2xl p-5 space-y-3 shadow-2xs">
               <div className="flex items-center gap-2">

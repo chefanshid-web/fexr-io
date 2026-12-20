@@ -43,6 +43,13 @@ from config import settings
 from enums import ApplicationStatus
 from models import CompanyBriefCache, JobApplication, PreparedAsset, Profile, User
 from schemas import StructuredCVDocument
+from services.candidate_verification import (
+    build_candidate_profile_from_profile,
+    build_candidate_profile_from_structured_cv,
+    candidate_profile_to_work_history,
+    detect_cv_cover_letter_conflicts,
+    reconcile_cover_letter_dates,
+)
 from services.cv_normalizer import (
     clean_bullets,
     is_internal_platform_email,
@@ -202,6 +209,7 @@ class PrepBot:
     def __init__(self, db: Session):
         self.db = db
         self.last_brief_cached: bool = False
+        self.last_verification_warnings: list[str] = []
 
     @staticmethod
     def _normalize_company_key(company: str, country_code: str = "AE") -> tuple[str, str]:
@@ -363,6 +371,44 @@ class PrepBot:
         brief_clean = self._clean_latex_formatting(results.get("brief", ""))
         structured_cv_clean = normalize_structured_cv(structured_cv_raw) if isinstance(structured_cv_raw, dict) and structured_cv_raw else None
 
+        # Mandatory SSOT verification & Cover Letter date conflict reconciliation
+        self.last_verification_warnings = []
+        try:
+            verified_profile = build_candidate_profile_from_profile(profile, user=user)
+            if structured_cv_clean and not verified_profile.experience:
+                verified_profile = build_candidate_profile_from_structured_cv(
+                    structured_cv_clean, profile=profile, user=user
+                ).profile
+            if verified_profile.experience and cl_clean:
+                reconciled_cl, detected_conflicts, remaining_conflicts = reconcile_cover_letter_dates(
+                    cl_clean, verified_profile
+                )
+                if detected_conflicts:
+                    cl_clean = reconciled_cl
+                    for conflict in detected_conflicts:
+                        logger.warning(
+                            "CV/cover-letter date conflict reconciled for application %s: %s",
+                            application.id,
+                            conflict,
+                        )
+                    reconciled_count = len(detected_conflicts) - len(remaining_conflicts)
+                    if reconciled_count > 0:
+                        self.last_verification_warnings.append(
+                            f"Reconciled {reconciled_count} Cover Letter date mismatch(es) against verified CV profile."
+                        )
+                    for rem in remaining_conflicts:
+                        self.last_verification_warnings.append(rem)
+            if self.last_verification_warnings:
+                lm_meta = dict(application.line_manager_info) if isinstance(application.line_manager_info, dict) else {}
+                lm_meta["verification_warnings"] = list(self.last_verification_warnings)
+                application.line_manager_info = lm_meta
+        except Exception as verify_exc:
+            logger.warning(
+                "Candidate verification guardrail skipped for application %s: %s",
+                application.id,
+                verify_exc,
+            )
+
         if not cached_brief and brief_clean:
             try:
                 self._save_company_brief_cache(job.company_name, country_code, brief_clean)
@@ -474,14 +520,19 @@ class PrepBot:
         cv_header_meta: Optional[dict[str, str]] = None,
         user_email: Optional[str] = None,
     ) -> dict[str, Any]:
-        """Builds a normalized StructuredCVDocument dict strictly from real candidate profile fields."""
+        """Builds a normalized StructuredCVDocument dict strictly from verified CandidateProfile SSOT."""
         raw_intake = getattr(profile, "raw_intake_answers", None)
         if not isinstance(raw_intake, dict):
             raw_intake = {}
 
+        verified_profile = build_candidate_profile_from_profile(profile)
+        verified_work = candidate_profile_to_work_history(verified_profile)
+
         first_raw = (getattr(profile, "first_name", None) or "").strip()
         last_raw = (getattr(profile, "last_name", None) or "").strip()
         full_clean = self._clean_candidate_name(profile)
+        if full_clean == "Candidate" and verified_profile.full_name and verified_profile.full_name != "Candidate":
+            full_clean = verified_profile.full_name
         if full_clean == "Candidate":
             first_clean, last_clean = "Candidate", ""
         else:
@@ -492,14 +543,14 @@ class PrepBot:
         resolved_email = (
             user_email
             if user_email is not None
-            else (getattr(getattr(profile, "user", None), "email", "") or "")
+            else (verified_profile.email or getattr(getattr(profile, "user", None), "email", "") or "")
         ).strip()
         if is_internal_platform_email(resolved_email):
             resolved_email = ""
         resolved_email = resolved_email or None
 
         target_country = str(getattr(profile, "target_country", None) or "AE").strip().upper() or "AE"
-        raw_loc = str(getattr(profile, "current_location", None) or "").strip()
+        raw_loc = str(verified_profile.location or getattr(profile, "current_location", None) or "").strip()
         city_in = str(raw_intake.get("city") or "").strip()
         country_in = str(raw_intake.get("country") or "").strip()
         city, country, formatted_loc = resolve_candidate_location(
@@ -509,23 +560,24 @@ class PrepBot:
             target_country=target_country,
         )
 
-        target_role_raw = getattr(profile, "target_job_title", None) or role or ""
+        target_role_raw = getattr(profile, "target_job_title", None) or verified_profile.headline_role or role or ""
         clean_target_role = normalize_resume_text(
             strip_placeholders(strip_white_label_artifacts(str(target_role_raw)))
         ).strip()
         if is_placeholder_text(clean_target_role):
             clean_target_role = normalize_resume_text(strip_placeholders(strip_white_label_artifacts(str(role or "")))).strip()
 
-        explicit_skills = list(getattr(profile, "skills", None) or [])
+        explicit_skills = list(verified_profile.skills or getattr(profile, "skills", None) or [])
         transferable = list(getattr(profile, "transferable_skills", None) or [])
         keywords = list(jd_keywords or matched_skills or [])
         combined_skills = list(dict.fromkeys(explicit_skills + keywords + transferable))
 
-        raw_work = getattr(profile, "work_history", None) or getattr(profile, "experience", None) or []
+        raw_work = verified_work or getattr(profile, "work_history", None) or getattr(profile, "experience", None) or []
         raw_edu = getattr(profile, "education_history", None) or getattr(profile, "education", None) or []
 
         raw_summary = (
-            getattr(profile, "summary", None)
+            verified_profile.summary
+            or getattr(profile, "summary", None)
             or raw_intake.get("summary")
             or getattr(profile, "headline", None)
             or ""
@@ -1007,6 +1059,11 @@ class PrepBot:
         if not isinstance(raw_intake, dict):
             raw_intake = {}
 
+        verified_profile = build_candidate_profile_from_profile(profile)
+        verified_work = candidate_profile_to_work_history(verified_profile)
+        if candidate_name == "Candidate" and verified_profile.full_name and verified_profile.full_name != "Candidate":
+            candidate_name = verified_profile.full_name
+
         posting_role = normalize_resume_text(
             strip_placeholders(strip_white_label_artifacts(str(role or getattr(profile, "target_job_title", None) or "Target Role")))
         ).strip() or "Target Role"
@@ -1017,17 +1074,17 @@ class PrepBot:
 
         target_country = str(getattr(profile, "target_country", None) or "AE").strip().upper() or "AE"
         _, _, candidate_location = resolve_candidate_location(
-            raw_location=str(getattr(profile, "current_location", None) or ""),
+            raw_location=str(verified_profile.location or getattr(profile, "current_location", None) or ""),
             city=str(raw_intake.get("city") or ""),
             country=str(raw_intake.get("country") or ""),
             target_country=target_country,
         )
 
-        raw_work = getattr(profile, "work_history", None) or getattr(profile, "experience", None) or []
+        raw_work = verified_work or getattr(profile, "work_history", None) or getattr(profile, "experience", None) or []
         norm_profile = normalize_structured_cv({
-            "skills": list(getattr(profile, "skills", None) or []),
+            "skills": list(verified_profile.skills or getattr(profile, "skills", None) or []),
             "work_history": self._coerce_raw_entries(raw_work, "work"),
-            "summary": getattr(profile, "headline", None) or raw_intake.get("summary") or "",
+            "summary": verified_profile.summary or getattr(profile, "headline", None) or raw_intake.get("summary") or "",
             "target_country": target_country,
         })
         clean_work = norm_profile.get("work_history") or []

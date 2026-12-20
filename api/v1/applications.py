@@ -38,6 +38,10 @@ from bots.prep_bot import PrepBot
 from bots.questionnaire_bot import QuestionnaireBot
 from bots.network_bot import NetworkBot, draft_manager_intro, find_line_manager
 from config import settings
+from services.candidate_verification import (
+    candidate_profile_to_work_history,
+    resolve_effective_photo_data,
+)
 from services.cv_normalizer import (
     format_white_label_filename,
     is_placeholder_text,
@@ -135,7 +139,8 @@ def _resolve_asset_candidate_context(
     if is_proxy:
         raw_name = (proxy_meta.get("full_name") or "").strip()
         candidate_name = _clean_person_name(raw_name, fallback="Candidate")
-        photo_data = proxy_meta.get("photo_data")
+        photo_mode = proxy_meta.get("photo_mode")
+        photo_data = resolve_effective_photo_data(photo_mode, proxy_meta.get("photo_data"))
         candidate_location = str(proxy_meta.get("location") or "").strip()
         candidate_phone = str(proxy_meta.get("phone") or "").strip()
         candidate_email = str(proxy_meta.get("email") or proxy_meta.get("delivery_email") or "").strip()
@@ -149,7 +154,8 @@ def _resolve_asset_candidate_context(
         owner_email = (getattr(owner_user, "email", "") or "").strip()
         email_fallback = _clean_person_name(owner_email.split("@")[0] if owner_email else "", fallback="Candidate")
         candidate_name = _clean_person_name(raw_name, fallback=email_fallback)
-        photo_data = profile.photo_data if profile else None
+        photo_mode = getattr(profile, "photo_mode", None) if profile else None
+        photo_data = resolve_effective_photo_data(photo_mode, profile.photo_data if profile else None)
         raw_loc = str(getattr(profile, "current_location", "") or "").strip() if profile else ""
         _, _, candidate_location = resolve_candidate_location(
             raw_location=raw_loc,
@@ -717,7 +723,25 @@ def generate_discovery_application(
         # Build non-destructive in-memory proxy Profile so Admin's own Profile row is NEVER modified
         from bots.hunter_bot import _detect_job_domain
 
-        clean_name = _clean_person_name(override.full_name, fallback="Candidate")
+        verified_override = getattr(override, "verified_profile", None)
+        override_photo_mode = getattr(override, "photo_mode", None) or (
+            verified_override.photo_mode if verified_override is not None else "none"
+        )
+        if override_photo_mode == "none" and override.photo_data:
+            # Backward compatibility if legacy callers send photo_data without photo_mode
+            if "photo_mode" not in getattr(override, "model_fields_set", set()):
+                override_photo_mode = "uploaded"
+        override_photo_data = resolve_effective_photo_data(
+            override_photo_mode,
+            override.photo_data or (verified_override.photo_url if verified_override is not None else None),
+        )
+        if override_photo_data is None:
+            override_photo_mode = "none"
+
+        clean_name = _clean_person_name(
+            (verified_override.full_name if verified_override and verified_override.full_name else override.full_name),
+            fallback="Candidate",
+        )
         parts = clean_name.split()
         first_name = parts[0]
         last_name = " ".join(parts[1:]) if len(parts) > 1 else ""
@@ -728,12 +752,20 @@ def generate_discovery_application(
         parsed_cv = qb._heuristic_parse_cv(raw_cv_text) if raw_cv_text else {}
 
         parsed_summary = normalize_resume_text(
-            strip_placeholders(strip_white_label_artifacts(str(parsed_cv.get("summary") or "")))
+            strip_placeholders(
+                strip_white_label_artifacts(
+                    str((verified_override.summary if verified_override and verified_override.summary else parsed_cv.get("summary")) or "")
+                )
+            )
         ).strip()
         if is_placeholder_text(parsed_summary):
             parsed_summary = ""
 
-        override_work = getattr(override, "work_history", None)
+        override_work = (
+            candidate_profile_to_work_history(verified_override)
+            if verified_override is not None and verified_override.experience
+            else getattr(override, "work_history", None)
+        )
         if isinstance(override_work, list) and override_work:
             proxy_work_history = normalize_structured_cv({"work_history": override_work, "summary": parsed_summary}).get("work_history", [])
         else:
@@ -780,10 +812,11 @@ def generate_discovery_application(
             proxy_education = list(parsed_cv.get("education_items") or [])
 
         explicit_loc_set = "location" in getattr(override, "model_fields_set", set())
+        verified_loc = (verified_override.location if verified_override is not None else "") or ""
         raw_loc_input = (
             str(override.location or "").strip()
             if explicit_loc_set and str(override.location or "").strip()
-            else str(parsed_cv.get("current_location") or "").strip()
+            else str(verified_loc or parsed_cv.get("current_location") or "").strip()
         )
         city_val, country_val, resolved_loc = resolve_candidate_location(
             raw_location=raw_loc_input,
@@ -794,7 +827,12 @@ def generate_discovery_application(
 
         proxy_skills: list[str] = []
         seen_skills: set[str] = set()
-        for sk in list(override.skills or []) + list(parsed_cv.get("skills") or []):
+        seed_skills = (
+            list(verified_override.skills or [])
+            if verified_override is not None and verified_override.skills
+            else list(override.skills or [])
+        )
+        for sk in seed_skills + list(parsed_cv.get("skills") or []):
             s_clean = normalize_resume_text(strip_placeholders(strip_white_label_artifacts(str(sk or "")))).strip()
             if s_clean and not is_placeholder_text(s_clean) and s_clean.lower() not in seen_skills:
                 seen_skills.add(s_clean.lower())
@@ -856,8 +894,11 @@ def generate_discovery_application(
                 "languages": proxy_languages,
                 "certifications": proxy_certs,
                 "references": proxy_refs,
+                "photo_mode": override_photo_mode,
+                "verified_profile": verified_override.model_dump() if verified_override is not None else None,
             },
-            photo_data=override.photo_data,
+            photo_mode=override_photo_mode,
+            photo_data=override_photo_data,
         )
     else:
         # Ensure a Profile exists (auto-provision baseline if Admin/user skipped onboarding)
@@ -1041,7 +1082,8 @@ def generate_discovery_application(
             "full_name": candidate_display_name,
             "email": override.email,
             "delivery_email": effective_delivery_email,
-            "photo_data": override.photo_data,
+            "photo_mode": getattr(profile, "photo_mode", "none"),
+            "photo_data": getattr(profile, "photo_data", None),
             "location": getattr(profile, "current_location", None) or "",
             "city": getattr(profile, "city", None) or "",
             "country": getattr(profile, "country", None) or "",
@@ -1094,7 +1136,7 @@ def generate_discovery_application(
             application,
             recipient_email=effective_delivery_email,
             candidate_name_override=candidate_display_name if override is not None else None,
-            photo_data_override=override.photo_data if override is not None else None,
+            photo_data_override=getattr(profile, "photo_data", None) if override is not None else None,
         )
     except Exception as exc:
         record_bot_failure(
@@ -1179,6 +1221,7 @@ def generate_discovery_application(
         assets=assets_payload,
         revision_count=int(getattr(application, "revision_count", 0) or 0),
         revisions_remaining=max(0, 1 - int(getattr(application, "revision_count", 0) or 0)),
+        verification_warnings=list(getattr(prep_bot, "last_verification_warnings", None) or []),
         unlocked_at=application.unlocked_at,
         visa_feasibility_note=visa_feas,
         company_brief_cached=bool(getattr(prep_bot, "last_brief_cached", False)),
@@ -2003,8 +2046,8 @@ def download_asset_pdf_endpoint(
     owner_user = application.user or db.query(User).filter(User.id == application.user_id).first()
     profile = db.query(Profile).filter(Profile.user_id == application.user_id).first()
     (
-        _is_proxy,
-        _proxy_meta,
+        is_proxy,
+        proxy_meta,
         candidate_name,
         proxy_photo,
         candidate_location,
@@ -2012,6 +2055,7 @@ def download_asset_pdf_endpoint(
         candidate_email,
         candidate_linkedin,
     ) = _resolve_asset_candidate_context(application, profile, owner_user)
+    effective_photo_mode = proxy_meta.get("photo_mode") if is_proxy else (getattr(profile, "photo_mode", None) if profile else None)
     ats_score = target_asset.ats_score or 92
 
     pdf_bytes = _call_with_supported_kwargs(
@@ -2023,6 +2067,7 @@ def download_asset_pdf_endpoint(
         candidate_name=candidate_name,
         ats_score=ats_score,
         photo_data=proxy_photo,
+        photo_mode=effective_photo_mode,
         cv_data=target_asset.content_json,
         candidate_location=candidate_location,
         candidate_phone=candidate_phone,
@@ -2108,8 +2153,8 @@ def download_asset_docx_endpoint(
     owner_user = application.user or db.query(User).filter(User.id == application.user_id).first()
     profile = db.query(Profile).filter(Profile.user_id == application.user_id).first()
     (
-        _is_proxy,
-        _proxy_meta,
+        is_proxy,
+        proxy_meta,
         candidate_name,
         proxy_photo,
         candidate_location,
@@ -2117,6 +2162,7 @@ def download_asset_docx_endpoint(
         candidate_email,
         _candidate_linkedin,
     ) = _resolve_asset_candidate_context(application, profile, owner_user)
+    effective_photo_mode = proxy_meta.get("photo_mode") if is_proxy else (getattr(profile, "photo_mode", None) if profile else None)
 
     if asset_type_clean == "cv":
         docx_bytes = _call_with_supported_kwargs(
@@ -2135,6 +2181,7 @@ def download_asset_docx_endpoint(
             target_role=job_title,
             target_company=company_name,
             photo_data=proxy_photo,
+            photo_mode=effective_photo_mode,
             candidate_location=candidate_location,
             candidate_phone=candidate_phone,
             candidate_email=candidate_email,

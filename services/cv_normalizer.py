@@ -619,6 +619,12 @@ def normalize_date_token(raw: Any) -> str:
         mon_idx = int(m_num.group(1))
         mons = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
         return f"{mons[mon_idx - 1]} {m_num.group(2)}"
+    # Handle ISO YYYY-MM, YYYY/MM, or YYYY-MM-DD
+    m_iso = re.match(r"^((?:19|20)\d{2})[/\-](0?[1-9]|1[0-2])(?:[/\-]\d{1,2})?$", s)
+    if m_iso:
+        mon_idx = int(m_iso.group(2))
+        mons = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+        return f"{mons[mon_idx - 1]} {m_iso.group(1)}"
     return s
 
 

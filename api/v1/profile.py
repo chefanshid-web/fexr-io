@@ -25,6 +25,7 @@ from bots.questionnaire_bot import QuestionnaireBot
 from database import get_db
 from models import Profile, User
 from schemas import (
+    CandidateProfile,
     DefaultCVDocumentResponse,
     DefaultCVEducationItem,
     DefaultCVExperienceItem,
@@ -32,6 +33,11 @@ from schemas import (
     ProfileResponse,
     ProfileUpdate,
     PublicProfileCardResponse,
+)
+from services.candidate_verification import (
+    candidate_profile_to_work_history,
+    resolve_effective_photo_data,
+    resolve_photo_binding,
 )
 from services.pdf_service import generate_asset_pdf
 from services.activity_service import record_activity_event
@@ -529,7 +535,8 @@ def _build_default_cv(profile: Profile, current_user: User) -> DefaultCVDocument
         skills=clean_skills,
         experience=experience_items,
         education=education_items,
-        photo_data=profile.photo_data,
+        photo_mode=profile.photo_mode if profile.photo_mode in ("original", "uploaded", "none") else "none",
+        photo_data=resolve_effective_photo_data(profile.photo_mode, profile.photo_data),
         completion_percentage=profile.completion_percentage or 0,
         has_content=bool(experience_items or education_items or clean_skills or summary_text),
         cv_download_unlocked=bool(profile.cv_download_unlocked),
@@ -954,9 +961,59 @@ def update_my_profile(
         )
     
     update_data = payload.model_dump(exclude_unset=True)
-    
-    if "photo_data" in update_data:
-        profile.photo_data = update_data["photo_data"] or None
+
+    raw_answers = dict(profile.raw_intake_answers or {})
+    raw_answers_dirty = False
+
+    if "photo_mode" in update_data or "photo_data" in update_data:
+        req_mode = update_data.get("photo_mode")
+        if req_mode not in ("original", "uploaded", "none"):
+            req_mode = None
+        incoming_photo = update_data.get("photo_data")
+        if req_mode == "none":
+            profile.photo_data = None
+            raw_answers["photo_mode"] = "none"
+            raw_answers.pop("photo_data", None)
+            raw_answers_dirty = True
+        else:
+            mode_out, url_out, _ = resolve_photo_binding(
+                profile=profile,
+                uploaded_photo=incoming_photo if req_mode != "original" else None,
+                requested_mode=req_mode,
+            )
+            profile.photo_data = url_out
+            raw_answers["photo_mode"] = mode_out
+            if url_out:
+                raw_answers["photo_data"] = url_out
+            else:
+                raw_answers.pop("photo_data", None)
+            raw_answers_dirty = True
+
+    if "verified_profile" in update_data and update_data["verified_profile"] is not None:
+        try:
+            vp_model = CandidateProfile.model_validate(update_data["verified_profile"])
+            mode_out, url_out, _ = resolve_photo_binding(
+                profile=profile,
+                uploaded_photo=vp_model.photo_url if vp_model.photo_mode == "uploaded" else None,
+                requested_mode=vp_model.photo_mode,
+            )
+            vp_model.photo_mode = mode_out
+            vp_model.photo_url = url_out
+            profile.photo_data = url_out
+            raw_answers["photo_mode"] = mode_out
+            raw_answers["verified_profile"] = vp_model.model_dump()
+            raw_answers_dirty = True
+            if vp_model.experience and "work_history" not in update_data:
+                profile.work_history = candidate_profile_to_work_history(vp_model)
+                flag_modified(profile, "work_history")
+            if vp_model.skills and "skills" not in update_data:
+                profile.skills = _clean_str_list(vp_model.skills)
+        except Exception:
+            pass
+
+    if raw_answers_dirty:
+        profile.raw_intake_answers = raw_answers
+        flag_modified(profile, "raw_intake_answers")
     
     if "headline" in update_data:
         raw_hl = update_data["headline"]

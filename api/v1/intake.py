@@ -8,8 +8,9 @@ Endpoints for Bot 2 (QuestionnaireBot):
 """
 
 import logging
+import uuid
 from typing import Optional
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -18,7 +19,8 @@ from api.deps import get_current_user
 from bots.questionnaire_bot import QuestionnaireBot
 from database import get_db
 from models import Profile, User
-from schemas import CVParseResponse, ProfileIntake, ProfileResponse, QuestionItem
+from schemas import CVParseResponse, ParseCVResponse, ProfileIntake, ProfileResponse, QuestionItem
+from services.candidate_verification import build_candidate_profile_from_structured_cv
 from services.system_monitor import record_bot_failure
 from services.cv_normalizer import (
     normalize_resume_text,
@@ -115,6 +117,53 @@ async def parse_cv(
     )
 
 
+@router.post("/parse-cv/verified", response_model=ParseCVResponse)
+async def parse_cv_verified(
+    file: UploadFile = File(...),
+    photo_data: Optional[str] = Form(None),
+    photo_mode: Optional[str] = Form(None),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> ParseCVResponse:
+    """
+    Verify stage: parses an uploaded CV into the single verified CandidateProfile
+    (SSOT) consumed by both the CV and cover-letter generators.
+
+    Dates are normalized to 'Mon YYYY'/'Present', split tenures are merged, and
+    unparseable dates or photo-binding problems are surfaced as warnings instead
+    of being silently invented.
+    """
+    filename = file.filename or "cv.pdf"
+    content_bytes = await file.read()
+    if len(content_bytes) == 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="The uploaded CV file is empty. Please upload a valid document.",
+        )
+
+    logger.info(
+        f"Candidate {current_user.email} requested verified CV parse for '{filename}' "
+        f"({len(content_bytes)} bytes)"
+    )
+
+    bot = QuestionnaireBot(db)
+    parsed_data = bot.parse_uploaded_cv(content_bytes, filename=filename)
+    resolved_mode = photo_mode if photo_mode in ("original", "uploaded", "none") else None
+    profile = getattr(current_user, "profile", None)
+
+    result = build_candidate_profile_from_structured_cv(
+        parsed_data if isinstance(parsed_data, dict) else {},
+        profile=profile,
+        user=current_user,
+        uploaded_photo=photo_data,
+        requested_photo_mode=resolved_mode,
+        session_id=str(uuid.uuid4()),
+    )
+    if result.warnings:
+        logger.info(f"Verified CV parse warnings for {current_user.email}: {result.warnings}")
+    return result
+
+
 @router.post("/submit", response_model=ProfileResponse, status_code=status.HTTP_200_OK)
 def submit_intake(
     payload: ProfileIntake,
@@ -145,8 +194,12 @@ def submit_intake(
     answers["target_company_type"] = payload.target_company_type
     answers["target_industry"] = payload.target_industry
     answers["transferable_skills"] = payload.transferable_skills or []
+    if payload.photo_mode:
+        answers["photo_mode"] = payload.photo_mode
     if payload.photo_data:
         answers["photo_data"] = payload.photo_data
+    if payload.verified_profile is not None:
+        answers["verified_profile"] = payload.verified_profile.model_dump()
     if payload.target_countries:
         answers["target_countries"] = payload.target_countries
     elif payload.target_country is not None:

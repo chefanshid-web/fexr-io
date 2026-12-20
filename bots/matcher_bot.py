@@ -24,6 +24,10 @@ from sqlalchemy.orm import Session
 from config import settings
 from enums import ApplicationStatus
 from models import JobApplication, JobPosting, Profile, User
+from services.candidate_verification import (
+    build_candidate_profile_from_profile,
+    candidate_profile_to_work_history,
+)
 from services.cv_normalizer import (
     clean_bullets,
     is_placeholder_text,
@@ -67,24 +71,30 @@ def _coerce_raw_entries(raw_items: Any, kind: str) -> list[dict[str, Any]]:
 
 
 def _clean_profile_for_matching(profile: Any) -> dict[str, Any]:
-    """Pre-cleans profile work, education, skills, and location via cv_normalizer."""
+    """Pre-cleans profile work, education, skills, and location via verified CandidateProfile SSOT."""
     raw_intake = getattr(profile, "raw_intake_answers", None)
     if not isinstance(raw_intake, dict):
         raw_intake = {}
 
-    raw_work = getattr(profile, "work_history", None) or getattr(profile, "experience", None) or []
+    verified_profile = build_candidate_profile_from_profile(profile)
+    verified_work = candidate_profile_to_work_history(verified_profile)
+    raw_work = verified_work or getattr(profile, "work_history", None) or getattr(profile, "experience", None) or []
     raw_edu = getattr(profile, "education_history", None) or getattr(profile, "education", None) or []
 
+    name_parts = (verified_profile.full_name or "").split(" ", 1)
+    first_name = (getattr(profile, "first_name", "") or (name_parts[0] if name_parts else "") or "").strip()
+    last_name = (getattr(profile, "last_name", "") or (name_parts[1] if len(name_parts) > 1 else "") or "").strip()
+
     normalized = normalize_structured_cv({
-        "first_name": getattr(profile, "first_name", "") or "",
-        "last_name": getattr(profile, "last_name", "") or "",
-        "current_location": getattr(profile, "current_location", "") or "",
+        "first_name": first_name,
+        "last_name": last_name,
+        "current_location": verified_profile.location or getattr(profile, "current_location", "") or "",
         "city": raw_intake.get("city") or "",
         "country": raw_intake.get("country") or "",
         "target_country": getattr(profile, "target_country", None) or "AE",
-        "target_job_title": getattr(profile, "target_job_title", None) or "",
-        "summary": getattr(profile, "headline", None) or raw_intake.get("summary") or "",
-        "skills": list(getattr(profile, "skills", None) or []),
+        "target_job_title": getattr(profile, "target_job_title", None) or verified_profile.headline_role or "",
+        "summary": verified_profile.summary or getattr(profile, "headline", None) or raw_intake.get("summary") or "",
+        "skills": verified_profile.skills or list(getattr(profile, "skills", None) or []),
         "work_history": _coerce_raw_entries(raw_work, "work"),
         "education_items": _coerce_raw_entries(raw_edu, "edu"),
     })

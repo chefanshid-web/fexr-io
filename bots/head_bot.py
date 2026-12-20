@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from enums import ApplicationStatus
 from models import JobApplication, User
+from services.candidate_verification import resolve_effective_photo_data
 from services.cv_normalizer import normalize_resume_text, strip_white_label_artifacts
 
 logger = logging.getLogger(__name__)
@@ -97,18 +98,21 @@ class HeadBot:
                 )
                 candidate_name = self._clean_person_name(raw_cand_name) or "Candidate"
                 # Proxy isolation: NEVER fall back to Admin's profile.photo_data
-                photo_data = (
+                raw_photo = (
                     photo_data_override
                     if photo_data_override is not None
                     else proxy_meta.get("photo_data")
                 )
+                photo_data = resolve_effective_photo_data(proxy_meta.get("photo_mode"), raw_photo)
             else:
                 candidate_name = self._clean_person_name(default_name) or "Candidate"
-                photo_data = (
+                raw_photo = (
                     photo_data_override
                     if photo_data_override is not None
                     else (profile.photo_data if profile else None)
                 )
+                photo_mode = getattr(profile, "photo_mode", None) if profile else None
+                photo_data = resolve_effective_photo_data(photo_mode, raw_photo)
 
             cv_asset = assets.get("cv")
             cv_data = getattr(cv_asset, "content_json", None) if cv_asset is not None else None

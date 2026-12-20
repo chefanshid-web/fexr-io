@@ -203,6 +203,22 @@ class Profile(Base):
 
     user: Mapped["User"] = relationship("User", back_populates="profile")
 
+    @property
+    def photo_mode(self) -> str:
+        raw = self.raw_intake_answers if isinstance(self.raw_intake_answers, dict) else {}
+        stored_mode = str(raw.get("photo_mode") or "").strip().lower()
+        if stored_mode == "none":
+            return "none"
+        if stored_mode in ("original", "uploaded") and self.photo_data:
+            return stored_mode
+        return "original" if self.photo_data else "none"
+
+    @property
+    def verified_profile(self) -> Optional[dict[str, Any]]:
+        raw = self.raw_intake_answers if isinstance(self.raw_intake_answers, dict) else {}
+        vp = raw.get("verified_profile")
+        return vp if isinstance(vp, dict) else None
+
 
 class JobPosting(Base):
     __tablename__ = "job_postings"

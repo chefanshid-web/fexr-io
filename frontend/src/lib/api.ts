@@ -49,6 +49,43 @@ export interface CVParseResult {
   education: string;
 }
 
+export type PhotoMode = "original" | "uploaded" | "none";
+
+export interface ExperienceItem {
+  id: string;
+  job_title: string;
+  employer: string;
+  outlet_or_department?: string | null;
+  location?: string | null;
+  start_date: string;
+  end_date: string;
+  additional_date_ranges: string[];
+  bullets: string[];
+  needs_review: boolean;
+  review_note?: string | null;
+}
+
+export interface CandidateProfile {
+  full_name: string;
+  headline_role: string;
+  email: string;
+  phone: string;
+  location: string;
+  summary: string;
+  skills: string[];
+  experience: ExperienceItem[];
+  education: string[];
+  languages: string[];
+  photo_mode: PhotoMode;
+  photo_url?: string | null;
+}
+
+export interface ParseCVResponse {
+  session_id: string;
+  profile: CandidateProfile;
+  warnings: string[];
+}
+
 export interface NotificationPreferences {
   generation_complete_email: boolean;
   product_updates_email: boolean;
@@ -79,7 +116,9 @@ export interface ProfileIntakePayload {
   target_company_type?: string;
   target_industry?: string;
   transferable_skills?: string[];
+  photo_mode?: PhotoMode;
   photo_data?: string;
+  verified_profile?: CandidateProfile | null;
   skills_raw: string;
   experience_raw: string;
   education_raw: string;
@@ -102,7 +141,9 @@ export interface ProfileResponse {
   target_company_type?: string;
   target_industry?: string;
   transferable_skills?: string[];
+  photo_mode?: PhotoMode;
   photo_data?: string;
+  verified_profile?: CandidateProfile | null;
   completion_percentage: number;
   skills: string[];
   experience: Record<string, any>[];
@@ -149,6 +190,7 @@ export interface DefaultCVDocument {
   skills: string[];
   experience: DefaultCVExperience[];
   education: DefaultCVEducation[];
+  photo_mode?: PhotoMode;
   photo_data?: string | null;
   completion_percentage: number;
   has_content: boolean;
@@ -177,7 +219,9 @@ export interface EducationHistoryItem {
 
 /** Fields accepted by PATCH /api/v1/profile/me */
 export interface ProfileUpdate {
+  photo_mode?: PhotoMode;
   photo_data?: string;
+  verified_profile?: CandidateProfile | null;
   headline?: string;
   current_location?: string;
   visa_status?: string;
@@ -657,7 +701,9 @@ export interface CandidateOverridePayload {
   raw_cv_text: string;
   skills: string[];
   experience_summary?: string | null;
+  photo_mode?: PhotoMode;
   photo_data?: string | null;
+  verified_profile?: CandidateProfile | null;
 }
 
 export interface AdminProxyParseResponse {
@@ -670,6 +716,8 @@ export interface AdminProxyParseResponse {
   raw_cv_text: string;
   skills: string[];
   experience_summary?: string | null;
+  verified_profile?: CandidateProfile | null;
+  warnings?: string[];
 }
 
 export interface AdminProxySearchRequest {
@@ -770,6 +818,7 @@ export interface DiscoveryGenerateResponse {
   assets: PreparedAsset[];
   revision_count?: number;
   revisions_remaining?: number;
+  verification_warnings?: string[];
   unlocked_at?: string | null;
   visa_feasibility_note?: string | null;
   company_brief_cached?: boolean;
@@ -1327,6 +1376,32 @@ class ApiClient {
 
     if (!response.ok) {
       throw new Error(await this.extractErrorMessage(response, "Failed to parse CV."));
+    }
+
+    return response.json();
+  }
+
+  async parseCvVerified(
+    file: File,
+    options?: { photoData?: string | null; photoMode?: PhotoMode }
+  ): Promise<ParseCVResponse> {
+    const formData = new FormData();
+    formData.append("file", file);
+    if (options?.photoData) {
+      formData.append("photo_data", options.photoData);
+    }
+    if (options?.photoMode) {
+      formData.append("photo_mode", options.photoMode);
+    }
+
+    const response = await this.fetchWithAuthRetry(
+      `${API_BASE_URL}/intake/parse-cv/verified`,
+      { method: "POST", body: formData },
+      true
+    );
+
+    if (!response.ok) {
+      throw new Error(await this.extractErrorMessage(response, "Failed to verify CV details."));
     }
 
     return response.json();

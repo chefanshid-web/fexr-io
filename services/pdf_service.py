@@ -38,6 +38,7 @@ from reportlab.platypus import (
     TableStyle,
 )
 
+from services.candidate_verification import resolve_effective_photo_data
 from services.cv_normalizer import (
     clean_bullets,
     clean_role_metadata,
@@ -1512,8 +1513,19 @@ def generate_cover_letter_pdf(
     candidate_location: str = "",
     candidate_phone: str = "",
     candidate_email: str = "",
+    photo_mode: Optional[str] = None,
 ) -> bytes:
     """Compiles the tailored STAR Cover Letter into a crisp 1-page white-label executive letter PDF."""
+    if (photo_mode or "").strip().lower() == "none":
+        photo_data = None
+    elif photo_data and (
+        str(photo_data).strip().lower().startswith(("http://", "https://"))
+        or "data:image" in str(photo_data).lower()
+        or "unsplash" in str(photo_data).lower()
+        or "pexels" in str(photo_data).lower()
+        or "ai-generated" in str(photo_data).lower()
+    ):
+        photo_data = resolve_effective_photo_data(photo_mode, photo_data)
     buf = io.BytesIO()
     doc = SimpleDocTemplate(
         buf,
@@ -1860,6 +1872,7 @@ def generate_asset_pdf(
     candidate_phone: str = "",
     candidate_email: str = "",
     candidate_linkedin: str = "",
+    photo_mode: Optional[str] = None,
 ) -> bytes:
     """Universal dispatcher for generating a PDF from an asset type."""
     asset_lower = (asset_type or "").lower().strip()
@@ -1906,6 +1919,7 @@ def generate_asset_pdf(
             candidate_location=candidate_location,
             candidate_phone=candidate_phone,
             candidate_email="" if is_internal_platform_email(candidate_email) else candidate_email,
+            photo_mode=photo_mode,
         )
     elif asset_lower in ("prep_pack", "preppack"):
         return generate_prep_pack_pdf(

@@ -5,6 +5,7 @@ import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import Logo from "@/components/Logo";
+import VerifyExtractedDetailsPanel from "@/components/VerifyExtractedDetailsPanel";
 import {
   api,
   AdminActivityEvent,
@@ -12,8 +13,10 @@ import {
   AdminFunnelSummary,
   AdminUserItem,
   CandidateOverridePayload,
+  CandidateProfile,
   DiscoveryGenerateResponse,
   HunterJob,
+  PhotoMode,
   SupportTicket,
   UserResponse,
   UserReviewItem,
@@ -57,8 +60,12 @@ export default function AdminDashboardPage() {
     raw_cv_text: "",
     skills: [],
     experience_summary: "",
+    photo_mode: "none",
     photo_data: null,
+    verified_profile: null,
   });
+  const [proxyVerifiedProfile, setProxyVerifiedProfile] = useState<CandidateProfile | null>(null);
+  const [proxyVerifyWarnings, setProxyVerifyWarnings] = useState<string[]>([]);
   const [proxySkillsText, setProxySkillsText] = useState("");
   const [proxyWorldwide, setProxyWorldwide] = useState(false);
   const [proxyRegionLabel, setProxyRegionLabel] = useState("United Arab Emirates");
@@ -348,6 +355,15 @@ export default function AdminDashboardPage() {
     setParsingProxyCv(true);
     try {
       const parsed = await api.adminProxyParseCv(file);
+      const vp = parsed.verified_profile
+        ? {
+            ...parsed.verified_profile,
+            photo_mode: (proxyForm.photo_data ? "uploaded" : "none") as PhotoMode,
+            photo_url: proxyForm.photo_data || null,
+          }
+        : null;
+      setProxyVerifiedProfile(vp);
+      setProxyVerifyWarnings(parsed.warnings || []);
       setProxyForm((prev) => ({
         ...prev,
         full_name: parsed.full_name || prev.full_name,
@@ -359,9 +375,11 @@ export default function AdminDashboardPage() {
         raw_cv_text: parsed.raw_cv_text || "",
         skills: parsed.skills || [],
         experience_summary: parsed.experience_summary || "",
+        photo_mode: prev.photo_data ? "uploaded" : "none",
+        verified_profile: vp,
       }));
       setProxySkillsText((parsed.skills || []).join(", "));
-      setProxyStatusMsg(`Extracted CV details for ${parsed.full_name}. Review or adjust fields below, then search jobs.`);
+      setProxyStatusMsg(`Extracted CV details for ${parsed.full_name}. Verify roles, dates, and photo below before searching jobs.`);
     } catch (err) {
       setProxyErrorMsg(err instanceof Error ? err.message : "Failed to parse candidate CV.");
     } finally {
@@ -374,9 +392,43 @@ export default function AdminDashboardPage() {
     const reader = new FileReader();
     reader.onload = () => {
       const result = typeof reader.result === "string" ? reader.result : null;
-      setProxyForm((prev) => ({ ...prev, photo_data: result }));
+      const mode: PhotoMode = result ? "uploaded" : "none";
+      setProxyForm((prev) => ({
+        ...prev,
+        photo_mode: mode,
+        photo_data: result,
+        verified_profile: prev.verified_profile
+          ? { ...prev.verified_profile, photo_mode: mode, photo_url: result }
+          : null,
+      }));
+      setProxyVerifiedProfile((prev) =>
+        prev ? { ...prev, photo_mode: mode, photo_url: result } : prev
+      );
     };
     reader.readAsDataURL(file);
+  };
+
+  const handleProxyVerifiedChange = (nextVp: CandidateProfile) => {
+    setProxyVerifiedProfile(nextVp);
+    const nextPhoto = nextVp.photo_mode === "none" ? null : nextVp.photo_url || null;
+    const formattedSummary = nextVp.experience
+      .map((item) => {
+        const range = [item.start_date, item.end_date].filter(Boolean).join(" – ");
+        const extra = item.additional_date_ranges?.length
+          ? ` (${[range, ...item.additional_date_ranges].filter(Boolean).join("; ")})`
+          : range
+            ? ` (${range})`
+            : "";
+        return `${item.job_title} at ${item.employer}${extra}`;
+      })
+      .join("; ");
+    setProxyForm((prev) => ({
+      ...prev,
+      photo_mode: nextVp.photo_mode,
+      photo_data: nextPhoto,
+      experience_summary: formattedSummary || prev.experience_summary,
+      verified_profile: nextVp,
+    }));
   };
 
   const handleProxySearchJobs = async (e?: React.FormEvent) => {
@@ -422,9 +474,29 @@ export default function AdminDashboardPage() {
         .split(",")
         .map((s) => s.trim())
         .filter(Boolean);
+      const effectivePhotoMode: PhotoMode =
+        proxyVerifiedProfile?.photo_mode || proxyForm.photo_mode || (proxyForm.photo_data ? "uploaded" : "none");
+      const effectivePhotoData =
+        effectivePhotoMode === "none" ? null : proxyVerifiedProfile?.photo_url || proxyForm.photo_data || null;
+      const syncedVerifiedProfile: CandidateProfile | null = proxyVerifiedProfile
+        ? {
+            ...proxyVerifiedProfile,
+            full_name: proxyForm.full_name.trim() || proxyVerifiedProfile.full_name,
+            headline_role: proxyForm.target_job_title.trim() || proxyVerifiedProfile.headline_role,
+            email: proxyForm.email || proxyVerifiedProfile.email,
+            phone: proxyForm.phone || proxyVerifiedProfile.phone,
+            location: proxyForm.location || proxyVerifiedProfile.location,
+            skills: parsedSkills.length ? parsedSkills : proxyVerifiedProfile.skills,
+            photo_mode: effectivePhotoMode,
+            photo_url: effectivePhotoData,
+          }
+        : null;
       const overridePayload: CandidateOverridePayload = {
         ...proxyForm,
         skills: parsedSkills.length ? parsedSkills : proxyForm.skills,
+        photo_mode: effectivePhotoMode,
+        photo_data: effectivePhotoData,
+        verified_profile: syncedVerifiedProfile,
       };
       const deliveryEmail = resolveProxyDeliveryEmail();
       const res = await api.adminProxyGenerateBundle({
@@ -455,10 +527,27 @@ export default function AdminDashboardPage() {
       .split(",")
       .map((s) => s.trim())
       .filter(Boolean);
+    const effectivePhotoMode: PhotoMode =
+      proxyVerifiedProfile?.photo_mode || proxyForm.photo_mode || (proxyForm.photo_data ? "uploaded" : "none");
+    const effectivePhotoData =
+      effectivePhotoMode === "none" ? null : proxyVerifiedProfile?.photo_url || proxyForm.photo_data || null;
     const payload = {
       candidate_override: {
         ...proxyForm,
         skills: parsedSkills.length ? parsedSkills : proxyForm.skills,
+        photo_mode: effectivePhotoMode,
+        photo_data: effectivePhotoData,
+        verified_profile: proxyVerifiedProfile
+          ? {
+              ...proxyVerifiedProfile,
+              full_name: proxyForm.full_name.trim() || proxyVerifiedProfile.full_name,
+              headline_role: proxyForm.target_job_title.trim() || proxyVerifiedProfile.headline_role,
+              location: proxyForm.location || proxyVerifiedProfile.location,
+              skills: parsedSkills.length ? parsedSkills : proxyVerifiedProfile.skills,
+              photo_mode: effectivePhotoMode,
+              photo_url: effectivePhotoData,
+            }
+          : null,
       },
       delivery_email: resolveProxyDeliveryEmail(),
     };
@@ -482,8 +571,12 @@ export default function AdminDashboardPage() {
       raw_cv_text: "",
       skills: [],
       experience_summary: "",
+      photo_mode: "none",
       photo_data: null,
+      verified_profile: null,
     });
+    setProxyVerifiedProfile(null);
+    setProxyVerifyWarnings([]);
     setProxySkillsText("");
     setProxyJobs([]);
     setGeneratedBundles({});
@@ -803,6 +896,17 @@ export default function AdminDashboardPage() {
                   </p>
                 </button>
               </div>
+
+              {proxyVerifiedProfile && (
+                <VerifyExtractedDetailsPanel
+                  profile={proxyVerifiedProfile}
+                  warnings={proxyVerifyWarnings}
+                  allowOriginalPhoto={false}
+                  title="Verify Extracted Details (Proxy Candidate)"
+                  subtitle="Review parsed roles, dates, and candidate photo mode before searching or generating documents."
+                  onChange={handleProxyVerifiedChange}
+                />
+              )}
 
               {/* Editable Candidate Fields */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">

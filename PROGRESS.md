@@ -37,3 +37,31 @@ Delivered all three upgrades with full verification (`184 passed` in `pytest -q`
 - Upgrade B (cold-start copy): replaced startup banner text in `frontend/src/components/GlobalUXWidgets.tsx` with heavy user traffic message.
 - Upgrade C (Admin God Mode System Health & Bug Monitor): in-memory 100-entry telemetry ring buffer capturing 5xx, critical 4xx, >3.5s slow requests and bot failures; admin-only endpoints `GET /api/v1/admin/system-monitor`, `GET /api/v1/admin/system-monitor/errors?status=`, `PATCH /api/v1/admin/system-monitor/errors/{id}/resolve`, `POST /api/v1/admin/system-monitor/clear-resolved`; new admin header button opening `/admin/monitor` in a new tab with auto-refresh, DB/process/traffic/connector cards, spike alerts and one-click Mark Fixed.
   - Files: `services/system_monitor.py` (new), `main.py`, `api/v1/admin.py`, `api/v1/applications.py`, `api/v1/intake.py`, `frontend/src/lib/api.ts`, `frontend/src/app/admin/page.tsx`, `frontend/src/app/admin/monitor/page.tsx` (new), `tests/test_admin_system_monitor.py` (new)
+
+
+## 2026-12-19 21:25 [Antigravity]
+Added AI-verifiable trust, SEO, and authenticity signals via `/swarm` (`schema`, `crawlers`, `about-page`, `footer-links`, `verifier` static audit PASS; CLI `tsc`/`lint`/`build`/push blocked by exebox WSL path error):
+- Structured data & canonical metadata: `frontend/src/app/layout.tsx`
+- AI crawler & search files: `frontend/public/llms.txt`, `frontend/public/robots.txt`, `frontend/public/sitemap.xml`
+- Transparent founder & trust page: `frontend/src/app/about/page.tsx`
+- Global footer `/about` links: `frontend/src/app/page.tsx`, `frontend/src/app/match/page.tsx`, `frontend/src/app/login/page.tsx`, `frontend/src/app/privacy/page.tsx`, `frontend/src/app/terms/page.tsx`, `frontend/src/app/refund/page.tsx`
+
+## 2026-12-19 21:54 [T3 Code]
+Verified, committed, pushed, and live-checked the 11 SEO/trust files (no source edits needed; tsc --noEmit, lint, next build all exit 0):
+- Commit 223b43e89882fc1c08008eea04d5f50cacfc668f pushed to origin main (27dc4ec..223b43e)
+- Files: rontend/src/app/layout.tsx, rontend/public/llms.txt, rontend/public/robots.txt, rontend/public/sitemap.xml, rontend/src/app/about/page.tsx, rontend/src/app/page.tsx, rontend/src/app/match/page.tsx, rontend/src/app/login/page.tsx, rontend/src/app/privacy/page.tsx, rontend/src/app/terms/page.tsx, rontend/src/app/refund/page.tsx
+- Live on flexir-ai.pages.dev (all HTTP 200): /about, /llms.txt, /robots.txt, /sitemap.xml
+
+## 2026-12-20 04:10 [T3 Code]
+Implemented the Parse -> Verify -> Generate SSOT candidate schema, strict photo-binding guardrails, and CV/cover-letter date consistency verification (`196 passed` in `python -u -m pytest tests/ -q`, including `12 passed` in `tests/test_candidate_verification.py`):
+- SSOT Pydantic schemas (`ExperienceItem`, `CandidateProfile`, `ParseCVResponse`): `schemas.py`
+- Verification service (date normalization to `Mon YYYY`/`Present`, `YYYY-MM` token parsing in `services/cv_normalizer.py`, split-tenure merging into `additional_date_ranges`, `needs_review`/`review_note` flags, strict session/profile photo binding rejecting stock/AI fallbacks, and CV/cover-letter range & single-date tenure conflict checks): `services/candidate_verification.py`, `services/cv_normalizer.py`
+- Verified parse endpoint (`POST /api/v1/intake/parse-cv/verified`) & `PrepBot` CV/cover-letter date conflict guardrail: `api/v1/intake.py`, `bots/prep_bot.py`
+- Unit & endpoint verification tests: `tests/test_candidate_verification.py`
+
+## 2026-12-20 13:43 [T3 Code]
+Completed Sections 2 and 3 of the Parse -> Verify -> Generate SSOT upgrade (`199 passed` in `python -u -m pytest tests/ -q`, `npx tsc --noEmit`, `npm run lint`, and `npm run build` all exit `0` across 22 routes):
+- Section 2 (Frontend Verification Step): added typed `parseCvVerified`, `ParseCVResponse`, `CandidateProfile`, `ExperienceItem`, `PhotoMode` in `frontend/src/lib/api.ts`; created reusable `frontend/src/components/VerifyExtractedDetailsPanel.tsx` (role list with `additional_date_ranges`, amber `needs_review` badges + `review_note`, inline editing for `job_title`/`employer`/`start_date`/`end_date`, strict `photo_mode` control); wired into `frontend/src/app/onboarding/page.tsx`, `frontend/src/app/admin/page.tsx` (Proxy Mode), and `frontend/src/app/profile/edit/page.tsx`.
+- Section 3 (Mandatory SSOT Consumption, Conflict Reconciliation & Photo Enforcement): extended `models.py`, `schemas.py`, `services/candidate_verification.py`, `bots/questionnaire_bot.py`, `api/v1/intake.py`, `api/v1/profile.py`, `api/v1/admin.py`, `bots/matcher_bot.py`, `bots/prep_bot.py`, `bots/head_bot.py`, `api/v1/applications.py`, `services/pdf_service.py`, `services/docx_service.py`, and `services/email_service.py` to persist/consume verified `CandidateProfile`, automatically reconcile Cover Letter date conflicts with structured warnings, and strictly omit photos when `photo_mode == "none"`.
+- Regression tests: expanded `tests/test_candidate_verification.py` (15 passed).
+

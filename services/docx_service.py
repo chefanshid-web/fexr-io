@@ -23,6 +23,7 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Inches, Pt, RGBColor
 
+from services.candidate_verification import resolve_effective_photo_data
 from services.cv_normalizer import (
     clean_bullets,
     clean_role_metadata,
@@ -640,11 +641,22 @@ def generate_cover_letter_docx(
     candidate_location: str = "",
     candidate_phone: str = "",
     candidate_email: str = "",
+    photo_mode: Optional[str] = None,
 ) -> bytes:
     """
     Compiles tailored STAR Cover Letter into a crisp 1-page Word document (.docx).
     Places candidate photograph in borderless header letterhead with preserved aspect ratio if provided.
     """
+    if (photo_mode or "").strip().lower() == "none":
+        photo_data = None
+    elif photo_data and (
+        str(photo_data).strip().lower().startswith(("http://", "https://"))
+        or "data:image" in str(photo_data).lower()
+        or "unsplash" in str(photo_data).lower()
+        or "pexels" in str(photo_data).lower()
+        or "ai-generated" in str(photo_data).lower()
+    ):
+        photo_data = resolve_effective_photo_data(photo_mode, photo_data)
     doc = Document()
     for section in doc.sections:
         section.top_margin = Inches(0.55)

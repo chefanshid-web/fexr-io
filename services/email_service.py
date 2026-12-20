@@ -525,8 +525,11 @@ def _build_bundle_attachments(
     job_title: str,
     company_name: str,
     photo_data: Optional[str] = None,
+    photo_mode: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """Compiles white-label PDF & DOCX attachments for CV, Cover Letter, Prep Pack, and Brief."""
+    if (photo_mode or "").strip().lower() == "none":
+        photo_data = None
     clean_candidate = re.sub(r"(?i)\b(?:super[\s\-]?admin|admin|member)\b", "", candidate_name or "").strip() or "Candidate"
     attachments: List[Dict[str, Any]] = []
     try:
@@ -566,6 +569,7 @@ def _build_bundle_attachments(
                 target_role=job_title,
                 target_company=company_name,
                 photo_data=photo_data,
+                photo_mode=photo_mode,
             )
             cl_filename = format_white_label_filename(clean_candidate, company_name, doc_kind="cover_letter", ext="pdf")
             attachments.append({
@@ -579,6 +583,7 @@ def _build_bundle_attachments(
                     target_role=job_title,
                     target_company=company_name,
                     photo_data=photo_data,
+                    photo_mode=photo_mode,
                 )
                 attachments.append({
                     "filename": format_white_label_filename(clean_candidate, company_name, doc_kind="cover_letter", ext="docx"),

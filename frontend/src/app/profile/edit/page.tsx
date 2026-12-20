@@ -4,7 +4,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { api, ProfileResponse, ProfileUpdate, WorkHistoryItem, EducationHistoryItem } from "@/lib/api";
+import { api, PhotoMode, ProfileResponse, ProfileUpdate, WorkHistoryItem, EducationHistoryItem } from "@/lib/api";
 import Logo from "@/components/Logo";
 
 const VISA_STATUS_OPTIONS = [
@@ -103,6 +103,7 @@ export default function ProfilePage() {
   const [modalError, setModalError] = useState("");
   const [showPhotoUploader, setShowPhotoUploader] = useState(false);
   const [photoPreview, setPhotoPreview] = useState<string | null>(null);
+  const [photoMode, setPhotoMode] = useState<PhotoMode>("none");
 
   const [formData, setFormData] = useState<ProfileUpdate>({
     headline: "",
@@ -112,6 +113,7 @@ export default function ProfilePage() {
     linkedin_url: "",
     target_job_title: "",
     skills: [],
+    photo_mode: undefined,
     photo_data: undefined,
   });
 
@@ -148,7 +150,10 @@ export default function ProfilePage() {
       target_job_title: data.target_job_title || "",
       skills: data.skills || [],
     });
-    if (data.photo_data) setPhotoPreview(data.photo_data);
+    const resolvedMode: PhotoMode =
+      data.photo_mode || (data.photo_data ? "original" : "none");
+    setPhotoMode(resolvedMode);
+    setPhotoPreview(resolvedMode === "none" ? null : data.photo_data || null);
   };
 
   const loadProfile = async () => {
@@ -196,7 +201,8 @@ export default function ProfilePage() {
     const prevPreview = photoPreview;
     try {
       const base64 = await fileToBase64(file);
-      const updated = await api.updateProfile({ photo_data: base64 });
+      const updated = await api.updateProfile({ photo_mode: "uploaded", photo_data: base64 });
+      setPhotoMode("uploaded");
       setPhotoPreview(base64);
       setShowPhotoUploader(false);
       applyProfile(updated);
@@ -204,6 +210,23 @@ export default function ProfilePage() {
     } catch (err) {
       setPhotoPreview(prevPreview);
       setError(err instanceof Error ? err.message : "Failed to upload photo");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleClearPhoto = async () => {
+    setSaving(true);
+    setError("");
+    try {
+      const updated = await api.updateProfile({ photo_mode: "none", photo_data: "" });
+      setPhotoMode("none");
+      setPhotoPreview(null);
+      setShowPhotoUploader(false);
+      applyProfile(updated);
+      flashSuccess("Cover Letter photo disabled (mode: none).");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update photo mode");
     } finally {
       setSaving(false);
     }
@@ -520,6 +543,21 @@ export default function ProfilePage() {
                     {[profile?.first_name, profile?.last_name].filter(Boolean).join(" ") || "Your name"}
                   </p>
                   <p className="text-xs text-gray-500">{formData.headline || "Add a headline to stand out"}</p>
+                  <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px]">
+                    <span className="inline-flex items-center rounded-full bg-gray-100 px-2 py-0.5 font-semibold text-gray-700">
+                      Cover Letter Photo: {photoMode}
+                    </span>
+                    {photoMode !== "none" && (
+                      <button
+                        type="button"
+                        onClick={handleClearPhoto}
+                        disabled={saving}
+                        className="text-red-600 hover:underline font-semibold disabled:opacity-50"
+                      >
+                        Set to None (No Photo)
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
 

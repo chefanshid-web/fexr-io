@@ -10,7 +10,7 @@ import re
 import uuid
 from datetime import datetime
 from decimal import Decimal
-from typing import Any, List, Optional
+from typing import Any, List, Literal, Optional
 
 from fastapi import UploadFile
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
@@ -215,6 +215,49 @@ class CVParseResponse(BaseModel):
     education: Any = ""
 
 
+# ==============================================================================
+# VERIFIED CANDIDATE PROFILE (SINGLE SOURCE OF TRUTH)
+# ==============================================================================
+
+class ExperienceItem(BaseModel):
+    """One verified role. Split/rehire tenures are merged into additional_date_ranges."""
+
+    id: str
+    job_title: str
+    employer: str
+    outlet_or_department: Optional[str] = None
+    location: Optional[str] = None
+    start_date: str
+    end_date: str
+    additional_date_ranges: List[str] = Field(default_factory=list)
+    bullets: List[str] = Field(default_factory=list)
+    needs_review: bool = False
+    review_note: Optional[str] = None
+
+
+class CandidateProfile(BaseModel):
+    """Verified candidate data consumed identically by the CV and cover-letter generators."""
+
+    full_name: str
+    headline_role: str
+    email: str
+    phone: str
+    location: str
+    summary: str
+    skills: List[str] = Field(default_factory=list)
+    experience: List[ExperienceItem] = Field(default_factory=list)
+    education: List[str] = Field(default_factory=list)
+    languages: List[str] = Field(default_factory=list)
+    photo_mode: Literal["original", "uploaded", "none"] = "none"
+    photo_url: Optional[str] = None
+
+
+class ParseCVResponse(BaseModel):
+    session_id: str
+    profile: CandidateProfile
+    warnings: List[str] = Field(default_factory=list)
+
+
 class QuestionItem(BaseModel):
     id: str
     text: str
@@ -252,7 +295,9 @@ class ProfileIntake(BaseModel):
     target_company_type: Optional[str] = Field(None, max_length=100)
     target_industry: Optional[str] = Field(None, max_length=100)
     transferable_skills: Optional[List[str]] = Field(default_factory=list)
+    photo_mode: Optional[Literal["original", "uploaded", "none"]] = None
     photo_data: Optional[str] = Field(None, description="Base64 or URL data for candidate headshot")
+    verified_profile: Optional[CandidateProfile] = None
     skills_raw: str = Field(..., description="Comma-separated or list of skills")
     experience_raw: str = Field(..., description="Raw text of past work experience or projects")
     education_raw: str = Field(..., description="Raw text of degrees and universities")
@@ -306,7 +351,9 @@ class ProfileResponse(BaseModel):
     target_company_type: Optional[str] = None
     target_industry: Optional[str] = None
     transferable_skills: List[str] = []
+    photo_mode: Literal["original", "uploaded", "none"] = "none"
     photo_data: Optional[str] = None
+    verified_profile: Optional[CandidateProfile] = None
     completion_percentage: int
     skills: List[str]
     experience: List[dict[str, Any]]
@@ -381,6 +428,7 @@ class DefaultCVDocumentResponse(BaseModel):
     skills: List[str] = Field(default_factory=list)
     experience: List[DefaultCVExperienceItem] = Field(default_factory=list)
     education: List[DefaultCVEducationItem] = Field(default_factory=list)
+    photo_mode: Literal["original", "uploaded", "none"] = "none"
     photo_data: Optional[str] = None
     completion_percentage: int = 0
     has_content: bool = False
@@ -390,7 +438,9 @@ class DefaultCVDocumentResponse(BaseModel):
 
 class ProfileUpdate(BaseModel):
     """Fields that can be updated via PATCH /api/v1/profile/me"""
+    photo_mode: Optional[Literal["original", "uploaded", "none"]] = None
     photo_data: Optional[str] = Field(None, description="Base64 or URL data for candidate headshot")
+    verified_profile: Optional[CandidateProfile] = None
     headline: Optional[str] = Field(None, max_length=255)
     current_location: Optional[str] = Field(None, max_length=150)
     visa_status: Optional[str] = Field(None, max_length=100)
@@ -949,7 +999,9 @@ class CandidateOverridePayload(BaseModel):
     raw_cv_text: str = ""
     skills: List[str] = Field(default_factory=list)
     experience_summary: Optional[str] = ""
+    photo_mode: Literal["original", "uploaded", "none"] = "none"
     photo_data: Optional[str] = None
+    verified_profile: Optional[CandidateProfile] = None
 
 
 class AdminProxyParseResponse(BaseModel):
@@ -962,6 +1014,8 @@ class AdminProxyParseResponse(BaseModel):
     raw_cv_text: str = ""
     skills: List[str] = Field(default_factory=list)
     experience_summary: Optional[str] = ""
+    verified_profile: Optional[CandidateProfile] = None
+    warnings: List[str] = Field(default_factory=list)
 
 
 class AdminProxySearchRequest(BaseModel):
@@ -1040,6 +1094,7 @@ class DiscoveryGenerateResponse(BaseModel):
     assets: List[PreparedAssetResponse] = Field(default_factory=list)
     revision_count: int = 0
     revisions_remaining: int = 1
+    verification_warnings: List[str] = Field(default_factory=list)
     unlocked_at: Optional[datetime] = None
     visa_feasibility_note: Optional[str] = None
     company_brief_cached: bool = False
