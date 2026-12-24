@@ -114,7 +114,16 @@ export default function CommunityPage() {
     let redirecting = false;
     try {
       const app = await api.analyzeCommunityPost(postId);
-      setSuccessMsg(`Job analyzed! Fit score: ${app.fit_score}%. Redirecting to Dashboard...`);
+      const fitScore = app.job_fit_score ?? app.fit_score;
+      const isScored =
+        app.score_status !== "insufficient_data" &&
+        typeof fitScore === "number" &&
+        Number.isFinite(fitScore);
+      setSuccessMsg(
+        isScored
+          ? `Job analyzed! Job Fit: ${Math.round(fitScore)}%. Redirecting to Dashboard...`
+          : "Job analyzed! Score: Insufficient data. Redirecting to Dashboard..."
+      );
       const updatedUser = await api.getMe();
       setUser(updatedUser);
       redirecting = true;

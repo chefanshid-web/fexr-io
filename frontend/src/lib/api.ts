@@ -13,6 +13,7 @@ export const API_BASE_URL = rawApiUrl.endsWith("/api/v1") ? rawApiUrl : `${rawAp
 
 export type PlanType = "free" | "starter" | "pro_monthly";
 export type PaymentProvider = "dodo" | "paddle" | "stripe" | "tap";
+export type ScoreStatus = "scored" | "insufficient_data";
 
 export interface UserResponse {
   id: string;
@@ -273,9 +274,12 @@ export interface PreparedAsset {
 export interface JobApplication {
   id: string;
   status: "analyzing" | "matched" | "preparing" | "package_ready" | "outreach_sent" | "failed";
-  fit_score: number;
-  baseline_ats_score?: number;
-  tailored_ats_score?: number;
+  fit_score?: number | null;
+  job_fit_score?: number | null;
+  ats_keyword_coverage?: number | null;
+  baseline_ats_score?: number | null;
+  tailored_ats_score?: number | null;
+  score_status?: ScoreStatus;
   matched_keywords?: string[];
   matched_skills: string[];
   missing_skills: string[];
@@ -345,7 +349,10 @@ export interface InstantMatchItem {
   company_name: string;
   location: string;
   platform: string;
-  ats_fit_estimate: number;
+  ats_fit_estimate?: number | null;
+  job_fit_score?: number | null;
+  ats_keyword_coverage?: number | null;
+  score_status?: ScoreStatus;
   decision_maker_title: string;
   decision_maker_preview: string;
   outreach_subject: string;
@@ -673,7 +680,10 @@ export interface MatchedJobVacancy {
   platform: string;
   location: string;
   posted_at: string;
-  ats_fit_score: number;
+  ats_fit_score?: number | null;
+  job_fit_score?: number | null;
+  ats_keyword_coverage?: number | null;
+  score_status?: ScoreStatus;
   salary_range?: string;
   source_url: string;
   company_careers_url?: string;
@@ -807,9 +817,12 @@ export interface DiscoveryGenerateResponse {
   payment_required: boolean;
   checkout_url?: string | null;
   wallet_balance: number;
-  fit_score: number;
-  baseline_ats_score?: number;
-  tailored_ats_score?: number;
+  fit_score?: number | null;
+  job_fit_score?: number | null;
+  ats_keyword_coverage?: number | null;
+  baseline_ats_score?: number | null;
+  tailored_ats_score?: number | null;
+  score_status?: ScoreStatus;
   matched_keywords?: string[];
   added_keywords?: string[];
   diff_highlights?: string[];

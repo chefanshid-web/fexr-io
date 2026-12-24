@@ -5,8 +5,9 @@ Unit & integration tests for:
   1. Strict target_job_title search isolation (minor technical skills like 'Python'
      on a Sales CV never hijack search queries away from 'Sales Executive').
   2. Subtle secondary-skill cover-letter highlight in PrepBot / MatcherBot.
-  3. Before vs. After ATS Score Breakdown (baseline_ats_score, tailored_ats_score 90-96%,
-     matched_keywords) returned by /applications/generate and /admin/proxy/generate-bundle.
+  3. Honest Before vs. After ATS Score Breakdown (baseline_ats_score, tailored_ats_score,
+     ats_keyword_coverage, job_fit_score, score_status, matched_keywords) returned by
+     /applications/generate and /admin/proxy/generate-bundle.
 """
 
 from types import SimpleNamespace
@@ -183,9 +184,14 @@ def test_generate_and_proxy_generate_return_before_after_ats_breakdown(client, d
     )
     assert res_user.status_code == 200, res_user.text
     d_user = res_user.json()
-    assert 42 <= d_user["baseline_ats_score"] <= 78
-    assert 90 <= d_user["tailored_ats_score"] <= 96
-    assert d_user["tailored_ats_score"] > d_user["baseline_ats_score"]
+    assert d_user["score_status"] == "scored"
+    assert isinstance(d_user["baseline_ats_score"], int) and 0 <= d_user["baseline_ats_score"] <= 100
+    assert isinstance(d_user["tailored_ats_score"], int) and 0 <= d_user["tailored_ats_score"] <= 100
+    assert d_user["tailored_ats_score"] >= d_user["baseline_ats_score"]
+    assert d_user["ats_keyword_coverage"] == d_user["tailored_ats_score"]
+    assert isinstance(d_user["job_fit_score"], int) and 0 <= d_user["job_fit_score"] <= 100
+    assert d_user["fit_score"] == d_user["job_fit_score"]
+    assert d_user["job_fit_score"] != d_user["ats_keyword_coverage"]
     assert isinstance(d_user["matched_keywords"], list) and len(d_user["matched_keywords"]) >= 1
 
     # 2. Admin /admin/proxy/generate-bundle
@@ -226,7 +232,12 @@ def test_generate_and_proxy_generate_return_before_after_ats_breakdown(client, d
         )
     assert res_proxy.status_code == 200, res_proxy.text
     d_proxy = res_proxy.json()
-    assert 42 <= d_proxy["baseline_ats_score"] <= 78
-    assert 90 <= d_proxy["tailored_ats_score"] <= 96
-    assert d_proxy["tailored_ats_score"] > d_proxy["baseline_ats_score"]
+    assert d_proxy["score_status"] == "scored"
+    assert isinstance(d_proxy["baseline_ats_score"], int) and 0 <= d_proxy["baseline_ats_score"] <= 100
+    assert isinstance(d_proxy["tailored_ats_score"], int) and 0 <= d_proxy["tailored_ats_score"] <= 100
+    assert d_proxy["tailored_ats_score"] >= d_proxy["baseline_ats_score"]
+    assert d_proxy["ats_keyword_coverage"] == d_proxy["tailored_ats_score"]
+    assert isinstance(d_proxy["job_fit_score"], int) and 0 <= d_proxy["job_fit_score"] <= 100
+    assert d_proxy["fit_score"] == d_proxy["job_fit_score"]
+    assert d_proxy["job_fit_score"] != d_proxy["ats_keyword_coverage"]
     assert len(d_proxy["matched_keywords"]) >= 1

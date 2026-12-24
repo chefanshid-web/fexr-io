@@ -13,9 +13,11 @@ from decimal import Decimal
 from typing import Any, List, Literal, Optional
 
 from fastapi import UploadFile
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 from enums import ApplicationStatus, CandidateStage, GCCCountry, PaymentProvider, PlanType, RecruiterJobStatus
+
+ScoreStatus = Literal["scored", "insufficient_data"]
 
 
 # ==============================================================================
@@ -532,7 +534,10 @@ class JobApplicationResponse(BaseModel):
 
     id: uuid.UUID
     status: ApplicationStatus
-    fit_score: int
+    fit_score: Optional[int] = None
+    job_fit_score: Optional[int] = None
+    ats_keyword_coverage: Optional[int] = None
+    score_status: ScoreStatus = "insufficient_data"
     matched_skills: List[str]
     missing_skills: List[str]
     predicted_assessments: List[dict[str, Any]]
@@ -548,6 +553,27 @@ class JobApplicationResponse(BaseModel):
     apply_url: Optional[str] = None
     job_posting: Optional[JobPostingSummary] = None
     created_at: datetime
+
+    @field_validator("score_status", mode="before")
+    @classmethod
+    def _coerce_score_status(cls, v: Any) -> str:
+        if v in ("scored", "insufficient_data"):
+            return v
+        return "insufficient_data"
+
+    @model_validator(mode="after")
+    def _sync_score_fields(self) -> "JobApplicationResponse":
+        if self.job_fit_score is None and self.fit_score is not None:
+            self.job_fit_score = self.fit_score
+        elif self.fit_score is None and self.job_fit_score is not None:
+            self.fit_score = self.job_fit_score
+        has_score = (
+            self.fit_score is not None
+            or self.job_fit_score is not None
+            or self.ats_keyword_coverage is not None
+        )
+        self.score_status = "scored" if has_score else "insufficient_data"
+        return self
 
 
 class ApplicationStatusUpdateRequest(BaseModel):
@@ -733,7 +759,10 @@ class InstantMatchItem(BaseModel):
     company_name: str
     location: str
     platform: str
-    ats_fit_estimate: int
+    ats_fit_estimate: Optional[int] = None
+    job_fit_score: Optional[int] = None
+    ats_keyword_coverage: Optional[int] = None
+    score_status: ScoreStatus = "insufficient_data"
     decision_maker_title: str
     decision_maker_preview: str
     outreach_subject: str
@@ -915,7 +944,10 @@ class MatchedJobVacancy(BaseModel):
     platform: str  # LinkedIn | Indeed | Naukrigulf | Bayt | CatererGlobal
     location: str
     posted_at: str
-    ats_fit_score: int
+    ats_fit_score: Optional[int] = None
+    job_fit_score: Optional[int] = None
+    ats_keyword_coverage: Optional[int] = None
+    score_status: ScoreStatus = "insufficient_data"
     salary_range: Optional[str] = None
     source_url: str
     company_careers_url: Optional[str] = None
@@ -1083,9 +1115,12 @@ class DiscoveryGenerateResponse(BaseModel):
     payment_required: bool = False
     checkout_url: Optional[str] = None
     wallet_balance: int = 0
-    fit_score: int = 0
-    baseline_ats_score: int = 0
-    tailored_ats_score: int = 0
+    fit_score: Optional[int] = None
+    job_fit_score: Optional[int] = None
+    ats_keyword_coverage: Optional[int] = None
+    baseline_ats_score: Optional[int] = None
+    tailored_ats_score: Optional[int] = None
+    score_status: ScoreStatus = "insufficient_data"
     matched_keywords: List[str] = Field(default_factory=list)
     added_keywords: List[str] = Field(default_factory=list)
     diff_highlights: List[str] = Field(default_factory=list)

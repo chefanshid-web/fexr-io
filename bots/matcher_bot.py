@@ -113,6 +113,164 @@ def _clean_profile_for_matching(profile: Any) -> dict[str, Any]:
     return normalized
 
 
+def _extract_profile_career_evidence(profile: Any) -> dict[str, Any]:
+    """Extracts normalized career evidence fields and builds a literal evidence corpus."""
+    cleaned_profile = _clean_profile_for_matching(profile)
+    clean_skills = list(cleaned_profile.get("skills") or [])
+    clean_work = list(cleaned_profile.get("work_history") or [])
+    clean_edu = list(cleaned_profile.get("education_items") or [])
+    transferable = list(cleaned_profile.get("transferable_skills") or [])
+
+    raw_intake = getattr(profile, "raw_intake_answers", None) if profile is not None else None
+    raw_cv_raw = str(
+        (getattr(profile, "raw_cv_text", None) if profile is not None else "")
+        or (raw_intake.get("raw_cv_text") if isinstance(raw_intake, dict) else "")
+        or ""
+    ).strip()
+    raw_cv_clean = normalize_resume_text(strip_placeholders(strip_white_label_artifacts(raw_cv_raw))).strip()
+    if is_placeholder_text(raw_cv_clean):
+        raw_cv_clean = ""
+
+    work_titles: list[str] = []
+    work_chunks: list[str] = []
+    for w in clean_work:
+        if not isinstance(w, dict):
+            continue
+        jt = str(w.get("job_title") or w.get("title") or "").strip()
+        if jt:
+            work_titles.append(jt)
+        work_chunks.append(
+            " ".join(
+                p for p in [
+                    jt,
+                    str(w.get("company") or "").strip(),
+                    str(w.get("outlet") or "").strip(),
+                    " ".join(str(h) for h in (w.get("highlights") or [])),
+                ]
+                if p
+            )
+        )
+    work_text = " ".join(c for c in work_chunks if c).strip()
+
+    edu_chunks: list[str] = []
+    for e in clean_edu:
+        if not isinstance(e, dict):
+            continue
+        edu_chunks.append(
+            " ".join(
+                p for p in [
+                    str(e.get("degree") or "").strip(),
+                    str(e.get("institution") or "").strip(),
+                    str(e.get("field_of_study") or "").strip(),
+                ]
+                if p
+            )
+        )
+    edu_text = " ".join(c for c in edu_chunks if c).strip()
+
+    target_job_title = str(cleaned_profile.get("target_job_title") or "").strip()
+    summary = str(cleaned_profile.get("summary") or "").strip()
+
+    has_evidence = bool(clean_skills or clean_work or clean_edu or raw_cv_clean)
+    evidence_haystack = " ".join(
+        p for p in [
+            raw_cv_clean,
+            target_job_title,
+            summary,
+            " ".join(clean_skills),
+            work_text,
+            edu_text,
+        ]
+        if p and p.strip()
+    ).lower()
+
+    return {
+        "cleaned_profile": cleaned_profile,
+        "clean_skills": clean_skills,
+        "clean_work": clean_work,
+        "clean_edu": clean_edu,
+        "transferable_skills": transferable,
+        "raw_cv_clean": raw_cv_clean,
+        "work_text": work_text,
+        "work_titles_text": " ".join(work_titles).strip(),
+        "edu_text": edu_text,
+        "target_job_title": target_job_title,
+        "summary": summary,
+        "has_evidence": has_evidence,
+        "evidence_haystack": evidence_haystack,
+    }
+
+
+def compute_job_fit_score(
+    profile: Any,
+    job_title: str,
+    jd_text: str,
+    matched_skills: Optional[list[str]] = None,
+    missing_skills: Optional[list[str]] = None,
+    transferable_skills: Optional[list[str]] = None,
+) -> tuple[Optional[int], str]:
+    """
+    Deterministic Job Fit score (0-100) evaluating requirement & experience alignment.
+    Requires both candidate career evidence (skills, work_history, education_items, or
+    non-empty raw_cv_text) and meaningful JD/role requirement terms; returns
+    (None, "insufficient_data") when either is absent.
+    """
+    ev = _extract_profile_career_evidence(profile)
+    jd_terms = _extract_jd_keywords(
+        job_title,
+        jd_text,
+        matched_skills=matched_skills,
+        missing_skills=missing_skills,
+        limit=18,
+    )
+    if not ev["has_evidence"] or not jd_terms:
+        return (None, "insufficient_data")
+
+    clean_matched = [cs for cs in (_clean_text_fragment(s) for s in (matched_skills or [])) if cs]
+    clean_missing = [cs for cs in (_clean_text_fragment(s) for s in (missing_skills or [])) if cs]
+    raw_transferable = transferable_skills if transferable_skills is not None else ev["transferable_skills"]
+    clean_transferable = [cs for cs in (_clean_text_fragment(s) for s in (raw_transferable or [])) if cs]
+
+    matched_low = {s.lower() for s in clean_matched}
+    missing_low = {s.lower() for s in clean_missing}
+    transferable_low = {s.lower() for s in clean_transferable}
+    evidence_haystack = ev["evidence_haystack"]
+
+    term_credits = 0.0
+    for term in jd_terms:
+        t_low = term.lower()
+        if _keyword_in_text(term, evidence_haystack) or t_low in matched_low:
+            term_credits += 1.0
+        elif t_low in transferable_low and t_low not in missing_low:
+            term_credits += 0.6
+    jd_ratio = term_credits / len(jd_terms)
+
+    title_tokens = _extract_jd_keywords(job_title, "", limit=8)
+    role_haystack = " ".join(
+        p for p in [
+            ev["target_job_title"],
+            ev["work_titles_text"],
+            " ".join(ev["clean_skills"]),
+            ev["raw_cv_clean"],
+        ]
+        if p
+    ).lower()
+    if title_tokens:
+        title_hits = sum(1 for tok in title_tokens if _keyword_in_text(tok, role_haystack))
+        title_ratio = title_hits / len(title_tokens)
+    else:
+        title_ratio = jd_ratio
+
+    if clean_matched or clean_missing:
+        explicit_ratio = len(clean_matched) / (len(clean_matched) + len(clean_missing))
+        combined_ratio = (0.50 * explicit_ratio) + (0.30 * jd_ratio) + (0.20 * title_ratio)
+    else:
+        combined_ratio = (0.70 * jd_ratio) + (0.30 * title_ratio)
+
+    score = max(0, min(100, int(round(combined_ratio * 100))))
+    return (score, "scored")
+
+
 class MatcherBot:
     """Analyzes candidate profile vs. target job posting."""
 
@@ -163,11 +321,42 @@ class MatcherBot:
         self.db.commit()
 
         # 4. Save Job Application (Line Manager is a Pro feature unlocked via /find-manager)
+        raw_fit = analysis.get("fit_score")
+        det_fit, det_status = compute_job_fit_score(
+            profile=profile,
+            job_title=job_title,
+            jd_text=jd_text,
+            matched_skills=matched,
+            missing_skills=missing,
+            transferable_skills=transferable,
+        )
+        if det_status == "insufficient_data":
+            fit_score: Optional[int] = None
+        elif raw_fit is not None:
+            try:
+                fit_score = max(0, min(100, int(raw_fit)))
+            except (TypeError, ValueError):
+                fit_score = det_fit
+        else:
+            fit_score = det_fit
+
+        ats_info = compute_ats_breakdown(
+            profile=profile,
+            job_title=job_title,
+            jd_text=jd_text,
+            matched_skills=matched,
+            missing_skills=missing,
+        )
+        ats_coverage = ats_info["ats_keyword_coverage"]
+        score_status = "scored" if (fit_score is not None or ats_coverage is not None) else "insufficient_data"
+
         application = JobApplication(
             user_id=user.id,
             job_posting_id=job.id,
             status=ApplicationStatus.MATCHED,
-            fit_score=analysis.get("fit_score", 75),
+            fit_score=fit_score,
+            ats_keyword_coverage=ats_coverage,
+            score_status=score_status,
             matched_skills=matched,
             missing_skills=missing,
             predicted_assessments=analysis.get("predicted_assessments", []),
@@ -178,13 +367,52 @@ class MatcherBot:
         self.db.refresh(application)
         return application
 
+    def recalculate_fit_score(
+        self,
+        application: JobApplication,
+        profile: Any,
+        jd_text: str,
+    ) -> tuple[Optional[int], str]:
+        """Deterministically recalculates application.fit_score and score_status from current evidence."""
+        job_title = (
+            getattr(getattr(application, "job_posting", None), "job_title", None)
+            or getattr(profile, "target_job_title", None)
+            or ""
+        )
+        new_fit, fit_status = compute_job_fit_score(
+            profile=profile,
+            job_title=job_title,
+            jd_text=jd_text,
+            matched_skills=list(getattr(application, "matched_skills", None) or []),
+            missing_skills=list(getattr(application, "missing_skills", None) or []),
+            transferable_skills=getattr(profile, "transferable_skills", None),
+        )
+        application.fit_score = new_fit
+        ats_cov = getattr(application, "ats_keyword_coverage", None)
+        application.score_status = (
+            "scored" if (new_fit is not None or ats_cov is not None) else "insufficient_data"
+        )
+        return (application.fit_score, application.score_status)
+
     def _evaluate_fit(self, profile: Profile, job_title: str, jd_text: str) -> dict[str, Any]:
         """Prompts Gemini to return structured JSON match evaluation using normalized profile data."""
-        cleaned_profile = _clean_profile_for_matching(profile)
-        clean_skills = cleaned_profile.get("skills") or []
-        clean_work = cleaned_profile.get("work_history") or []
-        clean_edu = cleaned_profile.get("education_items") or []
-        clean_target_title = cleaned_profile.get("target_job_title") or job_title
+        ev = _extract_profile_career_evidence(profile)
+        cleaned_profile = ev["cleaned_profile"]
+        clean_skills = ev["clean_skills"]
+        clean_work = ev["clean_work"]
+        clean_edu = ev["clean_edu"]
+        clean_target_title = ev["target_job_title"] or job_title
+        jd_keywords = _extract_jd_keywords(job_title, jd_text)
+
+        if not ev["has_evidence"] or not jd_keywords:
+            return {
+                "fit_score": None,
+                "score_status": "insufficient_data",
+                "matched_skills": [],
+                "missing_skills": jd_keywords[:8],
+                "transferable_skills": list(ev["transferable_skills"]),
+                "predicted_assessments": [],
+            }
 
         prompt = f"""
 You are an expert ATS (Applicant Tracking System) and hiring evaluator for GCC and international job markets.
@@ -220,18 +448,42 @@ Return STRICT JSON only matching this format:
         try:
             parsed = json.loads(clean_text)
             if isinstance(parsed, dict):
+                if parsed.get("fit_score") is None:
+                    det_score, det_status = compute_job_fit_score(
+                        profile=profile,
+                        job_title=job_title,
+                        jd_text=jd_text,
+                        matched_skills=parsed.get("matched_skills"),
+                        missing_skills=parsed.get("missing_skills"),
+                        transferable_skills=parsed.get("transferable_skills"),
+                    )
+                    parsed["fit_score"] = det_score
+                    parsed["score_status"] = det_status
+                else:
+                    parsed["fit_score"] = max(0, min(100, int(parsed["fit_score"])))
+                    parsed["score_status"] = "scored"
                 return parsed
         except Exception as exc:
             logger.warning(f"MatcherBot JSON parse fallback for '{job_title}': {exc}")
 
-        skills = list(clean_skills or ["Domain Expertise", "Operations", "Communication"])
-        jd_lower = (jd_text or "").lower()
-        matched = [s for s in skills if s.lower() in jd_lower] or skills[:3]
+        jd_haystack = f"{job_title or ''} {jd_text or ''}".lower()
+        matched = [s for s in clean_skills if _keyword_in_text(s, jd_haystack)]
+        missing = [kw for kw in jd_keywords if not _keyword_in_text(kw, ev["evidence_haystack"])][:8]
+        transferable = list(ev["transferable_skills"])
+        det_score, det_status = compute_job_fit_score(
+            profile=profile,
+            job_title=job_title,
+            jd_text=jd_text,
+            matched_skills=matched,
+            missing_skills=missing,
+            transferable_skills=transferable,
+        )
         return {
-            "fit_score": 86,
+            "fit_score": det_score,
+            "score_status": det_status,
             "matched_skills": matched,
-            "missing_skills": ["GCC Regional Experience"] if "gcc" not in jd_lower else [],
-            "transferable_skills": list(cleaned_profile.get("transferable_skills") or skills[:3]),
+            "missing_skills": missing,
+            "transferable_skills": transferable,
             "predicted_assessments": [
                 {"type": "situational_judgement", "description": f"Role-specific situational judgement & problem-solving scenario for {job_title}"},
                 {"type": "star_behavioral", "description": "Cross-functional execution & measurable impact evaluation"},
@@ -375,7 +627,7 @@ def _extract_jd_keywords(
             deduped.append(item)
         if len(deduped) >= max(1, int(limit or 14)):
             break
-    return deduped or ["Domain Execution", "Stakeholder Alignment", "KPI Delivery"]
+    return deduped
 
 
 def compute_ats_breakdown(
@@ -388,55 +640,60 @@ def compute_ats_breakdown(
     raw_cv_text: str = "",
 ) -> dict[str, Any]:
     """
-    Computes a Before vs. After ATS breakdown:
-      - baseline_ats_score: estimated raw uploaded CV match against JD (42-78%)
-      - tailored_ats_score: tailored CV ATS match after PrepBot optimization (90-96%)
-      - matched_keywords: top JD keywords matched/added in the tailored bundle
+    Computes an honest Before vs. After ATS keyword-coverage breakdown (0-100%):
+      - baseline_ats_score: literal JD keyword overlap against candidate's raw CV / profile (or None)
+      - tailored_ats_score: literal JD keyword overlap against tailored CV after optimization (or None)
+      - ats_keyword_coverage: tailored_ats_score if present else baseline_ats_score
+      - score_status: "scored" when ats_keyword_coverage is not None else "insufficient_data"
+      - matched_keywords: matched JD keywords found in CV
     """
     jd_keywords = _extract_jd_keywords(job_title, jd_text, matched_skills, missing_skills)
-    cleaned_profile = _clean_profile_for_matching(profile)
+    ev = _extract_profile_career_evidence(profile)
 
-    clean_raw_cv = normalize_resume_text(strip_placeholders(strip_white_label_artifacts(raw_cv_text or "")))
-    profile_parts = [
+    effective_raw_cv = raw_cv_text or ev["raw_cv_clean"]
+    clean_raw_cv = normalize_resume_text(strip_placeholders(strip_white_label_artifacts(effective_raw_cv or "")))
+    raw_parts = [
         clean_raw_cv,
-        cleaned_profile.get("target_job_title") or "",
-        " ".join(cleaned_profile.get("skills") or []),
-        json.dumps(cleaned_profile.get("work_history") or []),
-        json.dumps(cleaned_profile.get("education_items") or []),
+        ev["target_job_title"],
+        ev["summary"],
+        " ".join(ev["clean_skills"]),
+        ev["work_text"],
+        ev["edu_text"],
     ]
-    raw_haystack = " ".join(p for p in profile_parts if p).lower()
+    raw_haystack = " ".join(p.strip() for p in raw_parts if p and p.strip()).lower()
 
-    raw_hits = sum(1 for kw in jd_keywords if _keyword_in_text(kw, raw_haystack))
-    raw_ratio = raw_hits / max(1, len(jd_keywords))
-    baseline_score = int(round(42 + raw_ratio * 34))
-    baseline_score = max(42, min(78, baseline_score))
+    if not jd_keywords or not raw_haystack.strip():
+        baseline_score: Optional[int] = None
+        raw_hits_list: list[str] = []
+    else:
+        raw_hits_list = [kw for kw in jd_keywords if _keyword_in_text(kw, raw_haystack)]
+        baseline_score = max(0, min(100, int(round((len(raw_hits_list) / len(jd_keywords)) * 100))))
 
     clean_tailored_cv = normalize_resume_text(strip_placeholders(strip_white_label_artifacts(tailored_cv_text or "")))
-    tailored_lower = clean_tailored_cv.lower()
-    is_arabic_cv = bool(re.search(r"[\u0600-\u06FF]", clean_tailored_cv)) and not re.search(
-        r"##\s*Professional\s+Summary", clean_tailored_cv, re.IGNORECASE
-    )
-
     clean_matched = [cs for cs in (_clean_text_fragment(s) for s in (matched_skills or [])) if cs]
-    tailored_hits = [kw for kw in jd_keywords if _keyword_in_text(kw, tailored_lower)]
-    if is_arabic_cv and len(tailored_hits) < len(jd_keywords):
-        # For Arabic-only tailored CVs evaluated against English JD tokens, credit verified matched_skills
-        arabic_haystack = f"{tailored_lower} {' '.join(clean_matched).lower()}"
-        tailored_hits = [kw for kw in jd_keywords if _keyword_in_text(kw, arabic_haystack)]
 
-    tailored_ratio = len(tailored_hits) / max(1, len(jd_keywords))
-    if not clean_tailored_cv:
-        tailored_score = baseline_score
+    if not jd_keywords or not clean_tailored_cv:
+        tailored_score: Optional[int] = None
+        tailored_hits: list[str] = []
     else:
-        tailored_score = int(round(90 + tailored_ratio * 6))
-        tailored_score = max(90, min(96, tailored_score))
-        if tailored_score <= baseline_score:
-            tailored_score = min(96, max(90, baseline_score + 16))
+        tailored_lower = clean_tailored_cv.lower()
+        is_arabic_cv = bool(re.search(r"[\u0600-\u06FF]", clean_tailored_cv)) and not re.search(
+            r"##\s*Professional\s+Summary", clean_tailored_cv, re.IGNORECASE
+        )
+        tailored_hits = [kw for kw in jd_keywords if _keyword_in_text(kw, tailored_lower)]
+        if is_arabic_cv and len(tailored_hits) < len(jd_keywords):
+            # For Arabic-only tailored CVs evaluated against English JD tokens, credit verified matched_skills
+            arabic_haystack = f"{tailored_lower} {' '.join(clean_matched).lower()}"
+            tailored_hits = [kw for kw in jd_keywords if _keyword_in_text(kw, arabic_haystack)]
+        tailored_score = max(0, min(100, int(round((len(tailored_hits) / len(jd_keywords)) * 100))))
 
-    # Top keywords prioritizing explicit clean matched/added JD skills
+    ats_keyword_coverage = tailored_score if tailored_score is not None else baseline_score
+    score_status = "scored" if ats_keyword_coverage is not None else "insufficient_data"
+
+    source_hits = tailored_hits if clean_tailored_cv else raw_hits_list
     top_keywords: list[str] = []
     seen_kw: set[str] = set()
-    for kw in clean_matched + tailored_hits + jd_keywords:
+    for kw in clean_matched + source_hits:
         clean_kw = _clean_text_fragment(kw)
         if clean_kw and clean_kw.lower() not in seen_kw:
             seen_kw.add(clean_kw.lower())
@@ -447,6 +704,8 @@ def compute_ats_breakdown(
     return {
         "baseline_ats_score": baseline_score,
         "tailored_ats_score": tailored_score,
+        "ats_keyword_coverage": ats_keyword_coverage,
+        "score_status": score_status,
         "matched_keywords": top_keywords,
     }
 

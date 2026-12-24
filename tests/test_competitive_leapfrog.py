@@ -179,7 +179,12 @@ def test_generate_application_with_cv_header_meta_and_confirmed_skills(client, d
     assert resp.status_code == 200, resp.text
     data = resp.json()
     assert data["is_unlocked"] is True
-    assert data["fit_score"] >= 92
+    assert data["score_status"] == "scored"
+    assert isinstance(data["fit_score"], int) and 0 <= data["fit_score"] <= 100
+    assert data["job_fit_score"] == data["fit_score"]
+    assert isinstance(data["ats_keyword_coverage"], int) and 0 <= data["ats_keyword_coverage"] <= 100
+    assert data["tailored_ats_score"] >= data["baseline_ats_score"]
+    assert data["fit_score"] != data["ats_keyword_coverage"]
     assert "Agile / Scrum" in data["matched_skills"]
     assert "KPI Reporting" in data["matched_skills"]
 

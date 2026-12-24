@@ -302,7 +302,7 @@ def _build_package_html(
     company_name: str,
     source_url: str,
     candidate_name: str,
-    ats_score: int,
+    ats_score: Optional[int],
     manager_info: Dict[str, Any],
     has_unlocked_manager: bool,
     brief_excerpt: str,
@@ -424,6 +424,17 @@ def _build_package_html(
     </div>
     """
 
+    score_badge_html = (
+        f'<span style="display: inline-block; background: #22c55e; color: #ffffff; padding: 4px 12px; border-radius: 9999px; font-size: 12px; font-weight: 800;">ATS Keyword Coverage: {ats_score}%</span>'
+        if ats_score is not None
+        else '<span style="display: inline-block; background: #475569; color: #ffffff; padding: 4px 12px; border-radius: 9999px; font-size: 12px; font-weight: 800;">ATS Keyword Coverage: Insufficient data</span>'
+    )
+    cv_score_note = (
+        f"ATS keyword-aligned single-column resume scored at {ats_score}%."
+        if ats_score is not None
+        else "ATS keyword-aligned single-column resume (alignment pending — insufficient data)."
+    )
+
     return f"""
     <!DOCTYPE html>
     <html>
@@ -443,7 +454,7 @@ def _build_package_html(
                                 <h1 style="margin: 8px 0 4px 0; font-size: 22px; color: #ffffff; font-weight: 800;">Your Application Package is Ready</h1>
                                 <div style="color: #cbd5e1; font-size: 14px;">Tailored specifically for <b>{job_title}</b> at <b>{company_name}</b></div>
                                 <div style="margin-top: 14px;">
-                                    <span style="display: inline-block; background: #22c55e; color: #ffffff; padding: 4px 12px; border-radius: 9999px; font-size: 12px; font-weight: 800;">ATS Match Score: {ats_score}%</span>
+                                    {score_badge_html}
                                     <span style="display: inline-block; background: rgba(255,255,255,0.15); color: #ffffff; padding: 4px 12px; border-radius: 9999px; font-size: 12px; font-weight: 600; margin-left: 6px;">PDF &amp; DOCX Attachments Included</span>
                                 </div>
                             </td>
@@ -464,7 +475,7 @@ def _build_package_html(
                                 <div style="background: #f1f5f9; border-radius: 10px; padding: 16px; margin: 20px 0;">
                                     <div style="font-weight: 700; color: #0f172a; font-size: 13px; margin-bottom: 8px;">📎 Downloadable Attachments Included:</div>
                                     <ul style="margin: 0; padding-left: 20px; color: #334155; font-size: 12.5px; line-height: 1.8;">
-                                        <li><b>CV (PDF &amp; DOCX)</b> &mdash; ATS keyword-aligned single-column resume scored at {ats_score}%.</li>
+                                        <li><b>CV (PDF &amp; DOCX)</b> &mdash; {cv_score_note}</li>
                                         <li><b>Cover Letter (PDF &amp; DOCX)</b> &mdash; Company-specific cover letter using the STAR framework.</li>
                                         <li><b>Interview Prep Pack</b> &mdash; Behavioral Q&amp;As, situational assessments, and coaching tips.</li>
                                         <li><b>Executive Brief</b> &mdash; Strategic employer intelligence &amp; leadership priorities.</li>
@@ -503,9 +514,9 @@ def _build_package_html(
     """
 
 
-def _extract_assets_and_score(assets: list | None) -> tuple[Dict[str, str], int]:
+def _extract_assets_and_score(assets: list | None) -> tuple[Dict[str, str], Optional[int]]:
     assets_map: Dict[str, str] = {}
-    ats_score = 92
+    ats_score: Optional[int] = None
     if assets:
         for a in assets:
             a_type = getattr(a, "asset_type", "")
@@ -514,8 +525,9 @@ def _extract_assets_and_score(assets: list | None) -> tuple[Dict[str, str], int]
             a_type = str(a_type).lower()
             content = getattr(a, "content_text", "") or ""
             assets_map[a_type] = content
-            if getattr(a, "ats_score", None):
-                ats_score = int(a.ats_score)
+            raw_score = getattr(a, "ats_score", None)
+            if raw_score is not None:
+                ats_score = int(raw_score)
     return assets_map, ats_score
 
 
@@ -713,6 +725,7 @@ def send_package_email(
             return True
 
     # Console / Mock Mode Fallback
+    score_display = f"{ats_score}%" if ats_score is not None else "Insufficient data (alignment pending)"
     banner = (
         f"\n=======================================================\n"
         f"[FLEXIR.AI EMAIL SERVICE - FULL APPLICATION PACKAGE]\n"
@@ -720,7 +733,7 @@ def send_package_email(
         f"Application ID  : {application_id}\n"
         f"Role & Company  : {job_title} at {company_name}\n"
         f"Direct Job URL  : {source_url}\n"
-        f"ATS Fit Score   : {ats_score}%\n"
+        f"ATS Coverage    : {score_display}\n"
         f"PDF Attachments : {len(attachments)} compiled PDFs\n"
         f"Hiring Manager  : {manager_info.get('name', 'Hiring Manager')} ({manager_info.get('title', 'Direct Manager')})\n"
         f"Manager Paywall : Locked behind 10 AED unmasking fee\n"

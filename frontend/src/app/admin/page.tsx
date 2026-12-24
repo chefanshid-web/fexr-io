@@ -1158,11 +1158,44 @@ export default function AdminDashboardPage() {
                               <span className="font-bold text-emerald-900">
                                 White-Label Bundle Ready • Sent to {bundle.delivery_email}
                               </span>
-                              <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300">
-                                {bundle.baseline_ats_score && bundle.tailored_ats_score
-                                  ? `Estimated Keyword Alignment: ${bundle.baseline_ats_score}% → ${bundle.tailored_ats_score}%`
-                                  : `${bundle.fit_score}% ATS Fit`}
-                              </span>
+                              {(() => {
+                                const jobFit = bundle.job_fit_score ?? bundle.fit_score;
+                                const hasFit = typeof jobFit === "number" && Number.isFinite(jobFit);
+                                const hasBaseline =
+                                  typeof bundle.baseline_ats_score === "number" &&
+                                  Number.isFinite(bundle.baseline_ats_score);
+                                const hasTailored =
+                                  typeof bundle.tailored_ats_score === "number" &&
+                                  Number.isFinite(bundle.tailored_ats_score);
+                                const coverage = bundle.ats_keyword_coverage ?? bundle.tailored_ats_score;
+                                const hasCoverage = typeof coverage === "number" && Number.isFinite(coverage);
+                                const isInsufficient =
+                                  bundle.score_status === "insufficient_data" || (!hasFit && !hasCoverage);
+
+                                if (isInsufficient) {
+                                  return (
+                                    <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-gray-100 text-gray-600 border border-gray-300">
+                                      Insufficient data
+                                    </span>
+                                  );
+                                }
+
+                                const parts: string[] = [];
+                                if (hasFit) parts.push(`Job Fit: ${Math.round(jobFit)}%`);
+                                if (hasBaseline && hasTailored) {
+                                  parts.push(
+                                    `ATS Coverage: ${Math.round(bundle.baseline_ats_score!)}% → ${Math.round(bundle.tailored_ats_score!)}%`
+                                  );
+                                } else if (hasCoverage) {
+                                  parts.push(`ATS Coverage: ${Math.round(coverage!)}%`);
+                                }
+
+                                return (
+                                  <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300">
+                                    {parts.join(" • ")}
+                                  </span>
+                                );
+                              })()}
                             </div>
                             <div className="flex flex-wrap gap-2">
                               <button

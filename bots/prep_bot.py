@@ -432,7 +432,7 @@ class PrepBot:
             application,
             "cv",
             cv_clean,
-            ats_score=breakdown["tailored_ats_score"],
+            ats_score=breakdown["ats_keyword_coverage"],
             content_json=structured_cv_clean,
         )
         self._save_asset(application, "cover_letter", cl_clean)

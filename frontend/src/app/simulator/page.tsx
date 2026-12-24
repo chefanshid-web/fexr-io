@@ -331,11 +331,21 @@ function SimulatorHubContent() {
                   onChange={(e) => setSelectedAppId(e.target.value)}
                   className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-xs font-semibold text-slate-100 outline-none focus:border-blue-500"
                 >
-                  {selectableApps.map((app) => (
-                    <option key={app.id} value={app.id}>
-                      {app.job_posting?.job_title || "Role"} at {app.job_posting?.company_name || "Company"} ({app.fit_score}% ATS)
-                    </option>
-                  ))}
+                  {selectableApps.map((app) => {
+                    const fitScore = app.job_fit_score ?? app.fit_score;
+                    const isScored =
+                      app.score_status !== "insufficient_data" &&
+                      typeof fitScore === "number" &&
+                      Number.isFinite(fitScore);
+                    const scoreLabel = isScored
+                      ? `${Math.round(fitScore)}% Job Fit`
+                      : "Insufficient data";
+                    return (
+                      <option key={app.id} value={app.id}>
+                        {app.job_posting?.job_title || "Role"} at {app.job_posting?.company_name || "Company"} ({scoreLabel})
+                      </option>
+                    );
+                  })}
                 </select>
 
                 <div className="flex items-center gap-2">

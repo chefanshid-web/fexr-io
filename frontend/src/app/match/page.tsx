@@ -20,7 +20,7 @@ import {
   ScrollTrigger,
   gsap,
 } from "@/components/motion/SmoothScroll";
-import { api, InstantMatchItem, InstantMatchResponse, PublicReviewsResponse } from "@/lib/api";
+import { api, InstantMatchItem, InstantMatchResponse, PublicReviewsResponse, ScoreStatus } from "@/lib/api";
 
 const ROLE_PRESETS = [
   "Software Engineer",
@@ -824,9 +824,34 @@ export default function InstantMatchPage() {
                         <h3 className="text-base font-bold text-[var(--ink-primary)]">
                           {m.job_title}
                         </h3>
-                        <span className="rounded-control border border-[var(--status-verified)]/35 bg-[var(--status-verified)]/10 px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-[var(--status-verified)]">
-                          {m.ats_fit_estimate}% Fit
-                        </span>
+                        {(() => {
+                          const fitScore = m.job_fit_score ?? m.ats_fit_estimate;
+                          const isInsufficient =
+                            m.score_status === "insufficient_data" ||
+                            m.ats_fit_estimate == null ||
+                            typeof fitScore !== "number" ||
+                            !Number.isFinite(fitScore);
+                          if (isInsufficient) {
+                            return (
+                              <span className="rounded-control border hairline bg-[var(--surface-recessed)] px-2 py-0.5 font-mono text-[11px] font-semibold text-[var(--ink-muted)]">
+                                Insufficient data
+                              </span>
+                            );
+                          }
+                          return (
+                            <>
+                              <span className="rounded-control border border-[var(--status-verified)]/35 bg-[var(--status-verified)]/10 px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-[var(--status-verified)]">
+                                Job Fit: {Math.round(fitScore)}%
+                              </span>
+                              {typeof m.ats_keyword_coverage === "number" &&
+                                Number.isFinite(m.ats_keyword_coverage) && (
+                                  <span className="rounded-control border hairline bg-[var(--surface-recessed)] px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-[var(--ink-primary)]">
+                                    ATS Coverage: {Math.round(m.ats_keyword_coverage)}%
+                                  </span>
+                                )}
+                            </>
+                          );
+                        })()}
                       </div>
                       <p className="mt-1 text-xs text-[var(--ink-muted)]">
                         {m.company_name} · {m.location} · Target DM:{" "}
@@ -892,7 +917,10 @@ export default function InstantMatchPage() {
                   </div>
 
                   <div className="flex shrink-0 flex-row items-center justify-between gap-3 border-t hairline pt-4 sm:w-44 sm:flex-col sm:justify-center sm:border-l sm:border-t-0 sm:pl-5 sm:pt-0">
-                    <FitRing value={m.ats_fit_estimate} />
+                    <FitRing
+                      value={m.ats_fit_estimate == null ? null : (m.job_fit_score ?? m.ats_fit_estimate)}
+                      status={m.score_status}
+                    />
                     <button
                       type="button"
                       onClick={() => handleUnlockHandoff(m)}
@@ -1129,14 +1157,19 @@ export default function InstantMatchPage() {
   );
 }
 
-function FitRing({ value }: { value: number }) {
-  const clamped = Math.max(0, Math.min(100, Math.round(value)));
+function FitRing({ value, status }: { value?: number | null; status?: ScoreStatus }) {
+  const isScored =
+    status !== "insufficient_data" && typeof value === "number" && Number.isFinite(value);
+  const clamped = isScored ? Math.max(0, Math.min(100, Math.round(value))) : 0;
   const radius = 25;
   const circumference = 2 * Math.PI * radius;
   const offset = circumference - (clamped / 100) * circumference;
 
   return (
-    <div className="relative h-16 w-16 shrink-0" aria-label={`${clamped}% match`}>
+    <div
+      className="relative h-16 w-16 shrink-0"
+      aria-label={isScored ? `${clamped}% match` : "Insufficient data"}
+    >
       <svg viewBox="0 0 64 64" className="h-full w-full -rotate-90">
         <circle
           cx="32"
@@ -1151,16 +1184,20 @@ function FitRing({ value }: { value: number }) {
           cy="32"
           r={radius}
           fill="none"
-          stroke="var(--status-verified)"
+          stroke={isScored ? "var(--status-verified)" : "var(--border-hairline-strong)"}
           strokeWidth="4.5"
           strokeLinecap="round"
           strokeDasharray={circumference}
-          strokeDashoffset={offset}
+          strokeDashoffset={isScored ? offset : 0}
         />
       </svg>
       <span className="absolute inset-0 flex flex-col items-center justify-center">
-        <span className="font-mono text-sm font-semibold tabular-nums text-[var(--ink-primary)]">
-          {clamped}%
+        <span
+          className={`font-mono font-semibold tabular-nums ${
+            isScored ? "text-sm text-[var(--ink-primary)]" : "text-xs text-[var(--ink-muted)]"
+          }`}
+        >
+          {isScored ? `${clamped}%` : "N/A"}
         </span>
       </span>
     </div>

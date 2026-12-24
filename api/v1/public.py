@@ -8,12 +8,14 @@ before creating an account via Gmail OTP.
 """
 
 import re
+from types import SimpleNamespace
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
 from sqlalchemy.orm import Session
 
 from bots.hunter_bot import derive_company_careers_url, detect_work_mode, search_jobs
+from bots.matcher_bot import _extract_jd_keywords, compute_ats_breakdown, compute_job_fit_score
 from bots.network_bot import NetworkBot
 from bots.prep_bot import calculate_uae_gratuity, estimate_gcc_salary_and_script
 from bots.questionnaire_bot import QuestionnaireBot
@@ -131,7 +133,22 @@ def _build_instant_matches(
     skill_line = ", ".join(skills_clean) if skills_clean else "hands-on execution and measurable delivery"
 
     results: list[InstantMatchItem] = []
-    for idx, job in enumerate(raw_jobs[:5]):
+    has_candidate_evidence = bool(skills_clean or (candidate_name and candidate_name.strip()))
+    visitor_profile = (
+        SimpleNamespace(
+            target_job_title=role,
+            skills=skills_clean,
+            work_history=[],
+            education_items=[],
+            raw_cv_text=" ".join(
+                p for p in [role, " ".join(skills_clean), (candidate_name or "").strip()] if p
+            ).strip(),
+        )
+        if has_candidate_evidence
+        else None
+    )
+
+    for job in raw_jobs[:5]:
         title = job.get("job_title") or role
         company = job.get("company_name") or "Growth Company"
         location = job.get("location") or "Dubai, UAE"
@@ -153,15 +170,37 @@ def _build_instant_matches(
             f"Open to a quick 15-min chat next week?"
         )
 
-        # Deterministic match estimate bounded 82-95%
-        fit = max(82, min(95, 93 - idx * 2 + (1 if skills_clean else 0)))
+        description = (job.get("job_description") or "").strip()
+        jd_tokens = _extract_jd_keywords(title, description)
+        if not has_candidate_evidence or not jd_tokens or visitor_profile is None:
+            fit: Optional[int] = None
+            job_fit_score: Optional[int] = None
+            ats_keyword_coverage: Optional[int] = None
+            score_status = "insufficient_data"
+        else:
+            job_fit_score, fit_status = compute_job_fit_score(
+                profile=visitor_profile,
+                job_title=title,
+                jd_text=description,
+            )
+            ats_bd = compute_ats_breakdown(
+                profile=visitor_profile,
+                job_title=title,
+                jd_text=description,
+            )
+            ats_keyword_coverage = ats_bd["ats_keyword_coverage"]
+            fit = job_fit_score
+            if fit_status == "insufficient_data" and ats_keyword_coverage is None:
+                score_status = "insufficient_data"
+            else:
+                score_status = "scored"
+
         why = (
             f"Matches your {role} background"
             + (f" and {skills_clean[0]} skills" if skills_clean else "")
             + f" in {location}."
         )
 
-        description = (job.get("job_description") or "").strip()
         careers_url = job.get("company_careers_url") or derive_company_careers_url(company)
 
         results.append(
@@ -171,6 +210,9 @@ def _build_instant_matches(
                 location=location,
                 platform=platform,
                 ats_fit_estimate=fit,
+                job_fit_score=job_fit_score,
+                ats_keyword_coverage=ats_keyword_coverage,
+                score_status=score_status,
                 decision_maker_title=mgr_title,
                 decision_maker_preview=masked_name,
                 outreach_subject=subject,

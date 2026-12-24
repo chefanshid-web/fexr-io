@@ -249,7 +249,9 @@ class JobApplication(Base):
     status: Mapped[ApplicationStatus] = mapped_column(
         SQLEnum(ApplicationStatus), default=ApplicationStatus.ANALYZING, nullable=False
     )
-    fit_score: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    fit_score: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None)
+    ats_keyword_coverage: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None)
+    score_status: Mapped[Optional[str]] = mapped_column(String(32), nullable=True, default=None)
     matched_skills: Mapped[list[str]] = mapped_column(JSONB, default=list, nullable=False)
     missing_skills: Mapped[list[str]] = mapped_column(JSONB, default=list, nullable=False)
     predicted_assessments: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, nullable=False)

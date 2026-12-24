@@ -26,7 +26,12 @@ from sqlalchemy.orm import Session
 
 from api.deps import get_current_user, get_current_user_profile
 from bots.head_bot import HeadBot
-from bots.matcher_bot import MatcherBot, compute_ats_breakdown, compute_truth_lock_diff
+from bots.matcher_bot import (
+    MatcherBot,
+    compute_ats_breakdown,
+    compute_job_fit_score,
+    compute_truth_lock_diff,
+)
 from bots.hunter_bot import (
     derive_company_careers_url,
     enrich_expat_job_listing,
@@ -756,6 +761,7 @@ def get_matched_jobs(
             effective_query,
             location if location and location.lower() != "all" else None,
             is_admin=bool(getattr(current_user, "is_admin", False)),
+            profile=profile,
         )
         seen_keys = {(v["job_title"].lower(), v["company_name"].lower()) for v in filtered}
         items = filtered + [
@@ -776,6 +782,7 @@ def get_matched_jobs(
                 profile_hint,
                 location if location and location.lower() != "all" else None,
                 is_admin=bool(getattr(current_user, "is_admin", False)),
+                profile=profile,
             )
             seen_keys = {(v["job_title"].lower(), v["company_name"].lower()) for v in prioritized}
             prioritized.extend(
@@ -791,6 +798,9 @@ def get_matched_jobs(
     if location and location.lower() != "all":
         loc = location.lower().strip()
         items = [v for v in items if loc in v["location"].lower()]
+
+    for item in items:
+        _apply_vacancy_scores(item, profile)
 
     vacancies = [MatchedJobVacancy(**item) for item in items]
 
@@ -1128,7 +1138,7 @@ def _execute_discovery_generation(
         application.missing_skills = [
             m for m in list(application.missing_skills or []) if str(m).strip().lower() not in confirmed_lower
         ]
-        application.fit_score = max(int(application.fit_score or 0), 92)
+        matcher.recalculate_fit_score(application, profile, jd_text)
 
     # Apply unlock billing rules
     is_free_unlock = False
@@ -1328,14 +1338,22 @@ def _execute_discovery_generation(
         nationality=getattr(profile, "nationality", None),
     ).get("visa_feasibility_note")
 
-    if cv_asset_obj is not None and cv_asset_obj.ats_score != ats_breakdown["tailored_ats_score"]:
-        cv_asset_obj.ats_score = ats_breakdown["tailored_ats_score"]
-        db.commit()
-        db.refresh(application)
-        current_assets = [
-            a for a in (application.assets or [])
-            if getattr(a, "is_current", True)
-        ]
+    if cv_asset_obj is not None and cv_asset_obj.ats_score != ats_breakdown["ats_keyword_coverage"]:
+        cv_asset_obj.ats_score = ats_breakdown["ats_keyword_coverage"]
+
+    app_score_status = (
+        "scored"
+        if (application.fit_score is not None or ats_breakdown["ats_keyword_coverage"] is not None)
+        else "insufficient_data"
+    )
+    application.ats_keyword_coverage = ats_breakdown["ats_keyword_coverage"]
+    application.score_status = app_score_status
+    db.commit()
+    db.refresh(application)
+    current_assets = [
+        a for a in (application.assets or [])
+        if getattr(a, "is_current", True)
+    ]
 
     assets_payload = [PreparedAssetResponse.model_validate(a) for a in current_assets]
     existing_profile_skills_lower = {
@@ -1361,9 +1379,12 @@ def _execute_discovery_generation(
         has_manager_addon=bool(application.has_manager_addon),
         payment_required=False,
         wallet_balance=current_user.vacancy_credits or 0,
-        fit_score=ats_breakdown["tailored_ats_score"] or application.fit_score or 92,
+        fit_score=application.fit_score,
+        job_fit_score=application.fit_score,
+        ats_keyword_coverage=ats_breakdown["ats_keyword_coverage"],
         baseline_ats_score=ats_breakdown["baseline_ats_score"],
         tailored_ats_score=ats_breakdown["tailored_ats_score"],
+        score_status=app_score_status,
         matched_keywords=ats_breakdown["matched_keywords"],
         added_keywords=truth_lock["added_keywords"],
         diff_highlights=truth_lock["diff_highlights"],
@@ -2282,7 +2303,7 @@ def download_asset_pdf_endpoint(
         candidate_linkedin,
     ) = _resolve_asset_candidate_context(application, profile, owner_user)
     effective_photo_mode = proxy_meta.get("photo_mode") if is_proxy else (getattr(profile, "photo_mode", None) if profile else None)
-    ats_score = target_asset.ats_score or 92
+    ats_score = target_asset.ats_score
 
     pdf_bytes = _call_with_supported_kwargs(
         generate_asset_pdf,
@@ -2591,14 +2612,22 @@ def revise_application_bundle(
         nationality=getattr(profile, "nationality", None),
     ).get("visa_feasibility_note")
 
-    if cv_asset_obj is not None and cv_asset_obj.ats_score != ats_breakdown["tailored_ats_score"]:
-        cv_asset_obj.ats_score = ats_breakdown["tailored_ats_score"]
-        db.commit()
-        db.refresh(application)
-        current_assets = [
-            a for a in (application.assets or [])
-            if getattr(a, "is_current", True)
-        ]
+    if cv_asset_obj is not None and cv_asset_obj.ats_score != ats_breakdown["ats_keyword_coverage"]:
+        cv_asset_obj.ats_score = ats_breakdown["ats_keyword_coverage"]
+
+    app_score_status = (
+        "scored"
+        if (application.fit_score is not None or ats_breakdown["ats_keyword_coverage"] is not None)
+        else "insufficient_data"
+    )
+    application.ats_keyword_coverage = ats_breakdown["ats_keyword_coverage"]
+    application.score_status = app_score_status
+    db.commit()
+    db.refresh(application)
+    current_assets = [
+        a for a in (application.assets or [])
+        if getattr(a, "is_current", True)
+    ]
 
     assets_payload = [PreparedAssetResponse.model_validate(a) for a in current_assets]
     new_rev_count = int(getattr(application, "revision_count", 0) or 0)
@@ -2616,9 +2645,12 @@ def revise_application_bundle(
         has_manager_addon=bool(application.has_manager_addon),
         payment_required=False,
         wallet_balance=current_user.vacancy_credits or 0,
-        fit_score=ats_breakdown["tailored_ats_score"] or application.fit_score or 92,
+        fit_score=application.fit_score,
+        job_fit_score=application.fit_score,
+        ats_keyword_coverage=ats_breakdown["ats_keyword_coverage"],
         baseline_ats_score=ats_breakdown["baseline_ats_score"],
         tailored_ats_score=ats_breakdown["tailored_ats_score"],
+        score_status=app_score_status,
         matched_keywords=ats_breakdown["matched_keywords"],
         added_keywords=truth_lock["added_keywords"],
         diff_highlights=truth_lock["diff_highlights"],
@@ -2816,7 +2848,7 @@ _GCC_MULTI_INDUSTRY_VACANCIES = [
         "platform": "LinkedIn",
         "location": "Dubai, UAE",
         "posted_at": "Active today",
-        "ats_fit_score": 96,
+        "ats_fit_score": None,
         "salary_range": "AED 22,000 - 30,000 / mo + Equity, Health & Relocation",
         "source_url": "https://www.linkedin.com/jobs/search/?keywords=Full%20Stack%20Software%20Engineer%20Careem&location=Dubai",
         "company_careers_url": "https://www.careem.com/en-ae/careers/",
@@ -2845,7 +2877,7 @@ Ideal Candidate Profile:
         "platform": "LinkedIn",
         "location": "Abu Dhabi, UAE",
         "posted_at": "Active today",
-        "ats_fit_score": 95,
+        "ats_fit_score": None,
         "salary_range": "AED 26,000 - 36,000 / mo + Annual Bonus & Medical",
         "source_url": "https://www.linkedin.com/jobs/search/?keywords=AI%20Engineer%20G42&location=Abu%20Dhabi",
         "company_careers_url": "https://www.g42.ai/careers",
@@ -2869,7 +2901,7 @@ Key Responsibilities:
         "platform": "Bayt",
         "location": "Dubai, UAE",
         "posted_at": "Active today",
-        "ats_fit_score": 94,
+        "ats_fit_score": None,
         "salary_range": "AED 18,000 - 25,000 / mo + Housing & Banking Benefits",
         "source_url": "https://www.bayt.com/en/uae/jobs/?keyword=Senior+Financial+Accountant",
         "company_careers_url": "https://www.emiratesnbd.com/en/careers",
@@ -2893,7 +2925,7 @@ Key Responsibilities:
         "platform": "Indeed",
         "location": "Dubai, UAE",
         "posted_at": "Active today",
-        "ats_fit_score": 93,
+        "ats_fit_score": None,
         "salary_range": "AED 16,000 - 23,000 / mo + Transport & Medical",
         "source_url": "https://ae.indeed.com/jobs?q=Civil+MEP+Project+Engineer+Emaar",
         "company_careers_url": "https://properties.emaar.com/en/careers/",
@@ -2917,7 +2949,7 @@ Key Responsibilities:
         "platform": "LinkedIn",
         "location": "Abu Dhabi, UAE",
         "posted_at": "Active today",
-        "ats_fit_score": 94,
+        "ats_fit_score": None,
         "salary_range": "AED 13,000 - 18,500 / mo + Accommodation, Flight & CME",
         "source_url": "https://www.linkedin.com/jobs/search/?keywords=Registered%20Nurse%20Cleveland%20Clinic%20Abu%20Dhabi",
         "company_careers_url": "https://www.clevelandclinicabudhabi.ae/en/careers",
@@ -2941,7 +2973,7 @@ Key Responsibilities:
         "platform": "LinkedIn",
         "location": "Dubai, UAE",
         "posted_at": "Active today",
-        "ats_fit_score": 92,
+        "ats_fit_score": None,
         "salary_range": "AED 18,000 - 26,000 / mo + Commission & Benefits",
         "source_url": "https://www.linkedin.com/jobs/search/?keywords=Enterprise%20B2B%20Sales%20Manager%20Dubai",
         "company_careers_url": "https://www.majidalfuttaim.com/en/careers",
@@ -2965,7 +2997,7 @@ Key Responsibilities:
         "platform": "Naukrigulf",
         "location": "Dubai, UAE",
         "posted_at": "Active today",
-        "ats_fit_score": 93,
+        "ats_fit_score": None,
         "salary_range": "AED 14,000 - 20,000 / mo + Medical & Annual Bonus",
         "source_url": "https://www.linkedin.com/jobs/search/?keywords=Supply%20Chain%20Operations%20DP%20World",
         "company_careers_url": "https://www.dpworld.com/careers",
@@ -2989,7 +3021,7 @@ Key Responsibilities:
         "platform": "LinkedIn",
         "location": "Dubai, UAE",
         "posted_at": "Active today",
-        "ats_fit_score": 93,
+        "ats_fit_score": None,
         "salary_range": "AED 24,000 - 33,000 / mo + Equity & Hybrid Policy",
         "source_url": "https://www.linkedin.com/jobs/search/?keywords=Product%20Manager%20Talabat%20Dubai",
         "company_careers_url": "https://careers.deliveryhero.com/talabat",
@@ -3013,7 +3045,7 @@ Key Responsibilities:
         "platform": "Indeed",
         "location": "Dubai, UAE",
         "posted_at": "Active today",
-        "ats_fit_score": 91,
+        "ats_fit_score": None,
         "salary_range": "AED 15,000 - 21,000 / mo + Travel Privileges & Medical",
         "source_url": "https://ae.indeed.com/jobs?q=Talent+Acquisition+Partner+Emirates+Group",
         "company_careers_url": "https://www.emiratesgroupcareers.com/",
@@ -3037,7 +3069,7 @@ Key Responsibilities:
         "platform": "CatererGlobal",
         "location": "Abu Dhabi, UAE",
         "posted_at": "Active today",
-        "ats_fit_score": 95,
+        "ats_fit_score": None,
         "salary_range": "AED 7,500 - 10,000 / mo + Accommodation, Meals & Flight",
         "source_url": "https://www.catererglobal.com/jobs/Demi+Chef+De+Partie",
         "company_careers_url": "https://www.mandarinoriental.com/en/careers",
@@ -3059,10 +3091,49 @@ Key Responsibilities:
 _GCC_HOSPITALITY_VACANCIES = _GCC_MULTI_INDUSTRY_VACANCIES
 
 
+def _apply_vacancy_scores(item: dict[str, Any], profile: Optional[Profile]) -> dict[str, Any]:
+    """Computes real job_fit_score and ats_keyword_coverage for a vacancy against user profile."""
+    if profile is None:
+        item["ats_fit_score"] = None
+        item["job_fit_score"] = None
+        item["ats_keyword_coverage"] = None
+        item["score_status"] = "insufficient_data"
+        return item
+
+    v_title = str(item.get("job_title") or "").strip()
+    v_desc = str(item.get("full_description") or item.get("description_snippet") or "").strip()
+    v_skills = [str(s).strip() for s in (item.get("required_skills") or []) if str(s).strip()]
+    jd_combined = " ".join(p for p in [v_desc, " ".join(v_skills)] if p).strip()
+
+    job_fit, fit_status = compute_job_fit_score(
+        profile=profile,
+        job_title=v_title,
+        jd_text=jd_combined,
+    )
+    ats_bd = compute_ats_breakdown(
+        profile=profile,
+        job_title=v_title,
+        jd_text=jd_combined,
+    )
+    ats_cov = ats_bd["ats_keyword_coverage"]
+    if fit_status == "insufficient_data" or (job_fit is None and ats_cov is None):
+        item["ats_fit_score"] = None
+        item["job_fit_score"] = None
+        item["ats_keyword_coverage"] = None
+        item["score_status"] = "insufficient_data"
+    else:
+        item["ats_fit_score"] = job_fit
+        item["job_fit_score"] = job_fit
+        item["ats_keyword_coverage"] = ats_cov
+        item["score_status"] = "scored"
+    return item
+
+
 def _build_dynamic_vacancies_for_query(
     query_text: str,
     location_hint: Optional[str],
     is_admin: bool,
+    profile: Optional[Profile] = None,
 ) -> list[dict[str, Any]]:
     """Uses HunterBot multi-industry search to supplement the catalog for any profession."""
     loc_lower = (location_hint or "").lower()
@@ -3098,14 +3169,17 @@ def _build_dynamic_vacancies_for_query(
         )
         skill_seeds = [tok.capitalize() for tok in q_tokens[:4]] or ["Domain Expertise", "Stakeholder Delivery", "GCC Readiness"]
         careers_url = job.get("company_careers_url") or derive_company_careers_url(company)
-        dynamic_items.append({
+        item = {
             "id": job.get("external_job_id") or f"dyn-{abs(hash((title, company, idx))) % 1000000}",
             "job_title": title,
             "company_name": company,
             "platform": publisher,
             "location": loc,
             "posted_at": job.get("posted_date") or "Recently Posted",
-            "ats_fit_score": max(86, 95 - idx),
+            "ats_fit_score": None,
+            "job_fit_score": None,
+            "ats_keyword_coverage": None,
+            "score_status": "insufficient_data",
             "salary_range": "Competitive GCC Compensation Package",
             "source_url": resolved_url,
             "company_careers_url": careers_url,
@@ -3114,5 +3188,7 @@ def _build_dynamic_vacancies_for_query(
             "description_snippet": desc[:260] + ("..." if len(desc) > 260 else ""),
             "full_description": desc or f"{company} is hiring a {title} in {loc}.",
             "hiring_manager_teaser": f"Department Head - {company}",
-        })
+        }
+        _apply_vacancy_scores(item, profile)
+        dynamic_items.append(item)
     return dynamic_items

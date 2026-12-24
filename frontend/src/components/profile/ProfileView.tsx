@@ -9,6 +9,7 @@ import {
   JobApplication,
   ManagerUnlockResponse,
   MatchedJobVacancy,
+  ScoreStatus,
   UserResponse,
 } from "@/lib/api";
 import { api } from "@/lib/api";
@@ -916,6 +917,18 @@ function JobCard({
 }) {
   const skills = vacancy.required_skills?.slice(0, 4) ?? [];
   const extraSkills = Math.max(0, (vacancy.required_skills?.length ?? 0) - skills.length);
+  const fitScore =
+    vacancy.score_status === "insufficient_data" || vacancy.ats_fit_score == null
+      ? null
+      : (vacancy.job_fit_score ?? vacancy.ats_fit_score);
+  const isScored =
+    vacancy.score_status !== "insufficient_data" &&
+    typeof fitScore === "number" &&
+    Number.isFinite(fitScore);
+  const hasCoverage =
+    isScored &&
+    typeof vacancy.ats_keyword_coverage === "number" &&
+    Number.isFinite(vacancy.ats_keyword_coverage);
 
   return (
     <motion.article
@@ -931,8 +944,26 @@ function JobCard({
             <p className="mt-0.5 truncate text-xs text-[var(--ink-muted)]">
               {[vacancy.company_name, vacancy.location].filter(Boolean).join(" · ")}
             </p>
+            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+              {isScored ? (
+                <>
+                  <span className="rounded-control border border-[var(--status-verified)]/30 bg-[var(--status-verified)]/10 px-2 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-[var(--status-verified)]">
+                    Job Fit: {Math.round(fitScore)}%
+                  </span>
+                  {hasCoverage && (
+                    <span className="rounded-control border hairline bg-[var(--surface-recessed)] px-2 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-[var(--ink-primary)]">
+                      ATS Coverage: {Math.round(vacancy.ats_keyword_coverage!)}%
+                    </span>
+                  )}
+                </>
+              ) : (
+                <span className="rounded-control border hairline bg-[var(--surface-recessed)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--ink-muted)]">
+                  Insufficient data
+                </span>
+              )}
+            </div>
           </div>
-          <FitRing value={vacancy.ats_fit_score} size={50} stroke={4} />
+          <FitRing value={fitScore} status={vacancy.score_status} size={50} stroke={4} />
         </div>
 
         {vacancy.salary_range && (
@@ -994,22 +1025,29 @@ function JobCard({
 
 function FitRing({
   value,
+  status,
   size = 54,
   stroke = 4.5,
   label,
 }: {
-  value: number;
+  value?: number | null;
+  status?: ScoreStatus;
   size?: number;
   stroke?: number;
   label?: string;
 }) {
-  const pct = Math.min(100, Math.max(0, Number.isFinite(value) ? value : 0));
+  const isScored =
+    status !== "insufficient_data" && typeof value === "number" && Number.isFinite(value);
+  const pct = isScored ? Math.min(100, Math.max(0, value)) : 0;
   const radius = (size - stroke) / 2;
   const circumference = 2 * Math.PI * radius;
-  const dash = (pct / 100) * circumference;
+  const dash = isScored ? (pct / 100) * circumference : circumference;
 
   return (
-    <div className="flex flex-col items-center">
+    <div
+      className="flex flex-col items-center"
+      aria-label={isScored ? `${Math.round(pct)}%` : "Insufficient data"}
+    >
       <div className="relative" style={{ width: size, height: size }}>
         <svg width={size} height={size} className="-rotate-90" aria-hidden="true">
           <circle
@@ -1025,17 +1063,19 @@ function FitRing({
             cy={size / 2}
             r={radius}
             fill="none"
-            stroke="var(--status-verified)"
+            stroke={isScored ? "var(--status-verified)" : "var(--border-hairline-strong)"}
             strokeWidth={stroke}
             strokeLinecap="round"
             strokeDasharray={`${dash} ${circumference}`}
           />
         </svg>
         <span
-          className="absolute inset-0 flex items-center justify-center font-mono font-semibold tabular-nums text-[var(--ink-primary)]"
-          style={{ fontSize: size <= 60 ? 12 : 18 }}
+          className={`absolute inset-0 flex items-center justify-center font-mono font-semibold tabular-nums ${
+            isScored ? "text-[var(--ink-primary)]" : "text-[var(--ink-muted)]"
+          }`}
+          style={{ fontSize: isScored ? (size <= 60 ? 12 : 18) : 10 }}
         >
-          {Math.round(pct)}%
+          {isScored ? `${Math.round(pct)}%` : "N/A"}
         </span>
       </div>
       {label && (

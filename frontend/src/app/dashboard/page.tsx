@@ -1677,12 +1677,23 @@ export default function DashboardPage() {
                       job.job_url ||
                       `https://www.linkedin.com/jobs/search/?keywords=${encodeURIComponent(`${job.job_title} ${job.company_name}`)}`;
                     const isCardUnlocked = Boolean(sessionUnlocked?.is_unlocked || existingUnlockedApp?.is_unlocked);
-                    const cardTailoredScore =
-                      sessionUnlocked?.tailored_ats_score ||
-                      sessionUnlocked?.fit_score ||
-                      existingUnlockedApp?.fit_score ||
-                      92;
-                    const cardBaselineScore = sessionUnlocked?.baseline_ats_score;
+                    const cardScoreStatus = sessionUnlocked?.score_status ?? existingUnlockedApp?.score_status;
+                    const cardJobFitScore =
+                      sessionUnlocked?.job_fit_score ??
+                      sessionUnlocked?.fit_score ??
+                      existingUnlockedApp?.job_fit_score ??
+                      existingUnlockedApp?.fit_score ??
+                      null;
+                    const cardAtsCoverage =
+                      sessionUnlocked?.ats_keyword_coverage ??
+                      sessionUnlocked?.tailored_ats_score ??
+                      existingUnlockedApp?.ats_keyword_coverage ??
+                      existingUnlockedApp?.tailored_ats_score ??
+                      null;
+                    const cardBaselineScore =
+                      sessionUnlocked?.baseline_ats_score ??
+                      existingUnlockedApp?.baseline_ats_score ??
+                      null;
                     const cardKeywords = (
                       sessionUnlocked?.matched_keywords?.length
                         ? sessionUnlocked.matched_keywords
@@ -1776,13 +1787,32 @@ export default function DashboardPage() {
                                   {flag}
                                 </span>
                               ))}
-                              {isCardUnlocked && (
-                                <span className="px-2 py-0.5 rounded-control border border-[var(--status-verified)]/35 bg-[var(--status-verified)]/15 text-[var(--status-verified)] font-semibold tabular-nums">
-                                  {cardBaselineScore && cardBaselineScore > 0
-                                    ? `Estimated Keyword Alignment: ${cardBaselineScore}% -> ${cardTailoredScore}%`
-                                    : `Unlocked · ${cardTailoredScore}% Estimated Keyword Alignment`}
-                                </span>
-                              )}
+                              {isCardUnlocked && (() => {
+                                const hasFit = typeof cardJobFitScore === "number" && Number.isFinite(cardJobFitScore);
+                                const hasCoverage = typeof cardAtsCoverage === "number" && Number.isFinite(cardAtsCoverage);
+                                const hasBaseline = typeof cardBaselineScore === "number" && Number.isFinite(cardBaselineScore);
+                                if (cardScoreStatus === "insufficient_data" || (!hasFit && !hasCoverage)) {
+                                  return (
+                                    <span className="px-2 py-0.5 rounded-control border hairline bg-[var(--surface-recessed)] text-[var(--ink-muted)] font-semibold">
+                                      Insufficient data
+                                    </span>
+                                  );
+                                }
+                                const parts: string[] = [];
+                                if (hasFit) parts.push(`Job Fit: ${Math.round(cardJobFitScore)}%`);
+                                if (hasCoverage) {
+                                  parts.push(
+                                    hasBaseline
+                                      ? `ATS Keyword Coverage: ${Math.round(cardBaselineScore)}% -> ${Math.round(cardAtsCoverage)}%`
+                                      : `ATS Keyword Coverage: ${Math.round(cardAtsCoverage)}%`
+                                  );
+                                }
+                                return (
+                                  <span className="px-2 py-0.5 rounded-control border border-[var(--status-verified)]/35 bg-[var(--status-verified)]/15 text-[var(--status-verified)] font-semibold tabular-nums">
+                                    {parts.join(" · ")}
+                                  </span>
+                                );
+                              })()}
                             </div>
                             <h4 className="text-base font-bold text-[var(--ink-primary)] tracking-tight">
                               {job.job_title}
@@ -2096,12 +2126,26 @@ export default function DashboardPage() {
                       return true;
                     })
                     .map((app) => {
+                    const displayFitScore = app.job_fit_score ?? app.fit_score;
+                    const isAppScored =
+                      app.score_status !== "insufficient_data" &&
+                      typeof displayFitScore === "number" &&
+                      Number.isFinite(displayFitScore);
+                    const clampedFitScore = isAppScored
+                      ? Math.max(0, Math.min(100, Math.round(displayFitScore)))
+                      : 0;
+                    const appAtsCoverage = app.ats_keyword_coverage ?? app.tailored_ats_score;
+                    const hasAppCoverage =
+                      app.score_status !== "insufficient_data" &&
+                      typeof appAtsCoverage === "number" &&
+                      Number.isFinite(appAtsCoverage);
                     const radius = 22;
                     const circumference = 2 * Math.PI * radius;
-                    const ringColor =
-                      app.fit_score >= 80
+                    const ringColor = !isAppScored
+                      ? "stroke-[var(--border-hairline-strong)]"
+                      : clampedFitScore >= 80
                         ? "stroke-[var(--status-verified)]"
-                        : app.fit_score >= 60
+                        : clampedFitScore >= 60
                           ? "stroke-[var(--accent-brass)]"
                           : "stroke-[var(--status-critical)]";
                     const followupDue = isAppFollowupDue(app);
@@ -2115,7 +2159,11 @@ export default function DashboardPage() {
                         }`}
                       >
                         <div className="flex items-start sm:items-center gap-4 flex-1">
-                          <div className="relative w-14 h-14 shrink-0 flex items-center justify-center">
+                          <div
+                            className="relative w-14 h-14 shrink-0 flex items-center justify-center"
+                            aria-label={isAppScored ? `Job Fit ${clampedFitScore}%` : "Insufficient data"}
+                            title={isAppScored ? `Job Fit: ${clampedFitScore}%` : "Insufficient data"}
+                          >
                             <svg className="w-full h-full transform -rotate-90" viewBox="0 0 56 56">
                               <circle cx="28" cy="28" r={radius} stroke="oklch(0.945 0.011 85 / 0.1)" strokeWidth="4.5" fill="transparent" />
                               <circle
@@ -2125,18 +2173,34 @@ export default function DashboardPage() {
                                 className={ringColor}
                                 strokeWidth="4.5"
                                 strokeDasharray={circumference}
-                                strokeDashoffset={circumference - ((app.fit_score || 0) / 100) * circumference}
+                                strokeDashoffset={isAppScored ? circumference - (clampedFitScore / 100) * circumference : 0}
                                 strokeLinecap="round"
                                 fill="transparent"
                               />
                             </svg>
-                            <span className="absolute font-mono text-xs font-semibold tabular-nums text-[var(--ink-primary)]">{app.fit_score}%</span>
+                            <span
+                              className={`absolute font-mono font-semibold tabular-nums ${
+                                isAppScored ? "text-xs text-[var(--ink-primary)]" : "text-[10px] text-[var(--ink-muted)]"
+                              }`}
+                            >
+                              {isAppScored ? `${clampedFitScore}%` : "N/A"}
+                            </span>
                           </div>
 
                           <div className="space-y-1.5 flex-1">
                             <div className="flex items-center gap-2 flex-wrap">
                               <h3 className="font-semibold text-[var(--ink-primary)] text-sm">{app.job_posting?.job_title}</h3>
                               <span className="text-xs text-[var(--ink-muted)]">at {app.job_posting?.company_name}</span>
+                              {isAppScored ? (
+                                <span className="font-mono text-[10px] px-2 py-0.5 rounded-control border hairline bg-[var(--surface-recessed)] text-[var(--ink-primary)] tabular-nums">
+                                  Job Fit: {clampedFitScore}%
+                                  {hasAppCoverage ? ` · ATS Coverage: ${Math.round(appAtsCoverage)}%` : ""}
+                                </span>
+                              ) : (
+                                <span className="font-mono text-[10px] px-2 py-0.5 rounded-control border hairline bg-[var(--surface-recessed)] text-[var(--ink-muted)]">
+                                  Insufficient data
+                                </span>
+                              )}
                               <span className="font-mono text-[10px] px-2 py-0.5 rounded-control border hairline bg-[var(--surface-recessed)] text-[var(--ink-muted)] uppercase">
                                 {app.status.replace("_", " ")}
                               </span>
@@ -2598,10 +2662,14 @@ export default function DashboardPage() {
 
         {/* Tab 3: Analytics View (Live Pipeline Telemetry — zero fabricated figures) */}
         {mainTab === "analytics" && (() => {
-          const scored = applications.filter((a) => typeof a.fit_score === "number" && Number.isFinite(a.fit_score));
+          const scored = applications.filter((a) => {
+            if (a.score_status === "insufficient_data") return false;
+            const scoreVal = a.job_fit_score ?? a.fit_score;
+            return typeof scoreVal === "number" && Number.isFinite(scoreVal);
+          });
           const avgScore = scored.length > 0
-            ? `${Math.round(scored.reduce((acc, item) => acc + (item.fit_score || 0), 0) / scored.length)}%`
-            : "—";
+            ? `${Math.round(scored.reduce((acc, item) => acc + ((item.job_fit_score ?? item.fit_score) ?? 0), 0) / scored.length)}%`
+            : "Insufficient data";
           const unlockedManagersCount = applications.filter((a) => a.has_unlocked_manager).length;
           const readyPacksCount = applications.filter((a) => a.status === "package_ready" || a.status === "outreach_sent").length;
           const outreachSentCount = applications.filter((a) => a.status === "outreach_sent" || a.application_status === "applied" || a.application_status === "interview" || a.application_status === "offer").length;
@@ -2611,13 +2679,13 @@ export default function DashboardPage() {
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-px overflow-hidden rounded-panel border hairline bg-[var(--border-hairline)]">
                 <div className="bg-[var(--surface-elevated)] p-5 space-y-1">
                   <span className="font-mono text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">
-                    Mean Keyword Alignment
+                    Mean Job Fit
                   </span>
-                  <div className="font-mono text-3xl font-semibold tabular-nums text-[var(--status-verified)]">
+                  <div className={`font-mono font-semibold tabular-nums ${scored.length > 0 ? "text-3xl text-[var(--status-verified)]" : "text-lg text-[var(--ink-muted)]"}`}>
                     {avgScore}
                   </div>
                   <p className="text-xs text-[var(--ink-muted)]">
-                    Across {scored.length} analyzed role{scored.length === 1 ? "" : "s"}
+                    Across {scored.length} scored role{scored.length === 1 ? "" : "s"}
                   </p>
                 </div>
 
@@ -2707,7 +2775,7 @@ export default function DashboardPage() {
                     {asset.asset_type === "cover_letter" && "Cover Letter"}
                     {asset.asset_type === "prep_pack" && "Prep & Simulator"}
                     {asset.asset_type === "brief" && "Role Brief"}
-                    {asset.ats_score && ` (${asset.ats_score}%)`}
+                    {typeof asset.ats_score === "number" && Number.isFinite(asset.ats_score) && ` (${Math.round(asset.ats_score)}%)`}
                   </button>
                 ))}
 
@@ -3382,9 +3450,9 @@ ${user?.email?.split("@")[0] || "Candidate"}`;
                             {currentAsset.asset_type === "prep_pack" && "Written STAR Strategy & Mock Questions"}
                             {currentAsset.asset_type === "brief" && "Company Intelligence Brief"}
                           </h4>
-                          {currentAsset.ats_score && (
+                          {typeof currentAsset.ats_score === "number" && Number.isFinite(currentAsset.ats_score) && (
                             <span className="font-mono text-[11px] font-semibold tabular-nums text-[var(--status-verified)] bg-[var(--status-verified)]/10 border border-[var(--status-verified)]/30 px-2.5 py-0.5 rounded-control">
-                              Alignment: {currentAsset.ats_score}%
+                              ATS Keyword Coverage: {Math.round(currentAsset.ats_score)}%
                             </span>
                           )}
                         </div>
