@@ -13,6 +13,7 @@ import JourneyStepper from "@/components/JourneyStepper";
 import { TACTILE_SPRING } from "@/components/motion/MotionSystem";
 import {
   api,
+  ApiStructuredError,
   ApplicationDetail,
   DiscoveryGenerateResponse,
   HunterJob,
@@ -84,6 +85,11 @@ export default function DashboardPage() {
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [profileGateNotice, setProfileGateNotice] = useState<{
+    message: string;
+    redirectTo: string;
+    suggestedSkills?: string[];
+  } | null>(null);
   const [walletPulsing, setWalletPulsing] = useState(false);
 
   // Line Manager Finder & Unlock
@@ -516,6 +522,7 @@ export default function DashboardPage() {
 
   const handleGenerateApplication = async (job: HunterJob, cardIndex?: number) => {
     setError("");
+    setProfileGateNotice(null);
     const isFirstFree = !isAdmin && (user?.free_unlocks_used ?? 0) === 0;
     if (!isAdmin && !hasSub && !isFirstFree && vacancyCreditsLeft < 10) {
       setPaymentModalTier("tier_single_unlock_10");
@@ -572,10 +579,47 @@ export default function DashboardPage() {
       if (me) setUser(me);
       triggerWalletPulse();
     } catch (err: any) {
+      const structuredErr = err instanceof ApiStructuredError ? err : null;
+      const errRecord = err && typeof err === "object" ? (err as Record<string, unknown>) : null;
+      const errCode =
+        structuredErr?.code ?? (typeof errRecord?.code === "string" ? errRecord.code : undefined);
+      const errRedirectTo =
+        structuredErr?.redirectTo ??
+        (typeof errRecord?.redirectTo === "string"
+          ? errRecord.redirectTo
+          : typeof errRecord?.redirect_to === "string"
+            ? errRecord.redirect_to
+            : undefined);
+      const errSuggestedSkills =
+        structuredErr?.suggestedSkills ??
+        (Array.isArray(errRecord?.suggestedSkills)
+          ? errRecord.suggestedSkills.filter((s): s is string => typeof s === "string")
+          : Array.isArray(errRecord?.suggested_skills)
+            ? errRecord.suggested_skills.filter((s): s is string => typeof s === "string")
+            : undefined);
+
       let msg = "Failed to generate application package. Please try again.";
       if (err instanceof Error) msg = err.message;
       else if (typeof err === "string") msg = err;
-      else if (err && typeof err === "object") msg = err.message || err.detail || JSON.stringify(err);
+      else if (errRecord) {
+        msg =
+          (typeof errRecord.message === "string" && errRecord.message) ||
+          (typeof errRecord.detail === "string" && errRecord.detail) ||
+          JSON.stringify(err);
+      }
+
+      if (errCode === "profile_required" || errRedirectTo) {
+        setProfileGateNotice({
+          message:
+            msg ||
+            "Please complete and verify your career profile before generating a tailored CV or application pack.",
+          redirectTo: errRedirectTo || "/onboarding",
+          suggestedSkills:
+            errSuggestedSkills && errSuggestedSkills.length > 0 ? errSuggestedSkills : undefined,
+        });
+        return;
+      }
+
       setError(msg);
     } finally {
       setGeneratingJobId(null);
@@ -1183,6 +1227,65 @@ export default function DashboardPage() {
         {refundToast && (
           <div className="fixed top-16 right-4 z-50 rounded-panel border border-[var(--status-critical)]/50 bg-[var(--surface-elevated)] px-4 py-3 shadow-ledger text-xs font-semibold text-[var(--status-critical)]">
             Search failed. Credit refunded.
+          </div>
+        )}
+
+        {profileGateNotice && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="ledger-panel border-[var(--accent-brass)]/50 bg-[var(--accent-brass)]/5 rounded-panel px-4 py-4 space-y-3"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+              <div className="space-y-1.5 min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--accent-brass)]">
+                    Profile Verification Required
+                  </span>
+                </div>
+                <p className="text-xs sm:text-sm font-medium text-[var(--ink-primary)] leading-relaxed">
+                  {profileGateNotice.message}
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <Link
+                  href={profileGateNotice.redirectTo}
+                  className="brass-cta whitespace-nowrap"
+                >
+                  Complete Profile →
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => setProfileGateNotice(null)}
+                  className="slate-ghost"
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+
+            {profileGateNotice.suggestedSkills && profileGateNotice.suggestedSkills.length > 0 && (
+              <div className="ledger-recessed rounded-control p-3 space-y-2 border hairline">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
+                    Unverified Role Suggestions (Not Saved to Profile)
+                  </span>
+                  <span className="text-[11px] text-[var(--ink-muted)]">
+                    Review and add only skills you genuinely hold when completing your profile.
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {profileGateNotice.suggestedSkills.map((skill) => (
+                    <span
+                      key={skill}
+                      className="px-2.5 py-1 rounded-control text-[11px] font-medium border hairline bg-[var(--surface-elevated)] text-[var(--ink-muted)]"
+                    >
+                      {skill}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
 

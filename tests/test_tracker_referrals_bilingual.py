@@ -127,7 +127,31 @@ def test_viral_referral_loop_credits_referrer_once_on_first_free_unlock(client, 
     assert me_a_mid["referral_count"] == 1
     assert me_a_mid["vacancy_credits"] == initial_vac_credits
 
-    # Referred friend claims their 1st FREE job -> Option A paid-only: referrer gets 0 credits yet
+    # Referred friend completes verified profile before claiming 1st FREE job -> Option A paid-only: referrer gets 0 credits yet
+    user_b = db_session.query(User).filter(User.email == "friend.sara@gmail.com").first()
+    assert user_b is not None
+    db_session.add(
+        Profile(
+            user_id=user_b.id,
+            first_name="Sara",
+            last_name="Hassan",
+            current_location="Dubai, UAE",
+            target_job_title="Product Manager",
+            skills=["Product Strategy", "Fintech", "Roadmapping"],
+            experience=[
+                {
+                    "title": "Associate Product Manager",
+                    "company": "PayTech UAE",
+                    "duration": "2022 - Present",
+                    "highlights": ["Led mobile checkout conversion"],
+                }
+            ],
+            education=[{"degree": "B.Sc. Business Analytics", "institution": "AUD"}],
+            completion_percentage=100,
+        )
+    )
+    db_session.commit()
+
     unlock_b = client.post(
         "/api/v1/applications/generate",
         headers=headers_b,
@@ -138,7 +162,7 @@ def test_viral_referral_loop_credits_referrer_once_on_first_free_unlock(client, 
             "language": "en",
         },
     )
-    assert unlock_b.status_code == 200
+    assert unlock_b.status_code == 200, unlock_b.text
     assert unlock_b.json()["is_free"] is True
     assert unlock_b.json()["free_unlocks_used"] == 1
 
@@ -146,7 +170,6 @@ def test_viral_referral_loop_credits_referrer_once_on_first_free_unlock(client, 
     assert me_a_after_free["vacancy_credits"] == initial_vac_credits
 
     # Friend completes first confirmed paid AED >= 10 transaction -> referrer earns +10 credits once
-    user_b = db_session.query(User).filter(User.email == "friend.sara@gmail.com").first()
     user_a = db_session.query(User).filter(User.email == "referrer.ali@gmail.com").first()
     gateway = PaymentGateway(db_session)
     checkout = gateway.create_checkout_session(

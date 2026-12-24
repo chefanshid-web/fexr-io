@@ -815,6 +815,7 @@ export interface DiscoveryGenerateResponse {
   diff_highlights?: string[];
   matched_skills: string[];
   missing_skills: string[];
+  suggested_skills?: string[];
   assets: PreparedAsset[];
   revision_count?: number;
   revisions_remaining?: number;
@@ -928,6 +929,34 @@ export interface HunterJob {
   warning_flags?: string[];
   match_rationale?: string | null;
   company_careers_url?: string | null;
+}
+
+export class ApiStructuredError extends Error {
+  status: number;
+  code?: string;
+  redirectTo?: string;
+  suggestedSkills?: string[];
+  detail?: unknown;
+
+  constructor(
+    message: string,
+    options: {
+      status: number;
+      code?: string;
+      redirectTo?: string;
+      suggestedSkills?: string[];
+      detail?: unknown;
+    }
+  ) {
+    super(message);
+    this.name = "ApiStructuredError";
+    this.status = options.status;
+    this.code = options.code;
+    this.redirectTo = options.redirectTo;
+    this.suggestedSkills = options.suggestedSkills;
+    this.detail = options.detail;
+    Object.setPrototypeOf(this, ApiStructuredError.prototype);
+  }
 }
 
 class ApiClient {
@@ -1061,30 +1090,74 @@ class ApiClient {
     return this.refreshPromise;
   }
 
-  private async extractErrorMessage(response: Response, fallback: string): Promise<string> {
-    const errorData = await response.json().catch(() => ({}));
-    if (typeof errorData.detail === "string" && errorData.detail.trim()) {
-      return errorData.detail;
-    }
-    if (Array.isArray(errorData.detail)) {
-      const joined = errorData.detail
-        .map((item: any) => {
+  private async buildApiError(response: Response, fallback: string): Promise<ApiStructuredError> {
+    const errorData: Record<string, unknown> = await response.json().catch(() => ({}));
+    const rawDetail = errorData.detail;
+
+    let message = "";
+    if (typeof rawDetail === "string" && rawDetail.trim()) {
+      message = rawDetail;
+    } else if (Array.isArray(rawDetail)) {
+      const joined = rawDetail
+        .map((item: unknown) => {
           if (typeof item === "string") return item;
-          const field = Array.isArray(item.loc) ? item.loc.slice(1).join(".") : "";
-          const message = item.msg || item.message || JSON.stringify(item);
-          return field ? `${field}: ${message}` : message;
+          if (item && typeof item === "object") {
+            const rec = item as Record<string, unknown>;
+            const field = Array.isArray(rec.loc) ? rec.loc.slice(1).join(".") : "";
+            const itemMsg =
+              (typeof rec.msg === "string" && rec.msg) ||
+              (typeof rec.message === "string" && rec.message) ||
+              JSON.stringify(item);
+            return field ? `${field}: ${itemMsg}` : itemMsg;
+          }
+          return String(item);
         })
         .join(" | ");
-      if (joined) return joined;
+      if (joined) message = joined;
+    } else if (rawDetail && typeof rawDetail === "object") {
+      const detailObj = rawDetail as Record<string, unknown>;
+      message =
+        (typeof detailObj.msg === "string" && detailObj.msg) ||
+        (typeof detailObj.message === "string" && detailObj.message) ||
+        JSON.stringify(rawDetail);
     }
-    if (errorData.detail && typeof errorData.detail === "object") {
-      return (
-        errorData.detail.msg ||
-        errorData.detail.message ||
-        JSON.stringify(errorData.detail)
-      );
+
+    if (!message) {
+      message =
+        (typeof errorData.message === "string" && errorData.message) ||
+        fallback ||
+        `API Error (${response.status}): ${response.statusText}`;
     }
-    return errorData.message || fallback || `API Error (${response.status}): ${response.statusText}`;
+
+    const structuredSource =
+      rawDetail && typeof rawDetail === "object" && !Array.isArray(rawDetail)
+        ? (rawDetail as Record<string, unknown>)
+        : errorData;
+
+    const code = typeof structuredSource.code === "string" ? structuredSource.code : undefined;
+    const redirectTo =
+      typeof structuredSource.redirect_to === "string"
+        ? structuredSource.redirect_to
+        : typeof structuredSource.redirectTo === "string"
+          ? structuredSource.redirectTo
+          : undefined;
+    const rawSkills = structuredSource.suggested_skills ?? structuredSource.suggestedSkills;
+    const suggestedSkills = Array.isArray(rawSkills)
+      ? rawSkills.filter((skill): skill is string => typeof skill === "string" && skill.trim().length > 0)
+      : undefined;
+
+    return new ApiStructuredError(message, {
+      status: response.status,
+      code,
+      redirectTo,
+      suggestedSkills,
+      detail: rawDetail !== undefined ? rawDetail : errorData,
+    });
+  }
+
+  private async extractErrorMessage(response: Response, fallback: string): Promise<string> {
+    const apiError = await this.buildApiError(response, fallback);
+    return apiError.message;
   }
 
   private async fetchWithAuthRetry(
@@ -1201,11 +1274,10 @@ class ApiClient {
     }
 
     if (!response.ok) {
-      const msg = await this.extractErrorMessage(
+      throw await this.buildApiError(
         response,
         `API Error (${response.status}): ${response.statusText}`
       );
-      throw new Error(msg);
     }
 
     if (response.status === 204) {

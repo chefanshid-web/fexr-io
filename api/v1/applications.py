@@ -103,6 +103,154 @@ def _clean_person_name(name: Optional[str], fallback: str = "Candidate") -> str:
     return cleaned or fallback
 
 
+_ROLE_SKILL_SUGGESTIONS: dict[str, list[str]] = {
+    "tech": ["Software Engineering", "System Architecture", "APIs", "Problem Solving"],
+    "finance": ["Financial Reporting", "IFRS", "Audit & Tax", "Financial Modeling"],
+    "healthcare": ["Patient Care", "Clinical Compliance", "EMR Documentation", "Quality & Safety"],
+    "engineering": ["Project Delivery", "Technical Design", "QA/QC", "HSE Compliance"],
+    "sales_marketing": ["B2B Pipeline", "Campaign Strategy", "CRM & Analytics", "Stakeholder Management"],
+    "operations": ["Process Optimization", "Cross-Functional Coordination", "KPI Execution", "Vendor Management"],
+    "hospitality": ["Service Excellence", "HACCP & Quality", "Operations Management", "Team Leadership"],
+}
+
+
+def _suggest_role_skills(job_title: str) -> list[str]:
+    """Returns optional role-based skill suggestions for display only (never saved to DB or profile.skills)."""
+    from bots.hunter_bot import _detect_job_domain
+
+    domain_key = _detect_job_domain(job_title or "")
+    suggestions = _ROLE_SKILL_SUGGESTIONS.get(
+        domain_key,
+        ["Domain Execution", "Operations Management", "Communication", "Leadership"],
+    )
+    return list(suggestions)
+
+
+def _has_non_empty_evidence_items(items: Any) -> bool:
+    if not isinstance(items, (list, tuple)) or not items:
+        return False
+    for item in items:
+        if isinstance(item, str):
+            cleaned = item.strip()
+            if cleaned and not is_placeholder_text(cleaned):
+                return True
+        elif isinstance(item, dict):
+            for val in item.values():
+                if isinstance(val, str):
+                    if val.strip() and not is_placeholder_text(val.strip()):
+                        return True
+                elif isinstance(val, (list, tuple)):
+                    if _has_non_empty_evidence_items(val):
+                        return True
+                elif val is not None and bool(val):
+                    return True
+        elif item is not None and bool(item):
+            return True
+    return False
+
+
+def _has_real_identity_text(value: Any) -> bool:
+    cleaned = str(value or "").strip()
+    if not cleaned or is_placeholder_text(cleaned):
+        return False
+    if cleaned.lower() in {"candidate", "user"}:
+        return False
+    return True
+
+
+def _is_verified_complete_profile(profile: Optional[Profile]) -> tuple[bool, str]:
+    """Checks whether a candidate profile is present and has real verified evidence before generation."""
+    if profile is None:
+        return (False, "/onboarding")
+
+    completion = int(getattr(profile, "completion_percentage", 0) or 0)
+    if completion < 30:
+        return (False, "/profile")
+
+    raw_intake = getattr(profile, "raw_intake_answers", None)
+    raw_intake_dict = raw_intake if isinstance(raw_intake, dict) else {}
+    raw_cv_text = str(
+        getattr(profile, "raw_cv_text", None)
+        or raw_intake_dict.get("raw_cv_text")
+        or ""
+    ).strip()
+
+    vp = getattr(profile, "verified_profile", None)
+    if hasattr(vp, "model_dump"):
+        vp_dict = vp.model_dump()
+    elif isinstance(vp, dict):
+        vp_dict = vp
+    else:
+        vp_dict = {}
+
+    has_verified_profile_evidence = False
+    if vp_dict:
+        career_keys = ("skills", "experience", "education", "work_history", "education_history", "summary", "languages")
+        if any(k in vp_dict for k in career_keys):
+            for k in career_keys:
+                val = vp_dict.get(k)
+                if isinstance(val, str):
+                    if val.strip() and not is_placeholder_text(val.strip()):
+                        has_verified_profile_evidence = True
+                        break
+                elif isinstance(val, (list, tuple)):
+                    if _has_non_empty_evidence_items(val):
+                        has_verified_profile_evidence = True
+                        break
+                elif val is not None and bool(val):
+                    has_verified_profile_evidence = True
+                    break
+        else:
+            for val in vp_dict.values():
+                if isinstance(val, str):
+                    if val.strip() and not is_placeholder_text(val.strip()):
+                        has_verified_profile_evidence = True
+                        break
+                elif isinstance(val, (list, tuple)):
+                    if _has_non_empty_evidence_items(val):
+                        has_verified_profile_evidence = True
+                        break
+                elif val is not None and bool(val):
+                    has_verified_profile_evidence = True
+                    break
+
+    has_evidence = any(
+        [
+            _has_non_empty_evidence_items(getattr(profile, "skills", None)),
+            _has_non_empty_evidence_items(getattr(profile, "work_history", None)),
+            _has_non_empty_evidence_items(getattr(profile, "experience", None)),
+            _has_non_empty_evidence_items(getattr(profile, "education_history", None)),
+            _has_non_empty_evidence_items(getattr(profile, "education", None)),
+            bool(raw_cv_text and not is_placeholder_text(raw_cv_text)),
+            has_verified_profile_evidence,
+        ]
+    )
+    if not has_evidence:
+        return (False, "/profile")
+
+    full_name = " ".join(
+        part
+        for part in (
+            str(getattr(profile, "first_name", "") or "").strip(),
+            str(getattr(profile, "last_name", "") or "").strip(),
+        )
+        if part
+    )
+    has_identity = any(
+        [
+            _has_real_identity_text(full_name),
+            _has_real_identity_text(getattr(profile, "headline", None)),
+            _has_real_identity_text(getattr(profile, "target_job_title", None)),
+            _has_real_identity_text(vp_dict.get("full_name")),
+            _has_real_identity_text(vp_dict.get("headline_role")),
+        ]
+    )
+    if not has_identity:
+        return (False, "/profile")
+
+    return (True, "")
+
+
 def _safe_ascii_filename_part(value: str, fallback: str = "Document") -> str:
     """Sanitizes header filename parts into safe ASCII while preserving hyphens and underscores."""
     normalized = unicodedata.normalize("NFKD", str(value or ""))
@@ -687,6 +835,22 @@ def _execute_discovery_generation(
             detail="Only Admin accounts can generate applications on behalf of third-party candidates.",
         )
 
+    override = payload.candidate_override
+    profile: Any = None
+    if override is None:
+        profile = db.query(Profile).filter(Profile.user_id == current_user.id).first()
+        is_complete, redirect_to = _is_verified_complete_profile(profile)
+        if not is_complete:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail={
+                    "code": "profile_required",
+                    "message": "Please complete and verify your career profile before generating a tailored CV or application pack.",
+                    "redirect_to": redirect_to,
+                    "suggested_skills": _suggest_role_skills(payload.job_title),
+                },
+            )
+
     # Row-lock User to prevent concurrent first-free-unlock race exploits
     locked_user = db.query(User).filter(User.id == current_user.id).with_for_update().first()
     if locked_user is not None:
@@ -728,10 +892,10 @@ def _execute_discovery_generation(
             payment_required=True,
             checkout_url=checkout["checkout_url"],
             wallet_balance=wallet_credits,
+            suggested_skills=_suggest_role_skills(payload.job_title),
             message=f"Free application already used. Checkout of {amount} AED (+ 1.50 AED fee) required to unlock.",
         )
 
-    override = payload.candidate_override
     effective_delivery_email = (
         (payload.delivery_email or (override.email if override else None) or current_user.email or "")
         .strip()
@@ -918,46 +1082,6 @@ def _execute_discovery_generation(
             photo_mode=override_photo_mode,
             photo_data=override_photo_data,
         )
-    else:
-        # Ensure a Profile exists (auto-provision baseline if Admin/user skipped onboarding)
-        profile = db.query(Profile).filter(Profile.user_id == current_user.id).first()
-        if not profile:
-            from bots.hunter_bot import _detect_job_domain
-            email_prefix = _clean_person_name(
-                current_user.email.split("@")[0].replace(".", " ").title(),
-                fallback="Candidate",
-            )
-            domain_key = _detect_job_domain(payload.job_title)
-            domain_defaults = {
-                "tech": ("Technology & Software Engineering", ["Software Engineering", "System Architecture", "APIs", "Problem Solving"]),
-                "finance": ("Finance & Accounting", ["Financial Reporting", "IFRS", "Audit & Tax", "Financial Modeling"]),
-                "healthcare": ("Healthcare & Clinical Services", ["Patient Care", "Clinical Compliance", "EMR Documentation", "Quality & Safety"]),
-                "engineering": ("Engineering & Construction", ["Project Delivery", "Technical Design", "QA/QC", "HSE Compliance"]),
-                "sales_marketing": ("Sales, Growth & Marketing", ["B2B Pipeline", "Campaign Strategy", "CRM & Analytics", "Stakeholder Management"]),
-                "operations": ("Operations, Logistics & Corporate", ["Process Optimization", "Cross-Functional Coordination", "KPI Execution", "Vendor Management"]),
-                "hospitality": ("Hospitality & Culinary", ["Service Excellence", "HACCP & Quality", "Operations Management", "Team Leadership"]),
-            }
-            inferred_ind, inferred_skills = domain_defaults.get(
-                domain_key,
-                ("Enterprise & Operations", ["Domain Execution", "Operations Management", "Communication", "Leadership"]),
-            )
-            _, _, baseline_loc = resolve_candidate_location(raw_location=str(payload.location or "").strip())
-            profile = Profile(
-                user_id=current_user.id,
-                first_name=email_prefix or "Candidate",
-                last_name="",
-                current_location=baseline_loc or None,
-                target_countries=["uae"],
-                target_job_title=payload.job_title,
-                target_industry=inferred_ind,
-                skills=inferred_skills,
-                experience=[],
-                education=[],
-                completion_percentage=50,
-            )
-            db.add(profile)
-            db.commit()
-            db.refresh(profile)
 
     resolved_apply_url = resolve_job_apply_url(
         company_name=payload.company_name,
@@ -1214,6 +1338,15 @@ def _execute_discovery_generation(
         ]
 
     assets_payload = [PreparedAssetResponse.model_validate(a) for a in current_assets]
+    existing_profile_skills_lower = {
+        str(s).strip().lower()
+        for s in (getattr(profile, "skills", None) or [])
+        if str(s).strip()
+    }
+    suggested_skills_for_display = [
+        s for s in _suggest_role_skills(payload.job_title)
+        if s.lower() not in existing_profile_skills_lower
+    ]
 
     return DiscoveryGenerateResponse(
         application_id=str(application.id),
@@ -1236,6 +1369,7 @@ def _execute_discovery_generation(
         diff_highlights=truth_lock["diff_highlights"],
         matched_skills=list(application.matched_skills or []),
         missing_skills=list(application.missing_skills or []),
+        suggested_skills=suggested_skills_for_display,
         assets=assets_payload,
         revision_count=int(getattr(application, "revision_count", 0) or 0),
         revisions_remaining=max(0, 1 - int(getattr(application, "revision_count", 0) or 0)),

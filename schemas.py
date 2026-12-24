@@ -1091,6 +1091,7 @@ class DiscoveryGenerateResponse(BaseModel):
     diff_highlights: List[str] = Field(default_factory=list)
     matched_skills: List[str] = Field(default_factory=list)
     missing_skills: List[str] = Field(default_factory=list)
+    suggested_skills: List[str] = Field(default_factory=list)
     assets: List[PreparedAssetResponse] = Field(default_factory=list)
     revision_count: int = 0
     revisions_remaining: int = 1
