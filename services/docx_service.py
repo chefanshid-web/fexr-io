@@ -198,8 +198,28 @@ def _add_formatted_runs(
         run.font.color.rgb = run_color
 
 
+def _configure_docx_styles(doc: Document, body_pt: float = 10.5) -> None:
+    """Configures native Word XML styles (Normal, Heading 1, Heading 2) for ATS compatibility."""
+    normal = doc.styles["Normal"]
+    normal.font.name = "Calibri"
+    normal.font.size = Pt(body_pt)
+    normal.font.color.rgb = _COLOR_SLATE
+
+    h1 = doc.styles["Heading 1"]
+    h1.font.name = "Calibri"
+    h1.font.size = Pt(17)
+    h1.font.bold = True
+    h1.font.color.rgb = _COLOR_NAVY
+
+    h2 = doc.styles["Heading 2"]
+    h2.font.name = "Calibri"
+    h2.font.size = Pt(11.5)
+    h2.font.bold = True
+    h2.font.color.rgb = _COLOR_NAVY
+
+
 def _add_cv_section_heading(doc: Document, title: str, is_rtl: bool = False, all_caps_visual: bool = False) -> Any:
-    p = doc.add_paragraph()
+    p = doc.add_paragraph(style="Heading 2")
     p.paragraph_format.space_before = Pt(8)
     p.paragraph_format.space_after = Pt(3)
     p.paragraph_format.keep_with_next = True
@@ -217,7 +237,7 @@ def _add_docx_bullet(doc: Document, text: str, space_after_pt: float = 2) -> Any
     """Adds a plain ATS-friendly bullet paragraph with explicit bullet glyph and hanging indent."""
     clean_b = str(text or "").strip()
     is_rtl = _contains_arabic(clean_b)
-    p = doc.add_paragraph()
+    p = doc.add_paragraph(style="Normal")
     p.paragraph_format.space_after = Pt(space_after_pt)
     p.paragraph_format.left_indent = Inches(0.18)
     p.paragraph_format.first_line_indent = Inches(-0.18)
@@ -286,11 +306,21 @@ def _render_structured_cv_to_docx(
 
     if full_name:
         is_rtl = _contains_arabic(full_name)
-        p = doc.add_paragraph()
+        p = doc.add_paragraph(style="Heading 1")
         p.paragraph_format.space_after = Pt(2)
         p.paragraph_format.keep_with_next = True
         _add_formatted_runs(p, full_name, is_rtl=is_rtl, font_size_pt=17, color_rgb=_COLOR_NAVY, base_bold=True)
         _set_paragraph_rtl(p, is_rtl)
+
+    if norm.get("_show_headline") and norm.get("target_job_title"):
+        hl_txt = str(norm["target_job_title"]).strip()
+        if hl_txt and not is_placeholder_text(hl_txt):
+            is_rtl = _contains_arabic(hl_txt)
+            p_hl = doc.add_paragraph(style="Normal")
+            p_hl.paragraph_format.space_after = Pt(2)
+            p_hl.paragraph_format.keep_with_next = True
+            _add_formatted_runs(p_hl, hl_txt, is_rtl=is_rtl, font_size_pt=10.5, color_rgb=_COLOR_ACCENT, base_bold=True)
+            _set_paragraph_rtl(p_hl, is_rtl)
 
     contact_parts = [
         str(p).strip()
@@ -353,16 +383,27 @@ def _render_structured_cv_to_docx(
 
     # 5. EDUCATION & CERTIFICATION (education entries + certification bullets together)
     edu_items = norm.get("education_items") or []
-    edu_lines = [ln for ln in (_format_education_line(e) for e in edu_items) if ln]
+    edu_rendered = []
+    for e in edu_items:
+        ln = _format_education_line(e)
+        if ln:
+            sup = str(e.get("supporting_line") or "").strip() if isinstance(e, dict) else ""
+            edu_rendered.append((ln, sup))
     certs = [str(c).strip() for c in (norm.get("certifications") or []) if c and not is_placeholder_text(str(c))]
-    if edu_lines or certs:
+    if edu_rendered or certs:
         _add_cv_section_heading(doc, titles["education"], is_rtl=is_ar_doc)
-        for ln in edu_lines:
+        for ln, sup in edu_rendered:
             is_rtl = _contains_arabic(ln)
-            p = doc.add_paragraph()
-            p.paragraph_format.space_after = Pt(2.5)
+            p = doc.add_paragraph(style="Normal")
+            p.paragraph_format.space_after = Pt(1.5 if sup else 2.5)
             _add_formatted_runs(p, f"**{ln}**", is_rtl=is_rtl, font_size_pt=10.5, color_rgb=_COLOR_SLATE, base_bold=True)
             _set_paragraph_rtl(p, is_rtl)
+            if sup:
+                s_rtl = _contains_arabic(sup)
+                p_sup = doc.add_paragraph(style="Normal")
+                p_sup.paragraph_format.space_after = Pt(2.5)
+                _add_formatted_runs(p_sup, sup, is_rtl=s_rtl, font_size_pt=9.5, color_rgb=_COLOR_MUTED, base_italic=True)
+                _set_paragraph_rtl(p_sup, s_rtl)
         for c in certs:
             _add_docx_bullet(doc, c)
 
@@ -412,7 +453,7 @@ def _render_parsed_sections_to_docx(
     if include_header and not extra_only:
         if parsed["header_name"]:
             is_rtl = _contains_arabic(parsed["header_name"])
-            p = doc.add_paragraph()
+            p = doc.add_paragraph(style="Heading 1")
             p.paragraph_format.space_after = Pt(2)
             p.paragraph_format.keep_with_next = True
             _add_formatted_runs(p, parsed["header_name"], is_rtl=is_rtl, font_size_pt=17, color_rgb=_COLOR_NAVY, base_bold=True)
@@ -555,23 +596,35 @@ def generate_cv_docx(
     target_role: str = "",
     target_company: str = "",
     cv_data: Optional[dict] = None,
+    page_mode: str = "2-page",
 ) -> bytes:
     """
     Compiles candidate CV into a strictly single-column ATS-optimized Word document (.docx).
-    Strictly text-only: standard fonts (Calibri/Arial 10.5pt), zero graphics/tables/photos.
+    Uses native Word XML styles (Heading 1, Heading 2, Normal) with zero graphics/tables/photos.
     """
     doc = Document()
+    is_compact = (page_mode or "2-page").strip().lower() == "1-page"
+    _configure_docx_styles(doc, body_pt=10.0 if is_compact else 10.5)
 
+    margin_tb = Inches(0.45 if is_compact else 0.55)
+    margin_lr = Inches(0.55 if is_compact else 0.65)
     for section in doc.sections:
-        section.top_margin = Inches(0.55)
-        section.bottom_margin = Inches(0.55)
-        section.left_margin = Inches(0.65)
-        section.right_margin = Inches(0.65)
+        section.top_margin = margin_tb
+        section.bottom_margin = margin_tb
+        section.left_margin = margin_lr
+        section.right_margin = margin_lr
 
     rendered = False
     is_bilingual_combo = bool(content_text and _contains_arabic(content_text))
     if isinstance(cv_data, dict) and cv_data:
-        norm = normalize_structured_cv(cv_data)
+        if cv_data.get("_pre_normalized"):
+            norm = dict(cv_data)
+        else:
+            norm = normalize_structured_cv(cv_data)
+            if cv_data.get("_show_headline"):
+                norm["_show_headline"] = True
+            if cv_data.get("_clean_display_urls") and "linkedin_url" in cv_data:
+                norm["linkedin_url"] = cv_data["linkedin_url"]
         rendered = _render_structured_cv_to_docx(
             doc,
             norm,

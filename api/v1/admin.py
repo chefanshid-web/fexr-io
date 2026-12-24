@@ -580,7 +580,7 @@ def admin_proxy_generate_application(
     for any proxy candidate at 0 AED and dispatches to the chosen delivery_email without altering
     the Admin's own database Profile.
     """
-    from api.v1.applications import generate_discovery_application
+    from api.v1.applications import _execute_discovery_generation
 
     discovery_payload = DiscoveryGenerateRequest(
         job_title=payload.job_title,
@@ -594,7 +594,7 @@ def admin_proxy_generate_application(
         delivery_email=payload.delivery_email,
         candidate_override=payload.candidate_override,
     )
-    return generate_discovery_application(
+    return _execute_discovery_generation(
         payload=discovery_payload,
         current_user=admin_user,
         db=db,

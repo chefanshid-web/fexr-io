@@ -10,7 +10,7 @@ Endpoints for Bot 2 (QuestionnaireBot):
 import logging
 import uuid
 from typing import Optional
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
 from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -20,7 +20,9 @@ from bots.questionnaire_bot import QuestionnaireBot
 from database import get_db
 from models import Profile, User
 from schemas import CVParseResponse, ParseCVResponse, ProfileIntake, ProfileResponse, QuestionItem
+from services.ats_preflight import MAX_UPLOAD_BYTES, extract_and_guard_document
 from services.candidate_verification import build_candidate_profile_from_structured_cv
+from services.rate_limiter import enforce_rate_limit, read_upload_with_limit
 from services.system_monitor import record_bot_failure
 from services.cv_normalizer import (
     normalize_resume_text,
@@ -50,6 +52,7 @@ def get_intake_questions(
 
 @router.post("/parse-cv", response_model=CVParseResponse)
 async def parse_cv(
+    request: Request,
     file: UploadFile = File(...),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -59,18 +62,28 @@ async def parse_cv(
     extracts candidate profile sections with AI parser fallback via QuestionnaireBot,
     and returns structured profile attributes for onboarding pre-fill.
     """
+    enforce_rate_limit(
+        request,
+        scope="intake_parse_cv",
+        limit=15,
+        window_seconds=600,
+        user_id=current_user.id,
+    )
     filename = file.filename or "cv.pdf"
-    content_bytes = await file.read()
+    content_bytes = await read_upload_with_limit(file, MAX_UPLOAD_BYTES)
     if len(content_bytes) == 0:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="The uploaded CV file is empty. Please upload a valid document.",
         )
 
-    logger.info(f"Candidate {current_user.email} uploaded CV '{filename}' ({len(content_bytes)} bytes)")
-
     bot = QuestionnaireBot(db)
-    parsed_data = bot.parse_uploaded_cv(content_bytes, filename=filename)
+    try:
+        extract_and_guard_document(content_bytes, filename=filename)
+        logger.info(f"Candidate {current_user.email} uploaded CV '{filename}' ({len(content_bytes)} bytes)")
+        parsed_data = bot.parse_uploaded_cv(content_bytes, filename=filename)
+    finally:
+        del content_bytes
     normalized = normalize_structured_cv(parsed_data if isinstance(parsed_data, dict) else {})
 
     raw_exp = parsed_data.get("experience") if isinstance(parsed_data, dict) else None
@@ -119,6 +132,7 @@ async def parse_cv(
 
 @router.post("/parse-cv/verified", response_model=ParseCVResponse)
 async def parse_cv_verified(
+    request: Request,
     file: UploadFile = File(...),
     photo_data: Optional[str] = Form(None),
     photo_mode: Optional[str] = Form(None),
@@ -133,21 +147,31 @@ async def parse_cv_verified(
     unparseable dates or photo-binding problems are surfaced as warnings instead
     of being silently invented.
     """
+    enforce_rate_limit(
+        request,
+        scope="intake_parse_cv",
+        limit=15,
+        window_seconds=600,
+        user_id=current_user.id,
+    )
     filename = file.filename or "cv.pdf"
-    content_bytes = await file.read()
+    content_bytes = await read_upload_with_limit(file, MAX_UPLOAD_BYTES)
     if len(content_bytes) == 0:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="The uploaded CV file is empty. Please upload a valid document.",
         )
 
-    logger.info(
-        f"Candidate {current_user.email} requested verified CV parse for '{filename}' "
-        f"({len(content_bytes)} bytes)"
-    )
-
     bot = QuestionnaireBot(db)
-    parsed_data = bot.parse_uploaded_cv(content_bytes, filename=filename)
+    try:
+        extract_and_guard_document(content_bytes, filename=filename)
+        logger.info(
+            f"Candidate {current_user.email} requested verified CV parse for '{filename}' "
+            f"({len(content_bytes)} bytes)"
+        )
+        parsed_data = bot.parse_uploaded_cv(content_bytes, filename=filename)
+    finally:
+        del content_bytes
     resolved_mode = photo_mode if photo_mode in ("original", "uploaded", "none") else None
     profile = getattr(current_user, "profile", None)
 

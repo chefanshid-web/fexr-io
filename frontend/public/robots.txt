@@ -1,5 +1,7 @@
 User-agent: *
 Allow: /
+Allow: /llms.txt
+Allow: /llms-full.txt
 Disallow: /admin
 Disallow: /settings
 
@@ -14,6 +16,16 @@ Disallow: /admin
 Disallow: /settings
 
 User-agent: OAI-SearchBot
+Allow: /
+Disallow: /admin
+Disallow: /settings
+
+User-agent: GPTBot
+Allow: /
+Disallow: /admin
+Disallow: /settings
+
+User-agent: Google-Extended
 Allow: /
 Disallow: /admin
 Disallow: /settings

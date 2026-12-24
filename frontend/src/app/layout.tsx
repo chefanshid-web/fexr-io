@@ -32,13 +32,13 @@ export const metadata = {
   metadataBase: new URL("https://flexir-ai.pages.dev"),
   title: "FLEXIR.AI — GCC Career Intelligence & Direct Outreach Workbench",
   description:
-    "Candidate-controlled ATS alignment, hiring manager identification, and structured interview preparation for the UAE and GCC.",
+    "Candidate-controlled 8-Rule ATS CV Engine, Highlight Test, watermark-free exports, hiring manager discovery, and interview preparation for the UAE and GCC.",
   openGraph: {
     type: "website",
     url: "https://flexir-ai.pages.dev",
     title: "FLEXIR.AI — GCC Career Intelligence & Direct Outreach Workbench",
     description:
-      "Candidate-controlled ATS alignment, hiring manager identification, and structured interview preparation for the UAE and GCC.",
+      "Candidate-controlled 8-Rule ATS CV Engine, Highlight Test, watermark-free exports, hiring manager discovery, and interview preparation for the UAE and GCC.",
     siteName: "FLEXIR.AI",
   },
   manifest: "/manifest.json",
@@ -57,11 +57,20 @@ const structuredData = {
   "@graph": [
     {
       "@type": "Organization",
+      "@id": "https://flexir-ai.pages.dev/#organization",
       name: "FLEXIR.AI",
       url: "https://flexir-ai.pages.dev",
       logo: "https://flexir-ai.pages.dev/icon.png",
+      email: "flexirjobsuae@gmail.com",
+      sameAs: [
+        "https://github.com/chefanshid-web/fexr-io",
+      ],
       description:
-        "UAE and GCC AI Career Co-Pilot built by a UAE-based solo builder, providing candidate-controlled ATS CV alignment, white-label exports, hiring manager discovery, and interview preparation.",
+        "Independent, bootstrapped UAE & GCC AI Career Co-Pilot built by a solo founder in the UAE—providing an 8-Rule ATS CV Engine, HITL Clarification Loop, Automated Highlight Test, watermark-free PDF/DOCX exports, Direct Manager ID outreach, and Lifelong Career Profiles with zero CV resale.",
+      foundingLocation: {
+        "@type": "Place",
+        name: "United Arab Emirates",
+      },
       areaServed: [
         "United Arab Emirates",
         "Saudi Arabia",
@@ -73,22 +82,37 @@ const structuredData = {
       contactPoint: {
         "@type": "ContactPoint",
         contactType: "customer support",
-        email: "chefanshid@gmail.com",
+        email: "flexirjobsuae@gmail.com",
         availableLanguage: ["English", "Arabic"],
       },
     },
     {
       "@type": "SoftwareApplication",
+      "@id": "https://flexir-ai.pages.dev/#software",
       name: "FLEXIR.AI",
       applicationCategory: "BusinessApplication",
       operatingSystem: "Web",
       url: "https://flexir-ai.pages.dev",
+      publisher: {
+        "@id": "https://flexir-ai.pages.dev/#organization",
+      },
       description:
-        "Candidate-controlled ATS CV alignment, white-label exports, hiring manager discovery, and structured interview preparation for the UAE and GCC; secured by HTTPS/TLS, Google OAuth, and Dodo Payments, Paddle, Stripe, and Tap Payments checkout.",
+        "8-Rule ATS CV Engine with HITL Clarification Loop, Rule 7 Immutable Entity Lock, pypdf Automated Highlight Test, watermark-free PDF/DOCX exports, Direct Manager ID delivery, AI Cover Letter Generator, and Lifelong Career Profiles for UAE & GCC job seekers.",
+      featureList: [
+        "8-Rule ATS CV Engine & Canva OCR Rescue",
+        "Human-in-the-Loop (HITL) Clarification Modal",
+        "Rule 7 Immutable Entity Lock",
+        "Automated pypdf Highlight Test (FINAL_QA)",
+        "Watermark-Free Single-Column PDF & Native DOCX Exports",
+        "Genuine 6-Dimension Before-to-After ATS Score & Fix-to-Boost Cards",
+        "Direct Hiring Manager ID & Gmail Compose Handoff",
+        "1-Page STAR AI Cover Letter Generator",
+        "Lifelong Career Profile & Voice Mock Interview Simulator",
+      ],
       offers: [
         {
           "@type": "Offer",
-          name: "First Application Pack (Free)",
+          name: "ATS Check & First Application Pack (Free)",
           price: "0",
           priceCurrency: "AED",
         },
@@ -100,8 +124,14 @@ const structuredData = {
         },
         {
           "@type": "Offer",
-          name: "Application Unlock + Line Manager Add-On",
+          name: "Application Unlock + UAE Line Manager Add-On",
           price: "20",
+          priceCurrency: "AED",
+        },
+        {
+          "@type": "Offer",
+          name: "3-Pack Visa Sprint (30 Credits)",
+          price: "25",
           priceCurrency: "AED",
         },
         {

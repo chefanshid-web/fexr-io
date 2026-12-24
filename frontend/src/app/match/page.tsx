@@ -8,6 +8,7 @@ import { useGSAP } from "@gsap/react";
 import Logo from "@/components/Logo";
 import JourneyStepper from "@/components/JourneyStepper";
 import SamplePackModal from "@/components/SamplePackModal";
+import PublicFooter from "@/components/PublicFooter";
 import {
   EDITORIAL_EASE,
   STAGGER_CONTAINER,
@@ -288,6 +289,12 @@ export default function InstantMatchPage() {
                 REF {referralCode}
               </span>
             )}
+            <Link href="/ats-check" className="slate-ghost hidden sm:inline-flex">
+              ATS Check
+            </Link>
+            <Link href="/how-it-works" className="slate-ghost hidden md:inline-flex">
+              How It Works
+            </Link>
             <Link href="/tools" className="slate-ghost hidden sm:inline-flex">
               UAE Tools
             </Link>
@@ -1110,31 +1117,7 @@ export default function InstantMatchPage() {
         </section>
       </main>
 
-      <footer className="mt-16 border-t hairline py-6 text-xs text-[var(--ink-muted)]">
-        <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-3 px-4 sm:flex-row sm:px-6">
-          <span className="font-mono text-[11px]">FLEXIR.AI · UAE &amp; GCC Career Workbench</span>
-          <div className="flex flex-wrap items-center gap-5">
-            <Link href="/tools" className="transition-colors hover:text-[var(--ink-primary)]">
-              UAE Gratuity &amp; Salary Tools
-            </Link>
-            <Link href="/login" className="transition-colors hover:text-[var(--ink-primary)]">
-              Sign In
-            </Link>
-            <Link href="/privacy" className="transition-colors hover:text-[var(--ink-primary)]">
-              Privacy Policy
-            </Link>
-            <Link href="/terms" className="transition-colors hover:text-[var(--ink-primary)]">
-              Terms of Service
-            </Link>
-            <Link href="/refund" className="transition-colors hover:text-[var(--ink-primary)]">
-              Refund Policy
-            </Link>
-            <Link href="/about" className="transition-colors hover:text-[var(--ink-primary)]">
-              About
-            </Link>
-          </div>
-        </div>
-      </footer>
+      <PublicFooter activePath="/match" />
 
       <SamplePackModal
         isOpen={showSamplePack}

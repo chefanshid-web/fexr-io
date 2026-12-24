@@ -1402,3 +1402,143 @@ class RecruiterCandidateResponse(BaseModel):
 class RecruiterJobDetailResponse(BaseModel):
     job: RecruiterJobResponse
     candidates: List[RecruiterCandidateResponse] = Field(default_factory=list)
+
+
+# ==============================================================================
+# 8-RULE ATS CV BUILDER, /ats-check & HITL STATE MACHINE SCHEMAS
+# ==============================================================================
+
+CVSessionStatus = Literal[
+    "UPLOADED",
+    "PARSING",
+    "VALIDATING",
+    "NEEDS_CLARIFICATION",
+    "AWAITING_USER_INPUT",
+    "RE_EVALUATING",
+    "GENERATING",
+    "FINAL_QA",
+    "READY",
+]
+
+
+class LockedFactsSchema(BaseModel):
+    full_name: str = ""
+    phone: str = ""
+    email: str = ""
+    location: str = ""
+    company_names: List[str] = Field(default_factory=list)
+    school_names: List[str] = Field(default_factory=list)
+    linkedin_url: Optional[str] = None
+    portfolio_url: Optional[str] = None
+    visa_status: Optional[str] = None
+    relocation_tag: Optional[str] = None
+
+
+class AuditIssueSchema(BaseModel):
+    id: str
+    rule: str
+    severity: Literal["critical", "warning", "info"] = "warning"
+    title: str
+    detail: str
+    auto_fixed: bool = False
+    fix_action_id: Optional[str] = None
+
+
+class HITLQuestionOption(BaseModel):
+    value: str
+    label: str
+    description: Optional[str] = None
+    recommended: bool = False
+
+
+class HITLQuestionSchema(BaseModel):
+    id: str
+    rule: str
+    control_type: Literal[
+        "radio_track",
+        "skill_chips",
+        "date_picker",
+        "number_input",
+        "gcc_contact_update",
+        "linkedin_3_option",
+    ]
+    title: str
+    prompt: str
+    required: bool = False
+    allow_skip: bool = True
+    score_preview_delta: int = 0
+    options: List[HITLQuestionOption] = Field(default_factory=list)
+    suggestions: List[str] = Field(default_factory=list)
+    current_value: Any = None
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class DimensionScoreSchema(BaseModel):
+    key: str
+    label: str
+    weight: int
+    before_score: float
+    after_score: float
+    max_score: float
+    notes: str = ""
+
+
+class DeductionCardSchema(BaseModel):
+    id: str
+    dimension: str
+    points_lost: float
+    reason: str
+    fix_action_id: Optional[str] = None
+    boost_preview: Optional[str] = None
+    resolved: bool = False
+
+
+class ScoreBreakdownSchema(BaseModel):
+    before_total: int
+    after_total: int
+    before_label: str = ""
+    after_label: str = ""
+    ats_invisible_initial: bool = False
+    keyword_stuffing_flags: List[str] = Field(default_factory=list)
+    dimensions: List[DimensionScoreSchema] = Field(default_factory=list)
+    deductions: List[DeductionCardSchema] = Field(default_factory=list)
+
+
+class CVSessionResponse(BaseModel):
+    session_id: uuid.UUID
+    status: str
+    target_role: Optional[str] = None
+    target_market: str = "UAE/GCC"
+    page_mode: Literal["1-page", "2-page"] = "1-page"
+    original_filename: Optional[str] = None
+    ocr_rescued: bool = False
+    page_count: int = 1
+    words_per_page: int = 0
+    locked_facts: LockedFactsSchema = Field(default_factory=LockedFactsSchema)
+    raw_cv: dict[str, Any] = Field(default_factory=dict)
+    audit_issues: List[AuditIssueSchema] = Field(default_factory=list)
+    hitl_questions: List[HITLQuestionSchema] = Field(default_factory=list)
+    user_answers: dict[str, Any] = Field(default_factory=dict)
+    final_cv: dict[str, Any] = Field(default_factory=dict)
+    score_breakdown: ScoreBreakdownSchema
+    highlight_test_passed: bool = False
+    highlight_test_details: dict[str, Any] = Field(default_factory=dict)
+    ats_extracted_text: Optional[str] = None
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+
+
+class CVClarifyRequest(BaseModel):
+    answers: dict[str, Any] = Field(default_factory=dict)
+    focus_action_id: Optional[str] = None
+    target_role: Optional[str] = None
+    target_market: Optional[str] = None
+    job_description: Optional[str] = None
+    page_mode: Optional[Literal["1-page", "2-page"]] = None
+
+
+class CVRegenerateRequest(BaseModel):
+    page_mode: Optional[Literal["1-page", "2-page"]] = None
+    target_role: Optional[str] = None
+    target_market: Optional[str] = None
+    job_description: Optional[str] = None

@@ -20,7 +20,7 @@ from types import SimpleNamespace
 from typing import Any, Optional, List
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response, status
 from google import genai
 from sqlalchemy.orm import Session
 
@@ -88,6 +88,7 @@ from services.email_service import EmailService
 from services.pdf_service import generate_asset_pdf
 from services.docx_service import generate_cover_letter_docx, generate_cv_docx
 from services.payment_service import PaymentGateway, PRICING_TIERS
+from services.rate_limiter import enforce_rate_limit
 from datetime import datetime, timedelta, timezone
 
 logger = logging.getLogger(__name__)
@@ -230,6 +231,7 @@ def _run_preparation_pipeline(application_id: UUID) -> None:
 @router.post("/analyze", response_model=JobApplicationResponse, status_code=status.HTTP_201_CREATED)
 def analyze_job(
     payload: JobAnalyzeRequest,
+    request: Request,
     current_user: User = Depends(get_current_user),
     profile: Profile = Depends(get_current_user_profile),
     db: Session = Depends(get_db),
@@ -240,6 +242,7 @@ def analyze_job(
       2. Analyzes the JD against user's profile with Gemini.
       3. If analysis fails, automatically refunds the credit.
     """
+    enforce_rate_limit(request, scope="app_analyze", limit=25, window_seconds=600, user_id=current_user.id)
     is_admin = bool(
         getattr(current_user, "is_admin", False)
         or getattr(current_user, "is_superuser", False)
@@ -654,6 +657,7 @@ def get_matched_jobs(
 @router.post("/generate", response_model=DiscoveryGenerateResponse, status_code=status.HTTP_200_OK)
 def generate_discovery_application(
     payload: DiscoveryGenerateRequest,
+    request: Request,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> DiscoveryGenerateResponse:
@@ -663,6 +667,15 @@ def generate_discovery_application(
       - 1st Free Unlock (free_unlocks_used == 0): 0 AED free bundle.
       - Subsequent Unlocks: uses 10 wallet credits if available, else returns payment_required=True.
     """
+    enforce_rate_limit(request, scope="app_generate", limit=18, window_seconds=600, user_id=current_user.id)
+    return _execute_discovery_generation(payload=payload, current_user=current_user, db=db)
+
+
+def _execute_discovery_generation(
+    payload: DiscoveryGenerateRequest,
+    current_user: User,
+    db: Session,
+) -> DiscoveryGenerateResponse:
     is_admin = bool(
         getattr(current_user, "is_admin", False)
         or getattr(current_user, "is_superuser", False)
@@ -673,6 +686,11 @@ def generate_discovery_application(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only Admin accounts can generate applications on behalf of third-party candidates.",
         )
+
+    # Row-lock User to prevent concurrent first-free-unlock race exploits
+    locked_user = db.query(User).filter(User.id == current_user.id).with_for_update().first()
+    if locked_user is not None:
+        current_user = locked_user
 
     has_sub = credit_service.has_active_subscription(current_user)
     is_first_free = (current_user.free_unlocks_used or 0) == 0
@@ -1712,6 +1730,13 @@ def unlock_application_bundle(
             message="Admin Bypass: Application bundle and manager unlocked with 0 AED fee.",
         )
 
+    # Row-lock User to prevent concurrent free-unlock double-claim race conditions
+    locked_user = db.query(User).filter(User.id == current_user.id).with_for_update().first()
+    if locked_user is not None:
+        current_user = locked_user
+
+    has_sub = credit_service.has_active_subscription(current_user)
+
     # 1. First Unlock is 100% Free
     if (current_user.free_unlocks_used or 0) == 0:
         current_user.free_unlocks_used = 1
@@ -1786,6 +1811,69 @@ def unlock_application_bundle(
             payment_required=False,
             wallet_balance=current_user.vacancy_credits or 0,
             message="Congratulations! Your first application bundle has been unlocked for free.",
+        )
+
+    # 1b. Active Pro Monthly Subscription unlocks application packs without vacancy credit deduction
+    if has_sub:
+        application.is_unlocked = True
+        application.unlocked_at = datetime.now(timezone.utc)
+        application.application_status = "unlocked"
+        application.apply_url = apply_url
+
+        if payload.add_manager:
+            if (current_user.contact_credits or 0) >= 1 and credit_service.deduct_contact_credits(
+                db=db,
+                user=current_user,
+                amount=1,
+                reason="unlock_manager_addon",
+                reference_id=str(application.id),
+            ):
+                application.has_manager_addon = True
+            else:
+                gateway = PaymentGateway(db)
+                checkout = gateway.create_checkout_session(
+                    user=current_user,
+                    provider=payload.provider or PaymentProvider.STRIPE,
+                    plan_type=PlanType.STARTER,
+                    amount=Decimal("10.00"),
+                    credits=0,
+                    currency="AED",
+                    purchase_tier="tier_manager_addon_10",
+                    application_id=str(application.id),
+                    add_manager=True,
+                )
+                db.commit()
+                return ApplicationUnlockResponse(
+                    application_id=str(application.id),
+                    is_unlocked=True,
+                    is_free=False,
+                    free_unlocks_used=current_user.free_unlocks_used or 0,
+                    apply_url=apply_url,
+                    has_manager_addon=False,
+                    payment_required=True,
+                    checkout_url=checkout["checkout_url"],
+                    wallet_balance=current_user.vacancy_credits or 0,
+                    message="Application bundle unlocked under Pro Unlimited. Checkout created for UAE Line Manager add-on.",
+                )
+
+        db.commit()
+        db.refresh(application)
+        try:
+            head_bot = HeadBot(db)
+            head_bot.process_application_ready(application)
+        except Exception as exc:
+            logger.warning(f"Failed to dispatch package email on Pro unlock: {exc}")
+
+        return ApplicationUnlockResponse(
+            application_id=str(application.id),
+            is_unlocked=True,
+            is_free=False,
+            free_unlocks_used=current_user.free_unlocks_used or 0,
+            apply_url=apply_url,
+            has_manager_addon=bool(application.has_manager_addon),
+            payment_required=False,
+            wallet_balance=current_user.vacancy_credits or 0,
+            message="Application bundle unlocked with your Pro Unlimited subscription.",
         )
 
     # 2. Subsequent Unlocks: Check Wallet Credits (10 Credits = 10 AED)
@@ -1919,6 +2007,7 @@ def _call_simulation_llm(prompt: str) -> str:
 def simulate_interview_reply(
     application_id: UUID,
     payload: SimulationReplyRequest,
+    request: Request,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> SimulationReplyResponse:
@@ -1929,6 +2018,7 @@ def simulate_interview_reply(
     Prompt: "You are a tough industry expert interviewing a candidate.
     Based on the conversation history, ask a follow-up question or challenge their answer. Keep responses under 3 sentences."
     """
+    enforce_rate_limit(request, scope="app_simulate_reply", limit=45, window_seconds=600, user_id=current_user.id)
     is_admin = getattr(current_user, "is_admin", False) or getattr(current_user, "is_superuser", False)
     app_query = db.query(JobApplication).filter(JobApplication.id == application_id)
     if not is_admin:
@@ -1989,6 +2079,7 @@ def simulate_interview_reply(
 def download_asset_pdf_endpoint(
     application_id: UUID,
     asset_type: str,
+    request: Request,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -1996,6 +2087,7 @@ def download_asset_pdf_endpoint(
     Directly compiles and downloads a professional ATS-formatted PDF for the requested asset.
     Supported asset_types: cv, cover_letter, prep_pack, brief.
     """
+    enforce_rate_limit(request, scope="app_export", limit=35, window_seconds=600, user_id=current_user.id)
     is_admin = getattr(current_user, "is_admin", False) or getattr(current_user, "is_superuser", False)
     app_query = db.query(JobApplication).filter(JobApplication.id == application_id)
     if not is_admin:
@@ -2103,10 +2195,12 @@ def download_asset_pdf_endpoint(
 def download_asset_docx_endpoint(
     application_id: UUID,
     asset_type: str,
+    request: Request,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """Downloads a white-labeled Word (.docx) document for CV or Cover Letter."""
+    enforce_rate_limit(request, scope="app_export", limit=35, window_seconds=600, user_id=current_user.id)
     is_admin = getattr(current_user, "is_admin", False) or getattr(current_user, "is_superuser", False)
     app_query = db.query(JobApplication).filter(JobApplication.id == application_id)
     if not is_admin:

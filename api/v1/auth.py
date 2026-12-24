@@ -50,6 +50,7 @@ from services.auth_service import (
 )
 from services.email_service import send_otp_email
 from services.activity_service import record_activity_event
+from services.rate_limiter import enforce_rate_limit, extract_client_ip, rate_limiter
 
 logger = logging.getLogger(__name__)
 
@@ -184,11 +185,12 @@ def attach_referrer_if_valid(db: Session, user: User, referral_code: Optional[st
 
 
 @router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
-def register(user_in: UserCreate, db: Session = Depends(get_db)) -> TokenResponse:
+def register(user_in: UserCreate, request: Request, db: Session = Depends(get_db)) -> TokenResponse:
     """
     Registers a new candidate account, grants 1 signup bonus credit,
     and logs the initial transaction in the credit ledger.
     """
+    enforce_rate_limit(request, scope="auth_register", limit=15, window_seconds=300)
     normalized_email = user_in.email.lower().strip()
 
     if db.query(User).filter(func.lower(User.email) == func.lower(normalized_email)).first():
@@ -241,6 +243,7 @@ async def login(
     db: Session = Depends(get_db),
 ) -> TokenResponse:
     """Accepts both JSON ({email, password}) and OAuth2 form-data (username/email, password)."""
+    enforce_rate_limit(request, scope="auth_login", limit=25, window_seconds=300)
     content_type = (request.headers.get("content-type") or "").lower()
     try:
         if "application/json" in content_type:
@@ -275,31 +278,27 @@ async def login(
 @router.post("/login/json", response_model=TokenResponse)
 def login_json(
     credentials: UserLogin,
+    request: Request,
     db: Session = Depends(get_db),
 ) -> TokenResponse:
     """Alternative JSON body login endpoint for single-page applications."""
+    enforce_rate_limit(request, scope="auth_login", limit=25, window_seconds=300)
     return _authenticate_password_user(credentials.email.lower().strip(), credentials.password, db)
 
 
-# In-memory IP rate limiter: max 10 requests per minute per IP
-# NOTE: The application is currently deployed on a single instance (Render free tier, 1 container,
-# single uvicorn process). In-memory IP tracking is fully effective in this single-node topology.
-# LIMITATION: If migrated to multi-instance/horizontal scaling or multi-worker uvicorn in the future,
-# this in-memory IP dictionary will not be shared across instances/workers and should be migrated to
-# Redis (e.g. redis-py with sliding window or atomic INCR/EXPIRE via settings.REDIS_URL).
-# Note that per-email cooldown and window quotas are already globally persistent via the database (OTPCode).
-_ip_rate_limits: dict[str, list[float]] = {}
+class _RateLimitCompatShim:
+    """Backward-compatible shim so tests calling _ip_rate_limits.clear() reset the shared limiter."""
+
+    def clear(self) -> None:
+        rate_limiter.clear()
+
+
+_ip_rate_limits = _RateLimitCompatShim()
 
 
 def _extract_client_ip(request: Request) -> str:
-    """Resolve originating client IP behind Render/Vercel reverse proxies."""
-    for header in ("x-forwarded-for", "cf-connecting-ip", "x-real-ip"):
-        raw = request.headers.get(header, "")
-        if raw:
-            first_ip = raw.split(",")[0].strip()
-            if first_ip:
-                return first_ip
-    return request.client.host if request.client and request.client.host else "unknown"
+    """Resolve originating client IP behind Render/Cloudflare reverse proxies."""
+    return extract_client_ip(request)
 
 
 @router.post("/request-otp", response_model=OTPResponse)
@@ -329,19 +328,15 @@ def request_otp(
 
     # Rate limiting (exempting configured platform superuser)
     if normalized_email != admin_target:
-        # 1. Per-IP Rate Limiting (max 10 requests per minute)
+        # 1. Per-IP Rate Limiting (max 10 requests per minute) via bounded sliding window
         client_ip = _extract_client_ip(request)
         if client_ip != "unknown":
-            now_ts = now.timestamp()
-            history = [t for t in _ip_rate_limits.get(client_ip, []) if now_ts - t < 60]
-            if len(history) >= 10:
-                raise HTTPException(
-                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                    detail="Too many verification requests from this network. Please wait a moment before trying again.",
-                    headers={"Retry-After": "60"},
-                )
-            history.append(now_ts)
-            _ip_rate_limits[client_ip] = history
+            rate_limiter.check(
+                key=f"otp_request_ip:{client_ip}",
+                limit=10,
+                window_seconds=60,
+                detail="Too many verification requests from this network. Please wait a moment before trying again.",
+            )
     
         # 2. Per-Email Cooldown Rate Limiting (e.g. 60 seconds)
         recent_otp = (
@@ -419,6 +414,14 @@ def request_otp(
             detail="Unable to send verification email right now. Please try again in a minute.",
         )
 
+    # Invalidate older unused codes only after new OTP has been delivered
+    db.query(OTPCode).filter(
+        func.lower(OTPCode.email) == func.lower(normalized_email),
+        OTPCode.is_used == False,
+        OTPCode.id != otp_record.id,
+    ).update({"is_used": True}, synchronize_session=False)
+    db.commit()
+
     # In dev mode when real email credentials are not configured, expose dev_otp for instant local login
     dev_otp_val = None
     is_prod = getattr(settings, "ENVIRONMENT", "").lower() == "production"
@@ -438,6 +441,7 @@ def request_otp(
 @router.post("/verify-otp", response_model=TokenResponse)
 def verify_otp(
     payload: OTPVerify,
+    request: Request,
     db: Session = Depends(get_db),
 ) -> TokenResponse:
     """
@@ -447,6 +451,21 @@ def verify_otp(
     normalized_email = payload.email.lower().strip()
     submitted_code = payload.code.strip()
     now = datetime.now(timezone.utc)
+
+    # Brute-force guard on 6-digit OTP (per-IP + per-email)
+    enforce_rate_limit(
+        request,
+        scope="otp_verify_ip",
+        limit=15,
+        window_seconds=900,
+        detail="Too many verification attempts. Please request a fresh code after a few minutes.",
+    )
+    rate_limiter.check(
+        key=f"otp_verify_email:{normalized_email}",
+        limit=10,
+        window_seconds=900,
+        detail="Too many failed code attempts for this email. Please wait 15 minutes before trying again.",
+    )
 
     # Fetch active, unexpired, unused OTP records for email
     records = (
@@ -550,6 +569,7 @@ def verify_otp(
 @router.post("/google", response_model=TokenResponse)
 def login_google(
     payload: GoogleAuthRequest,
+    request: Request,
     db: Session = Depends(get_db),
 ) -> TokenResponse:
     """
@@ -557,6 +577,7 @@ def login_google(
     Accepts valid Google ID tokens or development mock tokens,
     provisions new Google candidates with 1 free credit, and returns JWT.
     """
+    enforce_rate_limit(request, scope="auth_google", limit=25, window_seconds=300)
     from api.v1.auth_google import verify_and_login_google
     return verify_and_login_google(payload.token, db, referral_code=payload.referral_code)
 
@@ -582,6 +603,7 @@ def refresh_token(
         is_admin=user.is_admin,
         is_super_admin=user.is_super_admin,
         role=user.role,
+        email=user.email,
     )
 
 
@@ -595,13 +617,6 @@ def logout(
     """
     if payload and payload.refresh_token:
         revoke_refresh_token(db=db, token_str=payload.refresh_token.strip())
-    # Invalidate older unused codes only after new OTP has been delivered
-    db.query(OTPCode).filter(
-        func.lower(OTPCode.email) == func.lower(normalized_email),
-        OTPCode.is_used == False,
-        OTPCode.id != otp_record.id,
-    ).update({"is_used": True}, synchronize_session=False)
-    db.commit()
 
     return {"message": "Logged out successfully."}
 

@@ -7,9 +7,7 @@ direct outreach hooks via LinkedIn URL, PDF/DOCX resume drop, or 60-second quiz
 before creating an account via Gmail OTP.
 """
 
-from collections import defaultdict
 import re
-import time
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
@@ -37,29 +35,23 @@ from services.enrichment_pipeline import (
     get_connector_status,
     normalize_linkedin_profile_url,
 )
+from services.rate_limiter import enforce_rate_limit, read_upload_with_limit
 
 router = APIRouter(prefix="/public", tags=["Public Funnel"])
 
-# Simple sliding-window in-memory rate limiter (30 requests / 10 min per IP)
-_PUBLIC_RATE_BUCKET: dict[str, list[float]] = defaultdict(list)
 _RATE_WINDOW_SEC = 600
 _RATE_LIMIT = 30
 _MAX_RESUME_BYTES = 10 * 1024 * 1024
 
 
 def _enforce_rate_limit(request: Request) -> None:
-    forwarded_for = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
-    cf_ip = (request.headers.get("cf-connecting-ip") or "").strip()
-    ip = cf_ip or forwarded_for or (request.client.host if request.client else "unknown")
-    now = time.time()
-    recent = [t for t in _PUBLIC_RATE_BUCKET[ip] if now - t < _RATE_WINDOW_SEC]
-    if len(recent) >= _RATE_LIMIT:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Too many preview searches. Please sign in with Gmail for unlimited searches.",
-        )
-    recent.append(now)
-    _PUBLIC_RATE_BUCKET[ip] = recent
+    enforce_rate_limit(
+        request,
+        scope="public_match",
+        limit=_RATE_LIMIT,
+        window_seconds=_RATE_WINDOW_SEC,
+        detail="Too many preview searches. Please sign in with Gmail for unlimited searches.",
+    )
 
 
 def _validate_and_normalize_linkedin(raw_url: Optional[str]) -> Optional[str]:
@@ -282,20 +274,18 @@ async def public_instant_match_from_resume(
             detail="Please drop a PDF or DOCX resume.",
         )
 
-    file_bytes = await file.read()
+    file_bytes = await read_upload_with_limit(file, _MAX_RESUME_BYTES)
     if not file_bytes:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Uploaded file is empty.",
         )
-    if len(file_bytes) > _MAX_RESUME_BYTES:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="That file is over 10 MB. Please upload a smaller copy.",
-        )
 
     bot = QuestionnaireBot(db)
-    raw_text = bot._extract_text_from_bytes(file_bytes, filename)
+    try:
+        raw_text = bot._extract_text_from_bytes(file_bytes, filename)
+    finally:
+        del file_bytes
     if not raw_text or len(raw_text.strip()) < 25:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

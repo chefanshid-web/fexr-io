@@ -70,7 +70,10 @@ def _normalize_visa_status(raw: Any) -> str:
         return "outside_gcc_needs_sponsorship"
     if any(k in val for k in ("transferable", "residence", "employment visa", "golden visa", "iqama", "noc", "sponsored")):
         return "transferable_residence"
-    return str(raw).strip() if raw and str(raw).strip() else "transferable_residence"
+    cleaned = str(raw).strip() if raw else ""
+    if cleaned and "\n" not in cleaned and len(cleaned) <= 60:
+        return cleaned
+    return "transferable_residence"
 
 
 def _extract_nationality_and_visa(text: str) -> tuple[Optional[str], str, str]:
@@ -447,7 +450,17 @@ class QuestionnaireBot:
 
             # Check pipe / em-dash delimited role headers: "<Title> | <Company> | <Dates>" or "<Title> — <Company>"
             if ("|" in line or "—" in line or " - " in line) and len(line) <= 130:
-                parts = [p.strip() for p in re.split(r"\s*(?:\||—|\s-\s)\s*", line) if p.strip()]
+                if "|" in line or "—" in line:
+                    parts = [p.strip() for p in re.split(r"\s*(?:\||—)\s*", line) if p.strip()]
+                else:
+                    # Extract trailing date range first so ' - ' inside dates (e.g. 'Feb 2025 - Present') is preserved
+                    m_dr = date_range_re.search(line)
+                    if m_dr:
+                        head = line[:m_dr.start()].strip(" ,|-–—(")
+                        dur_tok = m_dr.group(0).strip()
+                        parts = [p.strip() for p in re.split(r"\s+-\s+", head) if p.strip()] + [dur_tok]
+                    else:
+                        parts = [p.strip() for p in re.split(r"\s+-\s+", line) if p.strip()]
                 if len(parts) >= 2 and not bullet_re.match(line):
                     _flush_current()
                     title = parts[0]

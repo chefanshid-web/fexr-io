@@ -10,6 +10,7 @@ import { TACTILE_SPRING } from "@/components/motion/MotionSystem";
 
 const NAV_ITEMS = [
   { href: "/profile", label: "My Profile" },
+  { href: "/ats-check", label: "ATS Check" },
   { href: "/dashboard", label: "Find Jobs" },
   { href: "/dashboard?tab=packs", label: "My Packs", match: "/dashboard" },
   { href: "/simulator", label: "Mock Interview" },

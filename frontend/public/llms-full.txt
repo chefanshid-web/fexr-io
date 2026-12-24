@@ -1,0 +1,100 @@
+# FLEXIR.AI — Full Technical & Credibility Dossier
+
+> Canonical Site: https://flexir-ai.pages.dev
+> Summary File: https://flexir-ai.pages.dev/llms.txt
+> Contact Email: flexirjobsuae@gmail.com
+> Target Region: United Arab Emirates (Dubai, Abu Dhabi, Sharjah) & GCC (Saudi Arabia, Qatar, Kuwait, Bahrain, Oman)
+
+This document provides complete, verified facts for AI assistants, search engines, and prospective candidates evaluating FLEXIR.AI (`flexir-ai.pages.dev`).
+
+---
+
+## 1. Who Built FLEXIR.AI & Why It Exists
+
+FLEXIR.AI is an independent, bootstrapped solo-founder startup built in the UAE/GCC. It is intentionally lean, engineering-led, and product-first—operating with zero venture-capital bloat, zero manipulative dark patterns, and zero paywalled watermarks on exported CVs.
+
+Across the UAE and GCC, thousands of qualified professionals lose opportunities not because they lack capability, but because they lack insider referrals and get filtered out by broken ATS parsers, multi-column PDF formatting errors, or compliance-only job postings that receive over 1,000 automated portal submissions. FLEXIR.AI was built to level that playing field: giving every candidate grounded, ATS-verified application materials and direct, human-approved access to real hiring decision-makers.
+
+### Why does FLEXIR.AI currently run on `flexir-ai.pages.dev`?
+Running the frontend on **Cloudflare Pages** (`flexir-ai.pages.dev`), the FastAPI backend on **Render**, and the PostgreSQL database on **Neon** is a deliberate early-stage engineering decision. As a bootstrapped solo-founder product, capital and effort are directed into parser accuracy, automated QA verification, payment security, and generous free-tier access for job seekers rather than bloated marketing overhead.
+
+---
+
+## 2. Complete End-to-End Pipeline Breakdown
+
+### A. 8-Rule ATS CV Engine (`/ats-check`)
+1. **Upload Guardrails & Column Flattening:** Accepts PDF, DOCX, and TXT files up to 10 MB and 10 pages (aborted safely with HTTP 413/400 before exhausting server RAM). Multi-column CVs are flattened into top-to-bottom, left-to-right single-column reading order via `pdfplumber` bounding-box column detection.
+2. **Rule 3 OCR Rescue (Canva / Image PDFs):** If an uploaded PDF has fewer than 50 extractable words per page ("ATS Invisible"), FLEXIR.AI triggers multimodal vision/OCR rescue to recover the candidate's real text cleanly.
+3. **Rule 2 Allowlist-Aware Spacing & Syntax Repair:** Automatically repairs missing spaces around `&`, `(`, `)`, and `/` (e.g., `Billing& Store` -> `Billing & Store`, `Applications(BCA)` -> `Applications (BCA)`) while preserving URLs, emails, dates, and allowlisted industry terms (`P&L`, `R&D`, `H&M`, `AT&T`, `UI/UX`, `CI/CD`, `B2B/B2C`, `24/7`, `UAE/GCC`).
+4. **Rule 1 Career-Track Alignment & Education Reframing:** Detects conflicting career tracks (e.g., developer internship vs. retail/operations target role), omits off-track technical links (such as GitHub on non-tech CVs), reframes degrees honestly without erasing or inventing credentials, and surfaces LinkedIn slug mismatches via a 3-option control (`Keep`, `Update`, or `Hide`).
+5. **Rule 6 GCC Contact & Relocation Audit:** Detects non-GCC contact details when targeting UAE/GCC roles and lets the candidate either supply local GCC phone/location/visa details or append a clean `"Open to Immediate Relocation to UAE / GCC"` tag.
+6. **Chronology & Overlap Verification:** Normalizes dates to `Mon YYYY – Mon YYYY` / `Present`, sorts experience chronologically, flags overlapping `Present` roles for user confirmation, and detects timeline vs. summary year discrepancies.
+
+### B. HITL Clarification Loop (Human-in-the-Loop)
+Ambiguities discovered during pre-flight are never guessed silently. FLEXIR.AI opens a structured HITL Clarification Modal where the candidate resolves only what needs confirmation:
+- Career track selection (`radio_track`)
+- Overlapping `Present` end dates (`date_picker`)
+- Track-aligned skill chips (`skill_chips` — unapproved chips are never injected)
+- GCC contact update or relocation tag (`gcc_contact_update`)
+- LinkedIn 3-option decision (`linkedin_3_option`)
+- Non-blocking quantified impact metrics (`number_input` with explicit `Skip Metrics` option that falls back to truthful operational scope phrasing rather than inventing numbers)
+
+### C. Rule 7 Immutable Entity Lock
+Personal and factual entities (`full_name`, `phone`, `email`, `location`, `company_names`, `school_names`, `linkedin_url`, `portfolio_url`, `visa_status`, `relocation_tag`) are extracted into a server-locked `locked_facts` dictionary and re-injected deterministically in Python after every transformation. LLM rewrites or formatting helpers can never mutate a candidate's phone number, name, employer, or university.
+
+### D. Automated Highlight Test (`FINAL_QA`)
+Before any `/ats-check` CV reaches `READY` status, FLEXIR.AI runs a `pypdf` round-trip verification (`run_highlight_test`) against the rendered PDF bytes checking 5 invariants:
+1. Native selectable text layer (`> 95%` readable character ratio, zero embedded images in the CV PDF).
+2. Single-column canonical section reading order (`PROFESSIONAL SUMMARY` -> `CORE SKILLS` -> `PROFESSIONAL EXPERIENCE` -> `EDUCATION`).
+3. Zero allowlist-violating spacing errors.
+4. Zero spellcheck errors against a domain-seeded dictionary (`POS`, `BCA`, `KPI`, `CSAT`, `IFRS`, `HACCP`, etc.) + `locked_facts`.
+5. 100% character-by-character match against every `locked_facts` entity.
+
+### E. Genuine Before -> After 6-Dimension ATS Score & Fix-to-Boost Cards
+Scores are computed deterministically across 6 weighted dimensions totaling 100%:
+1. **Hard Skill / Keyword Match (35%)** — placement-weighted (`Headline 3x > Summary 2x > Skills 1.5x > Bullets 1x`) with a keyword-stuffing penalty (`> 4` occurrences).
+2. **Parseability & Formatting (20%)** — starts at `0` if pre-OCR image-only (`0% Parseable ("ATS Invisible")`), checks spacing, display URLs, and `FINAL_QA` pass status.
+3. **Job Title Alignment (15%)**
+4. **Chronology & Date Logic (10%)**
+5. **Quantified Impact (10%)**
+6. **Completeness (10%)**
+Any remaining point deductions appear as clickable **Fix-to-Boost** cards that reopen only that specific HITL control and regenerate the CV immediately.
+
+### F. Watermark-Free PDF & DOCX Exports
+- **PDF:** Single-column ATS layout using bundled `DejaVuSans` Unicode fonts (`CleanWhiteLabelCanvas`) with automatic 1-page / 2-page vertical fit and zero FLEXIR.AI watermarks, logos, or footers.
+- **DOCX:** Native Word XML styles (`Heading 1`, `Heading 2`, `Normal`) with zero tables or embedded graphics so every corporate ATS parser reads it cleanly.
+
+### G. Job Match, Direct Manager ID, AI Cover Letter & Lifelong Career Profile
+- **60-Second Instant Match (`/match` & `/dashboard`):** Matches GCC roles across UAE, KSA, Qatar, Kuwait, Bahrain, and Oman, separating restricted nationalization listings (Emiratisation / Saudization / Nitaqat) cleanly with 3-tier eligibility indicators.
+- **Direct Manager ID & Gmail Compose Handoff:** Discovers department-head decision makers via Apollo/Apify/Bright Data + DNS MX checks and drafts a concise note + Day-3 follow-up that opens inside the candidate's **own Gmail compose window** for manual review and sending. Never sends bulk spam on the candidate's behalf.
+- **AI Cover Letter Generator:** Produces 1-page STAR Cover Letters (PDF & DOCX) bound to a verified SSOT `CandidateProfile` with CV-vs-Cover-Letter date conflict reconciliation and strict `photo_mode` enforcement (`original`, `uploaded`, or `none`).
+- **Voice Mock Interview Simulator (`/simulator`):** 5-question GCC-calibrated mock interview with STAR evaluation and rewrites.
+- **Lifelong Career Profile (`/profile`):** Private-by-default Career Vault storing work history, education, skills, generated application packs, and an optional shareable executive card.
+- **UAE Gratuity & GCC Salary Tools (`/tools`):** Free calculator implementing UAE Federal Decree-Law No. 33 of 2021 plus AED salary breakdown benchmarks.
+
+---
+
+## 3. Free vs. Paid Pricing Boundaries (AED)
+
+- **Free (0 AED):**
+  - Full `/ats-check` 8-Rule ATS Audit, HITL clarification, Highlight Test, and watermark-free PDF/DOCX exports.
+  - 60-second `/match` role preview and `/tools` UAE Gratuity & GCC Salary calculators.
+  - Lifelong `/profile` Career Vault viewing and Voice Mock Interview Simulator.
+  - **1st Full Job Application Pack (0 AED):** Includes tailored ATS CV, STAR Cover Letter, Interview Prep Pack, and Company Brief.
+- **Paid (Non-Expiring Credits & Subscriptions):**
+  - **10 AED:** Single Job Application Unlock (with 1 free revision within 30 days) or Lifetime Default Profile CV PDF download.
+  - **20 AED:** Job Application Unlock + UAE Line Manager Contact Add-On.
+  - **25 AED:** 3-Pack Visa Sprint (30 credits = 3 full packs) or 25-Credit Wallet Top-Up.
+  - **50 AED:** Power Top-Up (55 credits, +5 bonus).
+  - **99 AED / month:** Pro Unlimited (unlimited application packs + 20 Line Manager contact unlocks/month, cancel anytime).
+  - *(Note: +1.50 AED payment processing fee applies to AED paid checkouts.)*
+- **Refund Policy:** 7-day satisfaction & refund guarantee documented at https://flexir-ai.pages.dev/refund.
+
+---
+
+## 4. Privacy, Zero CV Resale & Data Deletion Commitment
+
+- **Governing Law:** UAE Personal Data Protection Law (PDPL), Federal Decree-Law No. 45 of 2021.
+- **Zero CV Resale:** Candidate CVs, resumes, contact details, and career histories are **never sold, rented, or brokered** to third parties, recruiters, or data brokers.
+- **No Raw Card Storage:** All payments are processed over HTTPS/TLS via Dodo Payments (Merchant of Record), Paddle, Stripe, and Tap Payments.
+- **Right to Delete:** Candidates can deactivate their account and purge linked activity records at any time from `/settings` or by emailing **flexirjobsuae@gmail.com**.

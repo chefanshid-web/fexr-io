@@ -63,6 +63,7 @@ logger = logging.getLogger(__name__)
 
 _ARABIC_RE = re.compile(r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]")
 _ARABIC_FONTS_REGISTERED: Optional[Tuple[str, str]] = None
+_DEJAVU_FAMILY_REGISTERED: Optional[Tuple[str, str, str, str]] = None
 
 _URL_EMAIL_PROTECT_RE = re.compile(
     r"(?i)(?:https?://\S+|(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+/\S+|[a-z0-9_.+-]+@[a-z0-9-]+\.[a-z0-9-.]+)"
@@ -144,6 +145,58 @@ _CANONICAL_SECTION_TITLES_AR: Dict[str, str] = {
 def _contains_arabic(text: str) -> bool:
     """Returns True if text contains any Arabic script characters."""
     return bool(text and _ARABIC_RE.search(text))
+
+
+def _ensure_dejavu_font_family() -> Tuple[str, str, str, str]:
+    """
+    Registers the full Unicode DejaVuSans TTF font family (Regular, Bold, Oblique, BoldOblique)
+    with ReportLab so <b>, <i>, bullets, en-dashes, accents, and currency symbols render cleanly.
+    """
+    global _DEJAVU_FAMILY_REGISTERED
+    if _DEJAVU_FAMILY_REGISTERED is not None:
+        return _DEJAVU_FAMILY_REGISTERED
+
+    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    search_dirs = [
+        os.path.join(repo_root, "assets", "fonts"),
+        "/usr/share/fonts/truetype/dejavu",
+        "/usr/share/fonts/dejavu",
+    ]
+    try:
+        import matplotlib  # type: ignore
+        search_dirs.append(os.path.join(os.path.dirname(matplotlib.__file__), "mpl-data", "fonts", "ttf"))
+    except Exception:
+        pass
+
+    for folder in search_dirs:
+        reg = os.path.join(folder, "DejaVuSans.ttf")
+        bold = os.path.join(folder, "DejaVuSans-Bold.ttf")
+        ital = os.path.join(folder, "DejaVuSans-Oblique.ttf")
+        bold_ital = os.path.join(folder, "DejaVuSans-BoldOblique.ttf")
+        if os.path.exists(reg) and os.path.exists(bold):
+            try:
+                pdfmetrics.registerFont(TTFont("DejaVuSans", reg))
+                pdfmetrics.registerFont(TTFont("DejaVuSans-Bold", bold))
+                ital_name = "DejaVuSans-Oblique" if os.path.exists(ital) else "DejaVuSans"
+                bold_ital_name = "DejaVuSans-BoldOblique" if os.path.exists(bold_ital) else "DejaVuSans-Bold"
+                if os.path.exists(ital):
+                    pdfmetrics.registerFont(TTFont("DejaVuSans-Oblique", ital))
+                if os.path.exists(bold_ital):
+                    pdfmetrics.registerFont(TTFont("DejaVuSans-BoldOblique", bold_ital))
+                pdfmetrics.registerFontFamily(
+                    "DejaVuSans",
+                    normal="DejaVuSans",
+                    bold="DejaVuSans-Bold",
+                    italic=ital_name,
+                    boldItalic=bold_ital_name,
+                )
+                _DEJAVU_FAMILY_REGISTERED = ("DejaVuSans", "DejaVuSans-Bold", ital_name, bold_ital_name)
+                return _DEJAVU_FAMILY_REGISTERED
+            except Exception as exc:
+                logger.warning(f"Failed to register DejaVuSans font family from {folder}: {exc}")
+
+    _DEJAVU_FAMILY_REGISTERED = ("Helvetica", "Helvetica-Bold", "Helvetica-Oblique", "Helvetica-BoldOblique")
+    return _DEJAVU_FAMILY_REGISTERED
 
 
 def _ensure_arabic_fonts() -> Tuple[str, str]:
@@ -351,19 +404,23 @@ def _make_hr(color_hex: str = "#cbd5e1", thickness: float = 0.75, space_before: 
     return hr
 
 
-def _get_styles() -> Any:
-    """Builds a cohesive, ATS-friendly typography stylesheet (LTR + RTL Arabic)."""
+def _get_styles(body_size: float = 9.0, compact_scale: float = 1.0) -> Any:
+    """Builds a cohesive, ATS-friendly typography stylesheet (DejaVuSans Unicode + RTL Arabic)."""
     styles = getSampleStyleSheet()
     ar_reg, ar_bold = _ensure_arabic_fonts()
+    dj_reg, dj_bold, dj_ital, _dj_bi = _ensure_dejavu_font_family()
+    scale = max(0.75, min(1.15, float(compact_scale or 1.0)))
+    b_sz = float(body_size or 9.0)
+    b_lead = round(max(b_sz + 2.2, b_sz * (1.35 if scale >= 0.95 else 1.24)), 2)
 
     styles.add(ParagraphStyle(
         name="CVName",
         parent=styles["Heading1"],
-        fontName="Helvetica-Bold",
-        fontSize=17,
-        leading=21,
+        fontName=dj_bold,
+        fontSize=round(16.5 * scale, 1),
+        leading=round(20 * scale, 1),
         textColor=colors.HexColor("#0f172a"),
-        spaceAfter=2,
+        spaceAfter=round(2 * scale, 1),
         keepWithNext=True,
     ))
 
@@ -382,11 +439,11 @@ def _get_styles() -> Any:
     styles.add(ParagraphStyle(
         name="CVSubTitle",
         parent=styles["Normal"],
-        fontName="Helvetica-Bold",
-        fontSize=10,
-        leading=13.5,
+        fontName=dj_bold,
+        fontSize=round(10 * scale, 1),
+        leading=round(13 * scale, 1),
         textColor=colors.HexColor("#1d4ed8"),
-        spaceAfter=2,
+        spaceAfter=round(2 * scale, 1),
         keepWithNext=True,
     ))
 
@@ -405,11 +462,11 @@ def _get_styles() -> Any:
     styles.add(ParagraphStyle(
         name="CVContact",
         parent=styles["Normal"],
-        fontName="Helvetica",
-        fontSize=8.5,
-        leading=12,
+        fontName=dj_reg,
+        fontSize=round(max(8.0, b_sz - 0.8), 1),
+        leading=round(max(10.5, b_sz + 2.0), 1),
         textColor=colors.HexColor("#475569"),
-        spaceAfter=5,
+        spaceAfter=round(4 * scale, 1),
     ))
 
     styles.add(ParagraphStyle(
@@ -426,12 +483,12 @@ def _get_styles() -> Any:
     styles.add(ParagraphStyle(
         name="SectionHeader",
         parent=styles["Heading2"],
-        fontName="Helvetica-Bold",
-        fontSize=10.5,
-        leading=13.5,
+        fontName=dj_bold,
+        fontSize=round(max(9.5, b_sz + 1.0), 1),
+        leading=round(max(12.0, b_sz + 3.5), 1),
         textColor=colors.HexColor("#0f172a"),
-        spaceBefore=8,
-        spaceAfter=2,
+        spaceBefore=round(7 * scale, 1),
+        spaceAfter=round(1.5 * scale, 1),
         keepWithNext=True,
     ))
 
@@ -451,11 +508,11 @@ def _get_styles() -> Any:
     styles.add(ParagraphStyle(
         name="SubSectionHeader",
         parent=styles["Heading3"],
-        fontName="Helvetica-Bold",
-        fontSize=9.5,
-        leading=12.5,
+        fontName=dj_bold,
+        fontSize=round(max(9.0, b_sz + 0.3), 1),
+        leading=round(max(11.5, b_sz + 2.5), 1),
         textColor=colors.HexColor("#0f172a"),
-        spaceBefore=5,
+        spaceBefore=round(4.5 * scale, 1),
         spaceAfter=0.5,
         keepWithNext=True,
     ))
@@ -476,12 +533,12 @@ def _get_styles() -> Any:
     styles.add(ParagraphStyle(
         name="SubRoleMeta",
         parent=styles["Normal"],
-        fontName="Helvetica-Oblique",
-        fontSize=8.5,
-        leading=11.5,
+        fontName=dj_ital,
+        fontSize=round(max(8.0, b_sz - 0.8), 1),
+        leading=round(max(10.5, b_sz + 1.8), 1),
         textColor=colors.HexColor("#475569"),
         spaceBefore=0,
-        spaceAfter=2,
+        spaceAfter=round(1.5 * scale, 1),
         keepWithNext=True,
     ))
 
@@ -501,11 +558,11 @@ def _get_styles() -> Any:
     styles.add(ParagraphStyle(
         name="BodyATS",
         parent=styles["Normal"],
-        fontName="Helvetica",
-        fontSize=9,
-        leading=13,
+        fontName=dj_reg,
+        fontSize=b_sz,
+        leading=b_lead,
         textColor=colors.HexColor("#1e293b"),
-        spaceAfter=3,
+        spaceAfter=round(2.5 * scale, 1),
     ))
 
     styles.add(ParagraphStyle(
@@ -522,7 +579,7 @@ def _get_styles() -> Any:
     styles.add(ParagraphStyle(
         name="CoverBodyATS",
         parent=styles["Normal"],
-        fontName="Helvetica",
+        fontName=dj_reg,
         fontSize=9.5,
         leading=13.5,
         textColor=colors.HexColor("#1e293b"),
@@ -543,13 +600,13 @@ def _get_styles() -> Any:
     styles.add(ParagraphStyle(
         name="BulletATS",
         parent=styles["Normal"],
-        fontName="Helvetica",
-        fontSize=9,
-        leading=12.5,
+        fontName=dj_reg,
+        fontSize=b_sz,
+        leading=round(max(b_sz + 2.0, b_lead - 0.5), 2),
         textColor=colors.HexColor("#1e293b"),
         leftIndent=14,
         firstLineIndent=-10,
-        spaceAfter=2,
+        spaceAfter=round(1.8 * scale, 1),
     ))
 
     styles.add(ParagraphStyle(
@@ -567,7 +624,7 @@ def _get_styles() -> Any:
     styles.add(ParagraphStyle(
         name="CardQuestion",
         parent=styles["Normal"],
-        fontName="Helvetica-Bold",
+        fontName=dj_bold,
         fontSize=9.5,
         leading=13.5,
         textColor=colors.HexColor("#1e3a8a"),
@@ -999,6 +1056,18 @@ def _structured_cv_to_pdf_flowables(
             )
         )
 
+    if norm.get("_show_headline") and norm.get("target_job_title"):
+        hl_txt = str(norm["target_job_title"]).strip()
+        if hl_txt and not is_placeholder_text(hl_txt):
+            is_rtl = _contains_arabic(hl_txt)
+            flowables.append(
+                _make_paragraph(
+                    _sanitize_markdown_text(hl_txt, shape_arabic=is_rtl),
+                    styles["CVSubTitleRTL" if is_rtl else "CVSubTitle"],
+                    is_rtl=is_rtl,
+                )
+            )
+
     contact_parts = [
         str(p).strip()
         for p in (
@@ -1077,6 +1146,16 @@ def _structured_cv_to_pdf_flowables(
                 is_rtl=is_rtl,
             )
         )
+        sup_line = str(e.get("supporting_line") or "").strip() if isinstance(e, dict) else ""
+        if sup_line:
+            s_rtl = _contains_arabic(sup_line)
+            edu_cert_flowables.append(
+                _make_paragraph(
+                    _sanitize_markdown_text(sup_line, shape_arabic=s_rtl),
+                    styles["SubRoleMetaRTL" if s_rtl else "SubRoleMeta"],
+                    is_rtl=s_rtl,
+                )
+            )
     for c in certs:
         c_clean = str(c or "").strip()
         if not c_clean:
@@ -1454,32 +1533,37 @@ def markdown_to_flowables(raw_text: str, doc_type: str = "cv") -> List[Any]:
     return flowables
 
 
-def generate_cv_pdf(
-    cv_markdown: str = "",
-    candidate_name: str = "Candidate",
-    target_role: str = "",
-    target_company: str = "",
-    ats_score: Optional[int] = None,
-    cv_data: Optional[dict] = None,
+def _render_cv_pdf_pass(
+    cv_markdown: str,
+    candidate_name: str,
+    cv_data: Optional[dict],
+    body_size: float,
+    compact_scale: float,
+    margin_in: float,
 ) -> bytes:
-    """
-    Compiles the tailored CV into a 100% white-label, strictly single-column ATS PDF document.
-    Zero tables, zero text boxes, zero columns, zero photos.
-    """
     buf = io.BytesIO()
+    margin = margin_in * inch
     doc = SimpleDocTemplate(
         buf,
         pagesize=letter,
-        leftMargin=0.58 * inch,
-        rightMargin=0.58 * inch,
-        topMargin=0.58 * inch,
-        bottomMargin=0.58 * inch,
+        leftMargin=margin,
+        rightMargin=margin,
+        topMargin=margin,
+        bottomMargin=margin,
     )
-    styles = _get_styles()
+    styles = _get_styles(body_size=body_size, compact_scale=compact_scale)
     flowables: List[Any] = []
 
     if isinstance(cv_data, dict) and cv_data:
-        norm = normalize_structured_cv(cv_data)
+        if cv_data.get("_pre_normalized"):
+            norm = dict(cv_data)
+        else:
+            norm = normalize_structured_cv(cv_data)
+            # Preserve display URL & supporting_line overrides when explicitly provided
+            if cv_data.get("_show_headline"):
+                norm["_show_headline"] = True
+            if cv_data.get("_clean_display_urls") and "linkedin_url" in cv_data:
+                norm["linkedin_url"] = cv_data["linkedin_url"]
         if _structured_cv_has_content(norm):
             flowables = _structured_cv_to_pdf_flowables(
                 norm,
@@ -1487,7 +1571,6 @@ def generate_cv_pdf(
                 candidate_name=candidate_name,
                 language=str(cv_data.get("language") or ""),
             )
-            # If bilingual markdown contains Arabic sections not present in cv_data, preserve them cleanly
             if cv_markdown and _contains_arabic(cv_markdown) and not _contains_arabic(json.dumps(norm, ensure_ascii=False)):
                 parsed_extra = _build_cv_markdown_sections(cv_markdown, candidate_name=candidate_name)
                 flowables.extend(_parsed_sections_to_pdf_flowables(parsed_extra, styles, include_header=False, extra_only=True))
@@ -1502,6 +1585,59 @@ def generate_cv_pdf(
 
     doc.build(flowables, canvasmaker=CleanWhiteLabelCanvas)
     return buf.getvalue()
+
+
+def generate_cv_pdf(
+    cv_markdown: str = "",
+    candidate_name: str = "Candidate",
+    target_role: str = "",
+    target_company: str = "",
+    ats_score: Optional[int] = None,
+    cv_data: Optional[dict] = None,
+    page_mode: str = "2-page",
+) -> bytes:
+    """
+    Compiles the tailored CV into a 100% white-label, strictly single-column ATS PDF document.
+    Zero tables, zero text boxes, zero columns, zero photos.
+    Supports page_mode='1-page' with deterministic vertical auto-fit loop (10.5pt down to 9.0pt floor).
+    """
+    mode_clean = (page_mode or "2-page").strip().lower()
+    if mode_clean == "1-page":
+        import pypdf
+        # Deterministic 1-page vertical auto-fit loop: body 10.5pt -> 10.0pt -> 9.5pt -> 9.0pt floor
+        attempts = (
+            (10.5, 1.0, 0.52),
+            (10.0, 0.95, 0.48),
+            (9.5, 0.90, 0.45),
+            (9.0, 0.85, 0.42),
+        )
+        last_bytes = b""
+        for b_sz, scale, margin_in in attempts:
+            last_bytes = _render_cv_pdf_pass(
+                cv_markdown=cv_markdown,
+                candidate_name=candidate_name,
+                cv_data=cv_data,
+                body_size=b_sz,
+                compact_scale=scale,
+                margin_in=margin_in,
+            )
+            try:
+                num_pages = len(pypdf.PdfReader(io.BytesIO(last_bytes)).pages)
+            except Exception:
+                num_pages = 1
+            if num_pages <= 1:
+                return last_bytes
+        return last_bytes
+
+    base_body = 10.0 if (isinstance(cv_data, dict) and cv_data.get("_pre_normalized")) else 9.0
+    return _render_cv_pdf_pass(
+        cv_markdown=cv_markdown,
+        candidate_name=candidate_name,
+        cv_data=cv_data,
+        body_size=base_body,
+        compact_scale=1.0,
+        margin_in=0.58,
+    )
 
 
 def generate_cover_letter_pdf(

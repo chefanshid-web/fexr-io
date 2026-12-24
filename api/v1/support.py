@@ -37,6 +37,16 @@ def create_support_ticket(
     """
     tx_id = payload.transaction_id
 
+    # Verify ownership if linking an application_id
+    if payload.application_id:
+        is_admin = bool(getattr(current_user, "is_admin", False) or getattr(current_user, "is_superuser", False))
+        app_row = db.query(JobApplication).filter(JobApplication.id == payload.application_id).first()
+        if not app_row or (app_row.user_id != current_user.id and not is_admin):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Linked application not found.",
+            )
+
     # If transaction_id not explicitly provided, try to resolve from application_id
     if not tx_id and payload.application_id:
         latest_tx = (

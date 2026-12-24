@@ -10,7 +10,7 @@ import re
 from typing import List, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.orm import Session, selectinload
 
 from api.deps import get_current_user, get_current_user_profile
@@ -28,6 +28,7 @@ from schemas import (
     UserReviewResponse,
 )
 from services import credit_service
+from services.rate_limiter import enforce_rate_limit
 
 router = APIRouter(prefix="/community", tags=["Community Job Board"])
 
@@ -35,6 +36,7 @@ router = APIRouter(prefix="/community", tags=["Community Job Board"])
 @router.post("/posts", response_model=CommunityPostResponse, status_code=status.HTTP_201_CREATED)
 def create_community_post(
     payload: CommunityPostCreate,
+    request: Request,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> CommunityPostResponse:
@@ -42,6 +44,14 @@ def create_community_post(
     Creates a new community job post.
     Requires authentication.
     """
+    enforce_rate_limit(
+        request,
+        scope="community_post_create",
+        limit=10,
+        window_seconds=600,
+        user_id=current_user.id,
+        detail="Too many community posts created recently. Please wait a few minutes.",
+    )
     post = CommunityPost(
         user_id=current_user.id,
         title=payload.title.strip(),

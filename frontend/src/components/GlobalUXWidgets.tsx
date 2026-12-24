@@ -191,11 +191,11 @@ export default function GlobalUXWidgets() {
               </a>
             ) : (
               <a
-                href="mailto:support@flexir.ai?subject=FLEXIR.AI%20Support"
+                href="mailto:flexirjobsuae@gmail.com?subject=FLEXIR.AI%20Support"
                 onClick={() => setShowHelpMenu(false)}
                 className="block w-full text-left px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold transition-colors"
               >
-                Email Support (support@flexir.ai)
+                Email Support (flexirjobsuae@gmail.com)
               </a>
             )}
           </div>

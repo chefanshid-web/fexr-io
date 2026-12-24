@@ -2127,6 +2127,94 @@ async startVoiceSimulator(payload: {
     const candidate = (await response.json()) as RecruiterCandidate;
     return { status: "unlocked", candidate };
   }
+
+  // ---------------------------------------------------------------------------
+  // 8-Rule ATS CV Builder & /ats-check Engine (/api/v1/ats-check)
+  // ---------------------------------------------------------------------------
+
+  async createAtsSession(params: {
+    file: File;
+    targetRole?: string;
+    targetMarket?: string;
+    pageMode?: "1-page" | "2-page";
+    jobDescription?: string;
+  }): Promise<CVSessionResponse> {
+    const formData = new FormData();
+    formData.append("file", params.file);
+    if (params.targetRole?.trim()) formData.append("target_role", params.targetRole.trim());
+    formData.append("target_market", params.targetMarket || "UAE/GCC");
+    formData.append("page_mode", params.pageMode || "1-page");
+    if (params.jobDescription?.trim()) formData.append("job_description", params.jobDescription.trim());
+
+    const response = await this.fetchWithAuthRetry(
+      `${API_BASE_URL}/ats-check/sessions`,
+      { method: "POST", body: formData },
+      false
+    );
+
+    if (!response.ok) {
+      throw new Error(await this.extractErrorMessage(response, "Could not scan your CV right now."));
+    }
+    return response.json();
+  }
+
+  async getAtsSession(sessionId: string): Promise<CVSessionResponse> {
+    return this.request<CVSessionResponse>(`/ats-check/sessions/${encodeURIComponent(sessionId)}`);
+  }
+
+  async clarifyAtsSession(
+    sessionId: string,
+    payload: CVClarifyPayload
+  ): Promise<CVSessionResponse> {
+    return this.request<CVSessionResponse>(
+      `/ats-check/sessions/${encodeURIComponent(sessionId)}/clarify`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    );
+  }
+
+  async regenerateAtsSession(
+    sessionId: string,
+    payload: {
+      page_mode?: "1-page" | "2-page";
+      target_role?: string;
+      target_market?: string;
+      job_description?: string;
+    }
+  ): Promise<CVSessionResponse> {
+    return this.request<CVSessionResponse>(
+      `/ats-check/sessions/${encodeURIComponent(sessionId)}/regenerate`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    );
+  }
+
+  async downloadAtsExport(
+    sessionId: string,
+    format: "pdf" | "docx",
+    pageMode: "1-page" | "2-page"
+  ): Promise<void> {
+    const ext = format === "docx" ? "docx" : "pdf";
+    const response = await this.fetchWithAuthRetry(
+      `${API_BASE_URL}/ats-check/sessions/${encodeURIComponent(sessionId)}/export.${ext}?page_mode=${encodeURIComponent(pageMode)}`,
+      { method: "GET" },
+      false
+    );
+    if (!response.ok) {
+      throw new Error(
+        await this.extractErrorMessage(response, `Could not export ${ext.toUpperCase()} right now.`)
+      );
+    }
+    const blob = await response.blob();
+    this.triggerBlobDownload(
+      blob,
+      this.filenameFromDisposition(response, `ATS_Resume.${ext}`)
+    );
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -2248,4 +2336,125 @@ export interface RecruiterJobDetail {
 }
 
 export const api = new ApiClient();
+
+// ---------------------------------------------------------------------------
+// 8-Rule ATS CV Builder & /ats-check Types
+// ---------------------------------------------------------------------------
+
+export type ATSControlType =
+  | "radio_track"
+  | "skill_chips"
+  | "date_picker"
+  | "number_input"
+  | "gcc_contact_update"
+  | "linkedin_3_option";
+
+export interface LockedFacts {
+  full_name: string;
+  phone: string;
+  email: string;
+  location: string;
+  company_names: string[];
+  school_names: string[];
+  linkedin_url?: string | null;
+  portfolio_url?: string | null;
+  visa_status?: string | null;
+  relocation_tag?: string | null;
+}
+
+export interface AuditIssue {
+  id: string;
+  rule: string;
+  severity: "critical" | "warning" | "info";
+  title: string;
+  detail: string;
+  auto_fixed: boolean;
+  fix_action_id?: string | null;
+}
+
+export interface HITLQuestionOption {
+  value: string;
+  label: string;
+  description?: string | null;
+  recommended: boolean;
+}
+
+export interface HITLQuestion {
+  id: string;
+  rule: string;
+  control_type: ATSControlType;
+  title: string;
+  prompt: string;
+  required: boolean;
+  allow_skip: boolean;
+  score_preview_delta: number;
+  options: HITLQuestionOption[];
+  suggestions: string[];
+  current_value?: unknown;
+  metadata?: Record<string, unknown>;
+}
+
+export interface DimensionScore {
+  key: string;
+  label: string;
+  weight: number;
+  before_score: number;
+  after_score: number;
+  max_score: number;
+  notes: string;
+}
+
+export interface DeductionCard {
+  id: string;
+  dimension: string;
+  points_lost: number;
+  reason: string;
+  fix_action_id?: string | null;
+  boost_preview?: string | null;
+  resolved: boolean;
+}
+
+export interface ScoreBreakdown {
+  before_total: number;
+  after_total: number;
+  before_label: string;
+  after_label: string;
+  ats_invisible_initial: boolean;
+  keyword_stuffing_flags: string[];
+  dimensions: DimensionScore[];
+  deductions: DeductionCard[];
+}
+
+export interface CVSessionResponse {
+  session_id: string;
+  status: string;
+  target_role?: string | null;
+  target_market: string;
+  page_mode: "1-page" | "2-page";
+  original_filename?: string | null;
+  ocr_rescued: boolean;
+  page_count: number;
+  words_per_page: number;
+  locked_facts: LockedFacts;
+  raw_cv: Record<string, unknown>;
+  audit_issues: AuditIssue[];
+  hitl_questions: HITLQuestion[];
+  user_answers: Record<string, unknown>;
+  final_cv: Record<string, unknown>;
+  score_breakdown: ScoreBreakdown;
+  highlight_test_passed: boolean;
+  highlight_test_details: Record<string, unknown>;
+  ats_extracted_text?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface CVClarifyPayload {
+  answers: Record<string, unknown>;
+  focus_action_id?: string | null;
+  target_role?: string;
+  target_market?: string;
+  job_description?: string;
+  page_mode?: "1-page" | "2-page";
+}
 

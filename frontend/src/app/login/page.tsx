@@ -614,6 +614,22 @@ function LoginContent() {
         </div>
 
         <div className="flex flex-wrap items-center justify-center gap-3 text-[11px] text-slate-500 pt-1">
+          <Link href="/ats-check" className="hover:text-slate-300 transition-colors">
+            ATS Check
+          </Link>
+          <span>•</span>
+          <Link href="/how-it-works" className="hover:text-slate-300 transition-colors">
+            How It Works
+          </Link>
+          <span>•</span>
+          <Link href="/about" className="hover:text-slate-300 transition-colors">
+            About
+          </Link>
+          <span>•</span>
+          <Link href="/changelog" className="hover:text-slate-300 transition-colors">
+            Changelog
+          </Link>
+          <span>•</span>
           <Link href="/tools" className="hover:text-slate-300 transition-colors">
             UAE Tools
           </Link>
@@ -630,17 +646,13 @@ function LoginContent() {
             Refund Policy
           </Link>
           <span>•</span>
-          <Link href="/about" className="hover:text-slate-300 transition-colors">
-            About
-          </Link>
-          <span>•</span>
           <a
             href={
               (process.env.NEXT_PUBLIC_SUPPORT_WHATSAPP || "").replace(/[^\d]/g, "")
                 ? `https://wa.me/${(process.env.NEXT_PUBLIC_SUPPORT_WHATSAPP || "").replace(/[^\d]/g, "")}?text=${encodeURIComponent(
                     "Hi FLEXIR.AI Support, I need help signing in."
                   )}`
-                : "mailto:support@flexir.ai?subject=FLEXIR.AI%20Sign-In%20Help"
+                : "mailto:flexirjobsuae@gmail.com?subject=FLEXIR.AI%20Sign-In%20Help"
             }
             target="_blank"
             rel="noopener noreferrer"

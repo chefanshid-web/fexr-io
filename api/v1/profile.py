@@ -16,7 +16,7 @@ import unicodedata
 import uuid as uuid_lib
 from typing import Any, Optional
 
-from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile, status
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -40,6 +40,7 @@ from services.candidate_verification import (
     resolve_photo_binding,
 )
 from services.pdf_service import generate_asset_pdf
+from services.rate_limiter import enforce_rate_limit, read_upload_with_limit
 from services.activity_service import record_activity_event
 from services.cv_normalizer import (
     clean_bullets,
@@ -845,10 +846,18 @@ def get_default_cv(
 
 @router.get("/me/cv.pdf")
 def download_default_cv(
+    request: Request,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Response:
     """Exports the default CV. Requires the one-time 10 AED entitlement."""
+    enforce_rate_limit(
+        request,
+        scope="profile_cv_export",
+        limit=25,
+        window_seconds=600,
+        user_id=current_user.id,
+    )
     profile = db.query(Profile).filter(Profile.user_id == current_user.id).first()
     if not profile:
         raise HTTPException(
@@ -1128,10 +1137,18 @@ def update_my_profile(
 
 @router.post("/merge-cv", response_model=MergeCVResponse)
 async def merge_cv_updates(
+    request: Request,
     file: UploadFile = File(...),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> MergeCVResponse:
+    enforce_rate_limit(
+        request,
+        scope="profile_merge_cv",
+        limit=15,
+        window_seconds=600,
+        user_id=current_user.id,
+    )
     profile = db.query(Profile).filter(Profile.user_id == current_user.id).first()
     if not profile:
         raise HTTPException(
@@ -1140,7 +1157,7 @@ async def merge_cv_updates(
         )
     
     filename = file.filename or "cv.pdf"
-    content_bytes = await file.read()
+    content_bytes = await read_upload_with_limit(file, 10 * 1024 * 1024)
     if len(content_bytes) == 0:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -1150,7 +1167,10 @@ async def merge_cv_updates(
     logger.info(f"User {current_user.email} uploading CV for merge: '{filename}' ({len(content_bytes)} bytes)")
     
     bot = QuestionnaireBot(db)
-    parsed_data = bot.parse_uploaded_cv(content_bytes, filename=filename)
+    try:
+        parsed_data = bot.parse_uploaded_cv(content_bytes, filename=filename)
+    finally:
+        del content_bytes
     raw_parsed = parsed_data if isinstance(parsed_data, dict) else {}
     normalized_parsed = normalize_structured_cv(raw_parsed)
 

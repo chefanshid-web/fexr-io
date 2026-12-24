@@ -6,6 +6,7 @@ FastAPI entrypoint for FLEXIR.AI API.
 
 from contextlib import asynccontextmanager
 import logging
+import re
 import time
 from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -65,7 +66,6 @@ app = FastAPI(
 
 # CORS Configuration
 origins = [
-    "https://frontend-opal-tau-20.vercel.app",
     "https://flexir-ai.pages.dev",
     "http://localhost:3000",
     "http://localhost:5173",
@@ -74,11 +74,20 @@ origins = [
 ]
 # Clean and deduplicate origins
 origins = list({o.rstrip("/") for o in origins if o})
+_ALLOWED_ORIGIN_REGEX = re.compile(r"^https:\/\/([a-z0-9-]+\.)?flexir-ai\.pages\.dev$", re.IGNORECASE)
+
+
+def _is_allowed_origin(origin: str | None) -> bool:
+    if not origin:
+        return False
+    clean = origin.rstrip("/")
+    return clean in origins or bool(_ALLOWED_ORIGIN_REGEX.match(clean))
+
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
-    allow_origin_regex=r"^https:\/\/.*\.(vercel\.app|pages\.dev)$",
+    allow_origin_regex=r"^https:\/\/([a-z0-9-]+\.)?flexir-ai\.pages\.dev$",
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"],
     allow_headers=["*"],
@@ -120,7 +129,7 @@ async def http_exception_handler(request: Request, exc: HTTPException):
         content={"detail": exc.detail},
         headers=exc.headers,
     )
-    if origin and (origin in origins or origin.endswith((".vercel.app", ".pages.dev"))):
+    if _is_allowed_origin(origin):
         response.headers["Access-Control-Allow-Origin"] = origin
         response.headers["Access-Control-Allow-Credentials"] = "true"
         response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD"
@@ -136,7 +145,7 @@ async def global_exception_handler(request: Request, exc: Exception):
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         content={"detail": "An internal server error occurred. Please try again later."},
     )
-    if origin and (origin in origins or origin.endswith((".vercel.app", ".pages.dev"))):
+    if _is_allowed_origin(origin):
         response.headers["Access-Control-Allow-Origin"] = origin
         response.headers["Access-Control-Allow-Credentials"] = "true"
         response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD"

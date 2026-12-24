@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import Logo from "@/components/Logo";
+import PublicFooter from "@/components/PublicFooter";
 import { api, GratuitySalaryEstimateResponse } from "@/lib/api";
 
 const POPULAR_ROLES = [
@@ -103,6 +104,12 @@ export default function UaeCareerToolsPage() {
             <Logo size="md" variant="light" />
           </Link>
           <div className="flex items-center gap-3 text-xs font-bold">
+            <Link
+              href="/ats-check"
+              className="text-emerald-300 hover:text-emerald-200 transition-colors"
+            >
+              ATS CV Check
+            </Link>
             <Link
               href="/match"
               className="text-slate-300 hover:text-white transition-colors"
@@ -391,6 +398,7 @@ export default function UaeCareerToolsPage() {
           </Link>
         </section>
       </main>
+      <PublicFooter activePath="/tools" />
     </div>
   );
 }

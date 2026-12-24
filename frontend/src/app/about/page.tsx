@@ -1,218 +1,258 @@
 import React from "react";
 import Link from "next/link";
-import Logo from "@/components/Logo";
+import PublicHeader from "@/components/PublicHeader";
+import PublicFooter from "@/components/PublicFooter";
 
 export const metadata = {
-  title: "About | FLEXIR.AI",
+  title: "About FLEXIR.AI — Founder Story, Trust Guarantees & Transparent AED Pricing",
   description:
-    "About FLEXIR.AI, a UAE-built candidate-controlled career workbench with transparent AED pricing, white-label ATS exports, and zero CV resale.",
+    "Built independently in the UAE/GCC to give talented job seekers a fair shot past broken ATS queues—featuring the 8-Rule ATS Engine, Zero CV Resale, and watermark-free exports.",
+};
+
+const ABOUT_FAQ_JSONLD = {
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  mainEntity: [
+    {
+      "@type": "Question",
+      name: "Why is FLEXIR.AI hosted on flexir-ai.pages.dev?",
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: "FLEXIR.AI is an independent, bootstrapped solo-founder startup built in the UAE. Hosting on Cloudflare Pages (flexir-ai.pages.dev), Render, and Neon PostgreSQL keeps infrastructure fast, reliable, and lean so engineering effort goes into the 8-Rule ATS Engine and generous free-tier access rather than VC overhead.",
+      },
+    },
+    {
+      "@type": "Question",
+      name: "What is free versus paid on FLEXIR.AI?",
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: "Free forever: the 8-Rule ATS Check (/ats-check) with HITL clarification, pypdf Highlight Test, and watermark-free PDF/DOCX exports, 60-second job matching (/match), UAE Gratuity & Salary tools (/tools), Lifelong Career Profile viewing, and your 1st full job application pack (0 AED). Paid upgrades start at 10 AED for single application unlocks or lifetime profile CV exports, 20 AED with UAE Line Manager ID, 25 AED for the 3-Pack Visa Sprint, and 99 AED/month for Pro Unlimited.",
+      },
+    },
+    {
+      "@type": "Question",
+      name: "How do I delete my data or contact the founder?",
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: "You can permanently deactivate your account and delete linked activity records anytime in Account Settings (/settings) or by emailing flexirjobsuae@gmail.com.",
+      },
+    },
+  ],
 };
 
 export default function AboutPage() {
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 selection:bg-emerald-500 selection:text-white flex flex-col overflow-x-hidden">
-      <header className="border-b border-slate-800/80 bg-slate-950/90 backdrop-blur-md sticky top-0 z-20">
-        <div className="max-w-4xl mx-auto px-4 py-3.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5">
-          <Link href="/match" className="inline-flex items-center shrink-0">
-            <Logo size="md" variant="light" />
-          </Link>
-          <nav
-            aria-label="Primary navigation"
-            className="flex flex-wrap items-center gap-x-3 gap-y-2 sm:gap-4 text-xs font-semibold"
-          >
-            <Link href="/privacy" className="text-slate-300 hover:text-white transition-colors">
-              Privacy Policy
-            </Link>
-            <Link href="/terms" className="text-slate-300 hover:text-white transition-colors">
-              Terms of Service
-            </Link>
-            <Link href="/refund" className="text-slate-300 hover:text-white transition-colors">
-              Refund Policy
-            </Link>
-            <Link
-              href="/login"
-              className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white transition-colors shrink-0"
-            >
-              Sign In
-            </Link>
-          </nav>
-        </div>
-      </header>
+    <div className="ledger-shell min-h-screen flex flex-col">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(ABOUT_FAQ_JSONLD) }}
+      />
+      <PublicHeader activePath="/about" />
 
-      <main className="flex-1 max-w-4xl mx-auto w-full px-4 py-10 sm:py-14 space-y-8">
-        <div className="space-y-3 border-b border-slate-800 pb-6">
-          <span className="inline-flex items-center px-3 py-1 rounded-full bg-emerald-950/70 border border-emerald-800/80 text-emerald-300 text-[11px] font-bold">
-            Built in the UAE • Candidate-Controlled
+      <main className="flex-1 mx-auto w-full max-w-4xl px-4 py-10 sm:px-6 sm:py-14 space-y-8">
+        <div className="space-y-3 border-b hairline pb-7">
+          <span className="inline-flex items-center rounded-control border border-[var(--status-verified)]/35 bg-[var(--status-verified)]/10 px-3 py-1 font-mono text-[11px] font-bold text-[var(--status-verified)]">
+            Independent UAE / GCC Startup · Bootstrapped &amp; Product-First
           </span>
-          <h1 className="text-3xl sm:text-4xl font-black tracking-tight text-white">
-            About FLEXIR.AI
+          <h1 className="font-display text-4xl leading-tight text-[var(--ink-primary)] sm:text-5xl">
+            Built in the UAE to give talented candidates{" "}
+            <span className="italic text-[var(--accent-brass)]">a fair shot past broken ATS queues.</span>
           </h1>
-          <p className="text-sm sm:text-base text-slate-300 leading-relaxed max-w-2xl">
-            FLEXIR.AI is built by a UAE-based solo builder as a transparent, candidate-controlled
-            career workbench—created to replace opaque GCC job portals and generic AI-slop resumes
-            with clean, grounded application materials you actually own.
+          <p className="max-w-2xl text-sm sm:text-base leading-relaxed text-[var(--ink-muted)]">
+            FLEXIR.AI is an independent, bootstrapped solo-founder product engineered in the UAE.
+            Intentionally lean—zero venture-capital bloat, zero manipulative subscriptions, and
+            zero paywalled watermarks on your exported CVs.
           </p>
         </div>
 
-        <section className="space-y-3 bg-slate-900/70 border border-slate-800 rounded-2xl p-6">
-          <h2 className="text-lg font-bold text-white">1. Our Mission</h2>
-          <p className="text-sm text-slate-300 leading-relaxed">
-            Applying for roles across Dubai, Abu Dhabi, Riyadh, and the wider GCC often means
-            submitting into silent portals, fighting aggressive ATS filters, or paying for bloated
-            subscriptions that rewrite your career into generic filler. FLEXIR.AI gives candidates
-            direct control: you bring your real experience, review every tailored document before it
-            goes out, and decide when and how to reach hiring teams.
+        <section className="ledger-panel rounded-panel p-6 sm:p-7 space-y-3">
+          <p className="font-mono text-[11px] uppercase tracking-wider text-[var(--accent-brass)]">
+            01 / The Founder Story
           </p>
-          <p className="text-sm text-slate-300 leading-relaxed">
-            Every workflow is designed for clarity and accountability—no inflated placement
-            promises, no hidden recurring traps, and no black-box automation acting behind your
-            back.
+          <h2 className="text-xl font-bold text-[var(--ink-primary)]">
+            Why FLEXIR.AI Exists
+          </h2>
+          <p className="text-sm leading-relaxed text-[var(--ink-muted)]">
+            Across Dubai, Abu Dhabi, Riyadh, and Doha, capable professionals without insider
+            referrals routinely hit a wall: a single GCC vacancy draws over 1,000 automated portal
+            submissions, multi-column CVs scramble inside legacy ATS parsers, and many advertised
+            openings exist strictly for compliance rather than active hiring.
+          </p>
+          <p className="text-sm leading-relaxed text-[var(--ink-muted)]">
+            FLEXIR.AI was built from the ground up to fix both halves of that bottleneck. First, an
+            engineered <strong className="text-[var(--ink-primary)]">8-Rule ATS CV Engine</strong>{" "}
+            that repairs parseability without ever hallucinating or mutating your identity. Second,{" "}
+            <strong className="text-[var(--ink-primary)]">Direct Manager ID</strong> and
+            human-approved Gmail outreach so strong candidates reach decision-makers directly instead
+            of disappearing into portal black holes.
           </p>
         </section>
 
-        <section className="space-y-3 bg-slate-900/70 border border-slate-800 rounded-2xl p-6">
-          <h2 className="text-lg font-bold text-white">2. How It Works &amp; Trust Guarantees</h2>
-          <p className="text-sm text-slate-300 leading-relaxed">
-            The platform is structured around strict privacy and document-quality defaults so your
-            applications stay credible and under your control:
+        <section className="ledger-panel rounded-panel p-6 sm:p-7 space-y-3">
+          <p className="font-mono text-[11px] uppercase tracking-wider text-[var(--accent-brass)]">
+            02 / Infrastructure Transparency
           </p>
-          <ul className="list-disc pl-5 space-y-1.5 text-sm text-slate-300">
+          <h2 className="text-xl font-bold text-[var(--ink-primary)]">
+            Why We Currently Run on <code className="font-mono text-[var(--status-verified)]">flexir-ai.pages.dev</code>
+          </h2>
+          <p className="text-sm leading-relaxed text-[var(--ink-muted)]">
+            As an intentionally lean, bootstrapped solo-founder startup, we deploy our edge
+            frontend on <strong className="text-[var(--ink-primary)]">Cloudflare Pages</strong>{" "}
+            (<code className="font-mono text-[var(--ink-primary)]">flexir-ai.pages.dev</code>), our
+            FastAPI engine on <strong className="text-[var(--ink-primary)]">Render</strong>, and our
+            database on <strong className="text-[var(--ink-primary)]">Neon PostgreSQL</strong>.
+            Prioritizing engineering reliability, deterministic QA verification, and generous
+            free-tier access comes first—every dirham goes into product quality rather than vanity
+            overhead.
+          </p>
+        </section>
+
+        <section className="ledger-panel rounded-panel p-6 sm:p-7 space-y-4">
+          <div className="space-y-1">
+            <p className="font-mono text-[11px] uppercase tracking-wider text-[var(--accent-brass)]">
+              03 / Verifiable Trust Commitments
+            </p>
+            <h2 className="text-xl font-bold text-[var(--ink-primary)]">
+              Zero CV Resale &amp; Candidate Ownership
+            </h2>
+          </div>
+          <ul className="space-y-2.5 text-sm text-[var(--ink-muted)] list-disc pl-5">
             <li>
-              <strong>100% White-Label Exports:</strong> Tailored documents export cleanly without
-              FLEXIR.AI watermarks or platform branding. CVs use a text-only single-column layout
-              for reliable ATS parsing, while an optional headshot is placed on the Cover Letter
-              only.
+              <strong className="text-[var(--ink-primary)]">Watermark-Free Exports:</strong> Every
+              PDF and DOCX exported from FLEXIR.AI is 100% white-label—zero FLEXIR.AI logos,
+              headers, or watermarks.
             </li>
             <li>
-              <strong>No CV Resale:</strong> We never sell, rent, or broker candidate resumes,
-              contact details, or personal profiles to third-party advertisers or data brokers.
+              <strong className="text-[var(--ink-primary)]">Rule 7 Immutable Entity Lock:</strong>{" "}
+              Your name, phone number, email, employers, and universities are locked verbatim in
+              Python and verified by an automated <code className="font-mono">pypdf</code> Highlight
+              Test before export.
             </li>
             <li>
-              <strong>Uploaded Resume File Not Retained:</strong> Your resume content is parsed into
-              your editable profile so you can tailor applications; the original uploaded resume
-              file itself is not retained.
+              <strong className="text-[var(--ink-primary)]">Zero CV Resale:</strong> We never sell,
+              rent, or broker candidate resumes, personal data, or phone numbers to third-party
+              recruiters or data brokers. Governed by UAE PDPL (Federal Decree-Law No. 45 of 2021).
             </li>
             <li>
-              <strong>Human-Approved Gmail Compose Handoff:</strong> Outreach drafts open inside
-              your own Gmail compose window for review and manual sending. No automated bulk spam is
-              ever sent on your behalf.
+              <strong className="text-[var(--ink-primary)]">Human-Approved Outreach:</strong> Direct
+              Manager outreach drafts open inside your own Gmail compose window—never automated bulk
+              spam.
+            </li>
+            <li>
+              <strong className="text-[var(--ink-primary)]">Instant Data Deletion:</strong>{" "}
+              Deactivate your account and purge linked activity records anytime in{" "}
+              <Link href="/settings" className="text-[var(--accent-brass)] hover:underline">
+                Account Settings
+              </Link>{" "}
+              or by emailing{" "}
+              <a
+                href="mailto:flexirjobsuae@gmail.com"
+                className="text-[var(--accent-brass)] hover:underline"
+              >
+                flexirjobsuae@gmail.com
+              </a>
+              .
             </li>
           </ul>
         </section>
 
-        <section className="space-y-4 bg-slate-900/70 border border-slate-800 rounded-2xl p-6">
-          <div className="space-y-2">
-            <h2 className="text-lg font-bold text-white">3. Transparent Pricing &amp; Security</h2>
-            <p className="text-sm text-slate-300 leading-relaxed">
-              Start free and pay only for the exact application packs you need, with upfront AED
-              pricing and no lock-in:
+        <section className="ledger-panel rounded-panel p-6 sm:p-7 space-y-4">
+          <div className="space-y-1">
+            <p className="font-mono text-[11px] uppercase tracking-wider text-[var(--accent-brass)]">
+              04 / Clear Free vs. Paid Boundaries
+            </p>
+            <h2 className="text-xl font-bold text-[var(--ink-primary)]">
+              Transparent AED Pricing
+            </h2>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 text-sm">
+            <div className="ledger-recessed rounded-panel p-4 space-y-1.5">
+              <div className="font-mono text-xs font-bold text-[var(--status-verified)]">
+                0 AED · FREE FOREVER
+              </div>
+              <div className="font-bold text-[var(--ink-primary)]">
+                ATS Check + 1st Full Application Pack
+              </div>
+              <p className="text-xs text-[var(--ink-muted)] leading-relaxed">
+                Full 8-Rule ATS Audit, HITL verification, Highlight Test, watermark-free{" "}
+                <code className="font-mono">/ats-check</code> PDF/DOCX exports, 60s Match preview,
+                UAE Gratuity tools, Lifelong Profile viewing, plus your 1st full job pack free.
+              </p>
+            </div>
+
+            <div className="ledger-recessed rounded-panel p-4 space-y-1.5">
+              <div className="font-mono text-xs font-bold text-[var(--accent-brass)]">
+                10 AED · PAY-AS-YOU-GO
+              </div>
+              <div className="font-bold text-[var(--ink-primary)]">
+                Single Application Unlock or CV Export
+              </div>
+              <p className="text-xs text-[var(--ink-muted)] leading-relaxed">
+                1 tailored job pack (CV, STAR Cover Letter, Prep Pack, Direct Apply Link + 1 free
+                30-day revision) or lifetime default profile CV PDF download (+1.50 AED fee).
+              </p>
+            </div>
+
+            <div className="ledger-recessed rounded-panel p-4 space-y-1.5">
+              <div className="font-mono text-xs font-bold text-[var(--accent-brass)]">
+                20 – 25 AED · SPRINT BUNDLES
+              </div>
+              <div className="font-bold text-[var(--ink-primary)]">
+                Manager Add-On Bundle / 3-Pack Visa Sprint
+              </div>
+              <p className="text-xs text-[var(--ink-muted)] leading-relaxed">
+                20 AED pairs a job pack with Direct Manager ID &amp; email verification. 25 AED
+                grants 30 non-expiring credits (3 full packs) with zero stranded balance.
+              </p>
+            </div>
+
+            <div className="ledger-recessed rounded-panel p-4 space-y-1.5">
+              <div className="font-mono text-xs font-bold text-[var(--accent-brass)]">
+                99 AED / MO · PRO UNLIMITED
+              </div>
+              <div className="font-bold text-[var(--ink-primary)]">
+                Active Job-Seeker Monthly Plan
+              </div>
+              <p className="text-xs text-[var(--ink-muted)] leading-relaxed">
+                Unlimited tailored application packs + 20 Line Manager contact unlocks per month,
+                cancel anytime, backed by our{" "}
+                <Link href="/refund" className="text-[var(--accent-brass)] hover:underline">
+                  7-Day Refund Policy
+                </Link>
+                .
+              </p>
+            </div>
+          </div>
+        </section>
+
+        <section className="ledger-panel rounded-panel p-6 sm:p-7 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="space-y-1">
+            <h2 className="text-lg font-bold text-[var(--ink-primary)]">
+              Direct Founder Contact
+            </h2>
+            <p className="text-xs text-[var(--ink-muted)]">
+              Questions, partnership inquiries, or data requests:{" "}
+              <a
+                href="mailto:flexirjobsuae@gmail.com"
+                className="font-semibold text-[var(--accent-brass)] hover:underline"
+              >
+                flexirjobsuae@gmail.com
+              </a>
             </p>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
-            <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-4 space-y-1">
-              <div className="text-emerald-300 font-bold">0 AED</div>
-              <div className="text-white font-semibold">First Application Pack Free</div>
-              <p className="text-xs text-slate-400">
-                1st tailored CV, Cover Letter, and interview preparation pack included at no cost.
-              </p>
-            </div>
-            <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-4 space-y-1">
-              <div className="text-emerald-300 font-bold">10 AED</div>
-              <div className="text-white font-semibold">Pay-As-You-Go Single Unlock</div>
-              <p className="text-xs text-slate-400">
-                Single application unlock (+1.50 AED payment processing fee where applicable).
-              </p>
-            </div>
-            <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-4 space-y-1">
-              <div className="text-emerald-300 font-bold">20 AED</div>
-              <div className="text-white font-semibold">Bundle + Line Manager Add-On</div>
-              <p className="text-xs text-slate-400">
-                Application unlock paired with Line Manager contact intelligence (+1.50 AED fee
-                where applicable).
-              </p>
-            </div>
-            <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-4 space-y-1">
-              <div className="text-emerald-300 font-bold">99 AED / mo</div>
-              <div className="text-white font-semibold">Pro Unlimited</div>
-              <p className="text-xs text-slate-400">
-                Unlimited application packs with cancel-anytime flexibility.
-              </p>
-            </div>
-          </div>
-          <ul className="list-disc pl-5 space-y-1.5 text-sm text-slate-300 pt-1">
-            <li>
-              <strong>7-Day Refund Guarantee:</strong> Every paid purchase is backed by a 7-day
-              refund and cancellation window.
-            </li>
-            <li>
-              <strong>Authentication &amp; Transport Security:</strong> Protected with Google OAuth,
-              HTTPS/TLS encryption in transit, and signed JWT session tokens.
-            </li>
-            <li>
-              <strong>Secure Payment Processing:</strong> Payments are processed by{" "}
-              <strong>Dodo Payments</strong> (Merchant of Record), <strong>Paddle</strong>,{" "}
-              <strong>Stripe</strong>, and <strong>Tap Payments</strong>. FLEXIR.AI never stores raw
-              credit or debit card numbers on its servers.
-            </li>
-          </ul>
-        </section>
-
-        <section className="space-y-4 bg-slate-900/70 border border-slate-800 rounded-2xl p-6">
-          <h2 className="text-lg font-bold text-white">4. Contact &amp; Support</h2>
-          <p className="text-sm text-slate-300 leading-relaxed">
-            Questions, feedback, data requests, or refund inquiries go directly to the builder at{" "}
-            <a
-              href="mailto:chefanshid@gmail.com"
-              className="text-emerald-400 hover:underline break-all"
-            >
-              chefanshid@gmail.com
-            </a>
-            .
-          </p>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs font-semibold">
-            <Link href="/privacy" className="text-slate-300 hover:text-white transition-colors">
-              Privacy Policy
+          <div className="flex flex-wrap gap-2.5">
+            <Link href="/how-it-works" className="slate-ghost">
+              Inspect Architecture
             </Link>
-            <Link href="/terms" className="text-slate-300 hover:text-white transition-colors">
-              Terms of Service
-            </Link>
-            <Link href="/refund" className="text-slate-300 hover:text-white transition-colors">
-              Refund Policy
-            </Link>
-          </div>
-          <div className="pt-2">
-            <Link
-              href="/match"
-              className="inline-flex items-center justify-center px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-sm font-bold transition-colors"
-            >
-              Open Instant Match
+            <Link href="/ats-check" className="brass-cta">
+              Run Free ATS Check
             </Link>
           </div>
         </section>
       </main>
 
-      <footer className="border-t border-slate-800/80 py-6 text-center text-xs text-slate-500">
-        <div className="max-w-4xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-3">
-          <span>FLEXIR.AI • UAE &amp; GCC AI Career Co-Pilot</span>
-          <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2">
-            <Link href="/about" className="text-slate-300 font-semibold">
-              About
-            </Link>
-            <Link href="/match" className="hover:text-slate-300 transition-colors">
-              Instant Match
-            </Link>
-            <Link href="/privacy" className="hover:text-slate-300 transition-colors">
-              Privacy Policy
-            </Link>
-            <Link href="/terms" className="hover:text-slate-300 transition-colors">
-              Terms of Service
-            </Link>
-            <Link href="/refund" className="hover:text-slate-300 transition-colors">
-              Refund Policy
-            </Link>
-          </div>
-        </div>
-      </footer>
+      <PublicFooter activePath="/about" />
     </div>
   );
 }

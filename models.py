@@ -693,3 +693,46 @@ class ActivityEvent(Base):
         Index("ix_activity_events_created_at", "created_at"),
         Index("ix_activity_events_expires_at", "expires_at"),
     )
+
+
+
+class CVSession(Base):
+    """
+    Stateful HITL CV Builder & /ats-check session table.
+    Tracks status transitions and immutable locked_facts across parse,
+    clarification, generation, and FINAL_QA Highlight Test.
+    """
+
+    __tablename__ = "cv_sessions"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    status: Mapped[str] = mapped_column(String(40), default="UPLOADED", nullable=False, index=True)
+    target_role: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    target_market: Mapped[str] = mapped_column(String(40), default="UAE/GCC", nullable=False)
+    page_mode: Mapped[str] = mapped_column(String(20), default="1-page", nullable=False)
+    job_description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    original_filename: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    raw_text: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    ocr_rescued: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    page_count: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    words_per_page: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+    locked_facts: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+    raw_cv: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+    audit_issues: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, nullable=False)
+    hitl_questions: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, nullable=False)
+    user_answers: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+    final_cv: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+    score_breakdown: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+
+    highlight_test_passed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    highlight_test_details: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+    ats_extracted_text: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )

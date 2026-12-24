@@ -10,7 +10,7 @@ Voice-Interactive AI Mock Interview Simulator endpoints:
 from typing import Any, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -18,6 +18,7 @@ from api.deps import get_current_user
 from bots.prep_bot import PrepBot
 from database import get_db
 from models import InterviewSession, JobApplication, Profile, User
+from services.rate_limiter import enforce_rate_limit
 from schemas import (
     SimulatorAnswerRequest,
     SimulatorAnswerResponse,
@@ -81,6 +82,7 @@ def _get_owned_session(session_id: UUID, current_user: User, db: Session) -> Int
 @router.post("/start", response_model=SimulatorStartResponse)
 def start_voice_simulator(
     payload: SimulatorStartRequest,
+    request: Request,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> SimulatorStartResponse:
@@ -88,6 +90,13 @@ def start_voice_simulator(
     Starts a 5-question UAE/GCC voice-interactive mock interview session.
     Accepts either an unlocked/analyzed `application_id` or standalone `target_role`.
     """
+    enforce_rate_limit(
+        request,
+        scope="simulator_start",
+        limit=15,
+        window_seconds=600,
+        user_id=current_user.id,
+    )
     is_admin = bool(getattr(current_user, "is_admin", False) or getattr(current_user, "role", "") == "admin")
     profile = db.query(Profile).filter(Profile.user_id == current_user.id).first()
 
@@ -176,6 +185,7 @@ def start_voice_simulator(
 def submit_voice_simulator_answer(
     session_id: UUID,
     payload: SimulatorAnswerRequest,
+    request: Request,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> SimulatorAnswerResponse:
@@ -183,6 +193,13 @@ def submit_voice_simulator_answer(
     Evaluates the candidate's spoken answer transcript via STAR rubric / Gemini,
     persists coaching feedback & STAR rewrite, and advances to the next question or final summary.
     """
+    enforce_rate_limit(
+        request,
+        scope="simulator_answer",
+        limit=45,
+        window_seconds=600,
+        user_id=current_user.id,
+    )
     session = _get_owned_session(session_id, current_user, db)
     questions = list(session.questions or [])
     if session.status == "completed" or session.current_index >= len(questions):
