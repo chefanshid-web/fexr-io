@@ -63,18 +63,48 @@ def test_target_manager_titles_examples():
 
 def test_network_bot_class_and_strict_fields(db_session: Session):
     """
-    Verifies that NetworkBot class find_line_manager returns strictly:
-    { name, title, linkedin_url, email } and NEVER returns phone numbers.
+    Verifies that NetworkBot class find_line_manager:
+    - Without source verification returns explicit unavailable state (zero fake names/emails/profiles)
+    - With source-verified upstream person returns contact details without phone numbers
     """
     bot = NetworkBot(db_session)
-    manager = bot.find_line_manager(company_name="Careem", job_title="Sales Executive")
-    
-    assert "name" in manager and manager["name"]
-    assert "title" in manager and manager["title"]
-    assert "linkedin_url" in manager and manager["linkedin_url"].startswith("http")
-    assert "email" in manager and "@" in manager["email"]
+    with patch("bots.network_bot.search_linkedin_decision_makers", return_value=None), \
+         patch.object(bot, "_search_apollo_people", return_value=None), \
+         patch("bots.network_bot.search_public_linkedin_xray", return_value=None), \
+         patch("bots.network_bot.verify_domain_mx", return_value={"mx_valid": True, "mx_records": ["mx1.careem.com"], "reason": "mx_active"}):
+        unavailable = bot.find_line_manager(company_name="Careem", job_title="Sales Executive")
 
-    # Strict compliance: absolutely NO phone numbers
+    assert unavailable["contact_status"] == "no_verified_contact_found"
+    assert unavailable["verification_tier"] == "domain_mx_only"
+    assert unavailable["name"] is None
+    assert unavailable["manager_name"] is None
+    assert unavailable["email"] is None
+    assert unavailable["manager_email"] is None
+    assert unavailable["linkedin_url"] is None
+    assert unavailable["linkedin_profile_url"] is None
+    assert unavailable["official_careers_url"] == "https://www.careem.com/careers"
+    assert unavailable["linkedin_search_url"].startswith("https://www.linkedin.com/search/results/people/?keywords=")
+    assert "phone" not in unavailable
+
+    verified_person = {
+        "name": "Nadia Haddad",
+        "first_name": "Nadia",
+        "last_name": "Haddad",
+        "title": "Sales Supervisor",
+        "linkedin_url": "https://www.linkedin.com/in/nadia-haddad-careem",
+        "email": "nadia.haddad@careem.com",
+        "organization": {"primary_domain": "careem.com"},
+    }
+    with patch("bots.network_bot.search_linkedin_decision_makers", return_value=verified_person), \
+         patch("bots.network_bot.verify_domain_mx", return_value={"mx_valid": True, "mx_records": ["mx1.careem.com"], "reason": "mx_active"}):
+        manager = bot.find_line_manager(company_name="Careem", job_title="Sales Executive")
+
+    assert manager["contact_status"] == "source_verified"
+    assert manager["verification_tier"] == "source_verified"
+    assert manager["name"] == "Nadia Haddad"
+    assert manager["title"] == "Sales Supervisor"
+    assert manager["linkedin_url"].startswith("http")
+    assert manager["email"] == "nadia.haddad@careem.com"
     assert "phone" not in manager
     assert "phone_number" not in manager
     assert "mobile" not in manager
@@ -137,14 +167,25 @@ def test_premium_gate_find_manager_free_vs_pro(client: TestClient, db_session: S
 
     free_token = create_access_token(subject=str(free_user.id))
 
+    verified_person = {
+        "name": "Nadia Haddad",
+        "first_name": "Nadia",
+        "last_name": "Haddad",
+        "title": "Sales Supervisor",
+        "linkedin_url": "https://www.linkedin.com/in/nadia-haddad-careem",
+        "email": "nadia.haddad@careem.com",
+        "organization": {"primary_domain": "careem.com"},
+    }
+
     # Free user attempt -> 200 with masked contact details and payment requirement
-    res_free = client.post(
-        f"/api/v1/applications/{app_free.id}/find-manager",
-        headers={"Authorization": f"Bearer {free_token}"},
-    )
+    with patch("bots.network_bot.search_linkedin_decision_makers", return_value=verified_person):
+        res_free = client.post(
+            f"/api/v1/applications/{app_free.id}/find-manager",
+            headers={"Authorization": f"Bearer {free_token}"},
+        )
     assert res_free.status_code == 200
     data_free = res_free.json()
-    assert data_free["name"]
+    assert data_free["name"] == "Nadia Haddad"
     assert data_free["title"]
     assert data_free["requires_payment"] is True
     assert data_free["price"] == 1.00
@@ -187,15 +228,17 @@ def test_premium_gate_find_manager_free_vs_pro(client: TestClient, db_session: S
     pro_token = create_access_token(subject=str(pro_user.id))
 
     # Pro user attempt -> 200 OK
-    res_pro = client.post(
-        f"/api/v1/applications/{app_pro.id}/find-manager",
-        headers={"Authorization": f"Bearer {pro_token}"},
-    )
+    with patch("bots.network_bot.search_linkedin_decision_makers", return_value=verified_person), \
+         patch("bots.network_bot.verify_domain_mx", return_value={"mx_valid": True, "mx_records": ["mx1.careem.com"]}):
+        res_pro = client.post(
+            f"/api/v1/applications/{app_pro.id}/find-manager",
+            headers={"Authorization": f"Bearer {pro_token}"},
+        )
     assert res_pro.status_code == 200
     mgr_data = res_pro.json()
-    assert mgr_data["name"]
+    assert mgr_data["name"] == "Nadia Haddad"
     assert mgr_data["title"]
-    assert mgr_data["linkedin_url"]
+    assert mgr_data["linkedin_url"] == "https://www.linkedin.com/in/nadia-haddad-careem"
     assert "phone" not in mgr_data
 
     # Check that database model updated
@@ -278,10 +321,28 @@ def test_niche_hierarchy_and_fallback_escalation():
     assert "Executive Sous Chef" in fallback
     assert "Executive Chef" in fallback
 
-    # 3. NetworkBot preview for niche department marks is_fallback=True
-    # and returns ONLY Name & Title (conceals contact details)
-    preview = preview_line_manager("Jumeirah", "Commis", "Cold Kitchen")
-    assert preview["name"]
+    # 3. Executive fallback escalation returns is_fallback=True when fallback source yields a person;
+    #    without upstream source hits, preview returns honest no_verified_contact_found (name=None).
+    preview_unavail = preview_line_manager("Jumeirah", "Commis", "Cold Kitchen")
+    assert preview_unavail["contact_status"] == "no_verified_contact_found"
+    assert preview_unavail["name"] is None
+    assert preview_unavail["is_fallback"] is True
+
+    exec_person = {
+        "name": "Chef Karim Haddad",
+        "first_name": "Karim",
+        "last_name": "Haddad",
+        "title": "Executive Sous Chef",
+        "linkedin_url": "https://www.linkedin.com/in/karim-haddad-jumeirah",
+        "email": "",
+        "organization": {"primary_domain": "jumeirah.com"},
+    }
+    with patch(
+        "bots.network_bot.search_linkedin_decision_makers",
+        side_effect=[None, exec_person],
+    ):
+        preview = preview_line_manager("Jumeirah", "Commis", "Cold Kitchen")
+    assert preview["name"] == "Chef Karim Haddad"
     assert preview["title"] in HOTEL_EXECUTIVE_FALLBACK_TITLES
     assert preview["is_fallback"] is True
     assert "linkedin_url" not in preview
@@ -292,7 +353,7 @@ def test_niche_hierarchy_and_fallback_escalation():
 def test_preview_manager_endpoint(client: TestClient, db_session: Session):
     """
     Verifies POST /api/v1/applications/{id}/preview-manager:
-    - Returns strictly Name, Title, is_fallback, and note if fallback
+    - Returns Name, Title, is_fallback, and note if fallback when executive source resolves a person
     - Does NOT return contact details (LinkedIn URL or Email)
     """
     user = User(
@@ -328,13 +389,24 @@ def test_preview_manager_endpoint(client: TestClient, db_session: Session):
 
     token = create_access_token(subject=str(user.id))
 
-    res = client.post(
-        f"/api/v1/applications/{application.id}/preview-manager",
-        headers={"Authorization": f"Bearer {token}"},
-    )
+    exec_person = {
+        "name": "Chef Karim Haddad",
+        "first_name": "Karim",
+        "last_name": "Haddad",
+        "title": "Executive Sous Chef",
+        "linkedin_url": "https://www.linkedin.com/in/karim-haddad-jumeirah",
+        "email": "karim.haddad@jumeirah.com",
+        "organization": {"primary_domain": "jumeirah.com"},
+    }
+    with patch("bots.network_bot.search_linkedin_decision_makers", side_effect=[None, exec_person]), \
+         patch("bots.network_bot.verify_domain_mx", return_value={"mx_valid": True, "mx_records": ["mx1.jumeirah.com"]}):
+        res = client.post(
+            f"/api/v1/applications/{application.id}/preview-manager",
+            headers={"Authorization": f"Bearer {token}"},
+        )
     assert res.status_code == 200
     data = res.json()
-    assert "name" in data and data["name"]
+    assert data["name"] == "Chef Karim Haddad"
     assert "title" in data and data["title"]
     assert data["is_fallback"] is True
     assert data["note"] == "(Fallback: Executive level)"
@@ -400,17 +472,30 @@ def test_unlock_manager_paywall_and_credit_deduction(client: TestClient, db_sess
     user.contact_credits = 0
     db_session.commit()
 
-    # 3. Pay 1 credit to unlock contact details
-    res_unlock = client.post(
-        f"/api/v1/applications/{application.id}/unlock-manager",
-        headers={"Authorization": f"Bearer {token}"},
-    )
+    # 3. Pay 1 credit to unlock source-verified contact details
+    verified_person = {
+        "name": "Nadia Haddad",
+        "first_name": "Nadia",
+        "last_name": "Haddad",
+        "title": "Sales Supervisor",
+        "linkedin_url": "https://www.linkedin.com/in/nadia-haddad-careem",
+        "email": "nadia.haddad@careem.com",
+        "organization": {"primary_domain": "careem.com"},
+    }
+    with patch("bots.network_bot.search_linkedin_decision_makers", return_value=verified_person), \
+         patch("bots.network_bot.verify_domain_mx", return_value={"mx_valid": True, "mx_records": ["mx1.careem.com"]}):
+        res_unlock = client.post(
+            f"/api/v1/applications/{application.id}/unlock-manager",
+            headers={"Authorization": f"Bearer {token}"},
+        )
     assert res_unlock.status_code == 200
     data = res_unlock.json()
-    assert data["name"]
-    assert data["title"]
+    assert data["name"] == "Nadia Haddad"
+    assert data["title"] == "Sales Supervisor"
     assert data["linkedin_url"].startswith("http")
-    assert "@" in data["email"]
+    assert data["email"] == "nadia.haddad@careem.com"
+    assert data["contact_status"] == "source_verified"
+    assert data["verification_tier"] == "source_verified"
     assert data["drafted_message"]
     assert "phone" not in data
 

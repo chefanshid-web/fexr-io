@@ -141,6 +141,85 @@ def deduct_contact_credits(
     return False
 
 
+def refund_contact_credit_idempotent(
+    db: Session,
+    user: User,
+    amount: int = 1,
+    reason: str = "manager_contact_unavailable_refund",
+    reference_id: Optional[str] = None,
+    application_reference_id: Optional[str] = None,
+) -> bool:
+    """
+    Idempotently restores a deducted contact credit (or legacy credits fallback)
+    when no verified hiring-manager contact is found.
+    Prevents double-refunds for the same reference_id.
+    """
+    locked_user = db.query(User).filter(User.id == user.id).with_for_update().first()
+    if not locked_user or amount <= 0:
+        return False
+
+    ref_key = str(reference_id) if reference_id else (str(application_reference_id) if application_reference_id else None)
+    if ref_key:
+        existing_refund = (
+            db.query(CreditLedger)
+            .filter(
+                CreditLedger.user_id == locked_user.id,
+                CreditLedger.reason == reason,
+                CreditLedger.reference_id == ref_key,
+                CreditLedger.amount > 0,
+            )
+            .first()
+        )
+        if existing_refund is not None:
+            return False
+
+    app_ref = str(application_reference_id) if application_reference_id else ref_key
+    prior_deduct = None
+    if app_ref:
+        prior_deduct = (
+            db.query(CreditLedger)
+            .filter(
+                CreditLedger.user_id == locked_user.id,
+                CreditLedger.wallet_type == "contact",
+                CreditLedger.reference_id == app_ref,
+                CreditLedger.amount < 0,
+            )
+            .order_by(CreditLedger.id.desc())
+            .first()
+        )
+
+    # Restore whichever wallet was decremented: modern contact_credits OR legacy credits fallback
+    cur_contact = locked_user.contact_credits if locked_user.contact_credits is not None else 0
+    restored_via_legacy = (
+        prior_deduct is not None
+        and cur_contact == 0
+        and prior_deduct.balance_after == (locked_user.credits or 0)
+    )
+    if restored_via_legacy:
+        new_legacy = (locked_user.credits or 0) + amount
+        locked_user.credits = new_legacy
+        if locked_user.vacancy_credits is not None:
+            locked_user.vacancy_credits = locked_user.vacancy_credits + amount
+        balance_after = new_legacy
+    else:
+        new_contact = cur_contact + amount
+        locked_user.contact_credits = new_contact
+        balance_after = new_contact
+
+    db.add(
+        CreditLedger(
+            user_id=locked_user.id,
+            amount=amount,
+            balance_after=balance_after,
+            wallet_type="contact",
+            reason=reason,
+            reference_id=ref_key,
+        )
+    )
+    db.commit()
+    return True
+
+
 def grant_credits_package(
     db: Session,
     user: User,

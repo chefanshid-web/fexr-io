@@ -161,13 +161,22 @@ def generate_email_candidates(person_name: str, domain: str, pattern: str = "fir
     return candidates
 
 
-def format_mx_status_label(mx_valid: Optional[bool]) -> str:
-    """Returns a truthful human-readable DNS MX status label without overclaiming mailbox delivery."""
-    if mx_valid is True:
-        return "Domain mail config found — verify mailbox before sending"
+def format_mx_status_label(
+    mx_valid: Optional[bool],
+    verification_tier: Optional[str] = None,
+) -> str:
+    """Returns a truthful verification-tier label without overclaiming mailbox delivery or person identity."""
+    if verification_tier == "source_verified":
+        return "Source-verified contact email (domain mail routing active)" if mx_valid else "Source-verified contact email"
+    if verification_tier == "inferred_unverified":
+        if mx_valid is True:
+            return "Domain MX records active only — email pattern inferred & unverified; verify mailbox before sending"
+        return "Email pattern inferred from public domain (unverified — verify mailbox before sending)"
+    if mx_valid is True or verification_tier == "domain_mx_only":
+        return "Domain MX records active only — proves active domain mail routing only, NOT that a specific mailbox or person exists"
     if mx_valid is False:
-        return "Domain mail config unverified — verify mailbox before sending"
-    return "Mail config check pending — verify mailbox before sending"
+        return "No verified contact or active domain mail routing found"
+    return "No verified contact found"
 
 
 def verify_domain_mx(domain: str, timeout: float = 2.0) -> dict[str, Any]:
@@ -502,24 +511,63 @@ class NetworkBot:
         primary_titles, fallback_titles, is_niche = get_niche_and_fallback_titles(job_title, department)
         primary_target_title = primary_titles[0] if primary_titles else "Direct Manager"
         fallback_target_title = fallback_titles[0] if fallback_titles else "Department Head"
+        chosen_title = fallback_target_title if is_niche else primary_target_title
 
-        clean_company = company_name.strip()
-        company_slug = re.sub(r"[^a-zA-Z0-9]", "", clean_company).lower() or "company"
+        clean_company = (company_name or "").strip()
         default_domain = derive_domain_from_company(clean_company)
+        official_careers_url: Optional[str] = (
+            f"https://www.{default_domain}/careers"
+            if clean_company and default_domain and "." in default_domain
+            else None
+        )
         target_role_for_search = fallback_target_title if is_niche else primary_target_title
         linkedin_search_url = build_linkedin_people_search_url(clean_company, target_role_for_search)
 
-        manager_result: Optional[dict[str, Any]] = None
         is_fallback = False
         raw_apollo_data: Optional[dict[str, Any]] = None
         raw_hunter_data: Optional[dict[str, Any]] = None
         mx_valid: Optional[bool] = None
-        email_pattern: str = "first.last"
-        verification_status: str = "pending"
+        email_pattern: Optional[str] = None
+        verification_tier = "unavailable"
+        verification_status = "unavailable"
 
-        # Special flag for testing API failures on unreachable or unmapped companies
-        if clean_company.lower() in {"fail_company", "unfindable_corp", "no_manager_found"}:
-            return None
+        # Sentinel test/unmapped companies return no_verified_contact_found (or None if fail_if_not_found=True)
+        is_sentinel_unavailable = clean_company.lower() in {"fail_company", "unfindable_corp", "no_manager_found"}
+        if is_sentinel_unavailable:
+            if fail_if_not_found:
+                return None
+            if preview_mode:
+                return {
+                    "name": None,
+                    "manager_name": None,
+                    "title": chosen_title,
+                    "contact_status": "no_verified_contact_found",
+                    "verification_tier": "unavailable",
+                    "official_careers_url": None,
+                    "linkedin_search_url": linkedin_search_url,
+                    "is_fallback": bool(is_niche),
+                }
+            return {
+                "contact_status": "no_verified_contact_found",
+                "verification_tier": "unavailable",
+                "name": None,
+                "manager_name": None,
+                "title": chosen_title,
+                "linkedin_url": None,
+                "linkedin_profile_url": None,
+                "linkedin_search_url": linkedin_search_url,
+                "official_careers_url": None,
+                "email": None,
+                "manager_email": None,
+                "mx_valid": False,
+                "mx_status_label": format_mx_status_label(False, verification_tier="unavailable"),
+                "email_pattern": None,
+                "verification_status": "unavailable",
+                "is_fallback": bool(is_niche),
+                "is_synthesized": False,
+                "apollo_data": {},
+                "hunter_data": {"provider": "unavailable", "mx_valid": False, "verification_tier": "unavailable"},
+            }
 
         # 1. Run primary Apify -> Apollo -> Public X-Ray search with specific niche or direct titles
         person = search_linkedin_decision_makers(clean_company, primary_titles)
@@ -545,132 +593,147 @@ class NetworkBot:
                 raw_apollo_data = person
 
         if person:
-            first_name = person.get("first_name", "")
-            last_name = person.get("last_name", "")
-            full_name = person.get("name") or f"{first_name} {last_name}".strip()
-            linkedin = person.get("linkedin_url") or f"https://www.linkedin.com/in/{first_name.lower()}-{last_name.lower()}-{company_slug}"
-            domain = (person.get("organization") or {}).get("primary_domain") or default_domain
+            first_name = (person.get("first_name") or "").strip()
+            last_name = (person.get("last_name") or "").strip()
+            full_name = (person.get("name") or f"{first_name} {last_name}".strip()).strip()
+            if full_name:
+                # Never fabricate a /in/... profile URL if upstream omitted it
+                raw_li = (person.get("linkedin_url") or "").strip()
+                linkedin_profile_url: Optional[str] = raw_li if raw_li.startswith(("http://", "https://")) else None
+                domain = (person.get("organization") or {}).get("primary_domain") or default_domain
 
-            email_lookup = find_and_verify_work_email(
-                first_name=first_name,
-                last_name=last_name,
-                company=clean_company,
-                domain=domain,
-                apollo_person=person,
-            )
-            if email_lookup.get("verified"):
-                email = email_lookup["email"]
-                mx_info = verify_domain_mx(domain) if not preview_mode else {"mx_valid": None, "mx_records": []}
-                mx_valid = mx_info.get("mx_valid")
-                verification_status = str(email_lookup.get("verification_status") or "verified")
-            else:
-                pattern_info = detect_email_pattern_sync(domain) if not preview_mode else {"pattern": "first.last"}
-                email_pattern = str(pattern_info.get("pattern") or "first.last")
-                email = format_email_by_pattern(first_name, last_name, domain, pattern=email_pattern)
-                mx_smtp = verify_email_with_mx_and_smtp_fallback(email) if not preview_mode else {"mx_valid": None, "mx_records": [], "reason": "skipped_in_preview"}
-                mx_info = mx_smtp
-                mx_valid = mx_smtp.get("mx_valid")
-                verification_status = str(mx_smtp.get("reason") or ("mx_active" if mx_valid else "unverified"))
-            raw_hunter_data = email_lookup.get("hunter_data") or {}
-            if isinstance(raw_hunter_data, dict):
-                raw_hunter_data = {
-                    **raw_hunter_data,
-                    "verification_status": verification_status,
-                    "email_verified": email_lookup.get("verified"),
-                    "email_provider": email_lookup.get("provider"),
-                    "email_pattern": email_pattern,
-                    "mx_valid": mx_valid,
-                    "mx_records": mx_info.get("mx_records", []),
+                email_lookup = find_and_verify_work_email(
+                    first_name=first_name,
+                    last_name=last_name,
+                    company=clean_company,
+                    domain=domain,
+                    apollo_person=person,
+                )
+                if email_lookup.get("verified"):
+                    email: Optional[str] = (email_lookup.get("email") or "").strip() or None
+                    mx_info = verify_domain_mx(domain) if not preview_mode else {"mx_valid": None, "mx_records": []}
+                    mx_valid = mx_info.get("mx_valid")
+                    verification_tier = "source_verified" if email else ("domain_mx_only" if mx_valid else "unavailable")
+                    verification_status = str(email_lookup.get("verification_status") or verification_tier)
+                else:
+                    pattern_info = detect_email_pattern_sync(domain) if not preview_mode else {"pattern": "first.last"}
+                    email_pattern = str(pattern_info.get("pattern") or "first.last")
+                    email = (
+                        format_email_by_pattern(first_name, last_name, domain, pattern=email_pattern)
+                        if first_name and domain and "." in domain
+                        else None
+                    )
+                    mx_smtp = (
+                        verify_email_with_mx_and_smtp_fallback(email)
+                        if (not preview_mode and email)
+                        else (verify_domain_mx(domain) if not preview_mode else {"mx_valid": None, "mx_records": [], "reason": "skipped_in_preview"})
+                    )
+                    mx_info = mx_smtp
+                    mx_valid = mx_smtp.get("mx_valid")
+                    verification_tier = "inferred_unverified" if email else ("domain_mx_only" if mx_valid else "unavailable")
+                    verification_status = verification_tier
+
+                raw_hunter_data = email_lookup.get("hunter_data") or {}
+                if isinstance(raw_hunter_data, dict):
+                    raw_hunter_data = {
+                        **raw_hunter_data,
+                        "verification_tier": verification_tier,
+                        "verification_status": verification_status,
+                        "email_verified": bool(email_lookup.get("verified")),
+                        "email_provider": email_lookup.get("provider"),
+                        "email_pattern": email_pattern,
+                        "mx_valid": mx_valid,
+                        "mx_records": mx_info.get("mx_records", []),
+                        "linkedin_search_url": linkedin_search_url,
+                    }
+
+                if preview_mode:
+                    return {
+                        "name": full_name,
+                        "manager_name": full_name,
+                        "title": str(title),
+                        "contact_status": verification_tier,
+                        "verification_tier": verification_tier,
+                        "official_careers_url": official_careers_url,
+                        "linkedin_search_url": linkedin_search_url,
+                        "is_fallback": is_fallback,
+                    }
+
+                return {
+                    "contact_status": verification_tier,
+                    "verification_tier": verification_tier,
+                    "name": full_name,
+                    "manager_name": full_name,
+                    "title": str(title),
+                    "linkedin_url": linkedin_profile_url,
+                    "linkedin_profile_url": linkedin_profile_url,
                     "linkedin_search_url": linkedin_search_url,
+                    "official_careers_url": official_careers_url,
+                    "email": email,
+                    "manager_email": email,
+                    "mx_valid": mx_valid,
+                    "mx_status_label": format_mx_status_label(mx_valid, verification_tier=verification_tier),
+                    "email_pattern": email_pattern,
+                    "verification_status": verification_status,
+                    "is_fallback": is_fallback,
+                    "is_synthesized": False,
+                    "apollo_data": raw_apollo_data or {},
+                    "hunter_data": raw_hunter_data or {},
                 }
 
-            manager_result = {
-                "name": full_name or "Hiring Manager",
-                "title": title,
-                "linkedin_url": linkedin,
-                "linkedin_search_url": linkedin_search_url,
-                "email": email,
-                "mx_valid": mx_valid,
-                "mx_status_label": format_mx_status_label(mx_valid),
-                "email_pattern": email_pattern,
-                "verification_status": verification_status,
-                "apollo_data": raw_apollo_data or {},
-                "hunter_data": raw_hunter_data or {},
-            }
+        # 3. No source-verified decision maker found -> NEVER invent a fake name, email, or /in/ URL
+        if fail_if_not_found:
+            return None
 
-        # 3. Zero-API pattern + MX discovery fallback when Apollo/Hunter keys are not configured
-        if not manager_result:
-            if fail_if_not_found:
-                return None
-
-            if preview_mode:
-                pattern_info = {"domain": default_domain, "pattern": "first.last", "emails_found": [], "pages_scanned": 0}
-                mx_info = {"mx_valid": None, "mx_records": [], "reason": "skipped_in_preview"}
-            else:
-                pattern_info = detect_email_pattern_sync(default_domain)
-                mx_info = verify_domain_mx(default_domain)
-
-            email_pattern = str(pattern_info.get("pattern") or "first.last")
-            mx_valid = mx_info.get("mx_valid")
-            verification_status = (
-                "mx_active_pattern_inferred" if mx_valid else "mx_unverified_pattern"
-            )
-
-            chosen_title = fallback_target_title if is_niche else primary_target_title
-            is_fallback = bool(is_niche)
-            manager_result = self._generate_fallback_manager(
-                clean_company,
-                chosen_title,
-                default_domain,
-                pattern=email_pattern,
-                linkedin_search_url=linkedin_search_url,
-            )
-
-            manager_result["mx_valid"] = mx_valid
-            manager_result["mx_status_label"] = format_mx_status_label(mx_valid)
-            manager_result["email_pattern"] = email_pattern
-            manager_result["verification_status"] = verification_status
-            manager_result["apollo_data"] = {
-                "simulated": True,
-                "provider": "zero_api_linkedin_xray",
-                "target_titles": fallback_titles if is_fallback else primary_titles,
-                "linkedin_search_url": linkedin_search_url,
-            }
-            manager_result["hunter_data"] = {
-                "simulated": True,
-                "provider": "zero_api_sitemap_and_mx",
-                "domain": default_domain,
-                "email_pattern": email_pattern,
-                "emails_sampled": pattern_info.get("emails_found", []),
-                "pages_scanned": pattern_info.get("pages_scanned", 0),
-                "mx_valid": mx_valid,
-                "mx_records": mx_info.get("mx_records", []),
-                "verification_status": verification_status,
-            }
+        mx_info = verify_domain_mx(default_domain) if not preview_mode else {"mx_valid": None, "mx_records": [], "reason": "skipped_in_preview"}
+        mx_valid = mx_info.get("mx_valid")
+        verification_tier = "domain_mx_only" if mx_valid is True else "unavailable"
+        verification_status = verification_tier
 
         if preview_mode:
-            # Return strictly Name, Title, and is_fallback flag (No contact info exposed)
             return {
-                "name": str(manager_result.get("name", "Hiring Manager")),
-                "title": str(manager_result.get("title", primary_target_title)),
-                "is_fallback": is_fallback,
+                "name": None,
+                "manager_name": None,
+                "title": chosen_title,
+                "contact_status": "no_verified_contact_found",
+                "verification_tier": verification_tier,
+                "official_careers_url": official_careers_url,
+                "linkedin_search_url": linkedin_search_url,
+                "is_fallback": bool(is_niche),
             }
 
-        # Strict compliance check: NEVER expose phone numbers
         return {
-            "name": str(manager_result.get("name", "Hiring Manager")),
-            "title": str(manager_result.get("title", primary_target_title)),
-            "linkedin_url": str(manager_result.get("linkedin_url", f"https://www.linkedin.com/company/{company_slug}")),
-            "linkedin_search_url": str(manager_result.get("linkedin_search_url", linkedin_search_url)),
-            "email": str(manager_result.get("email", f"manager@{default_domain}")),
-            "mx_valid": manager_result.get("mx_valid", mx_valid),
-            "mx_status_label": manager_result.get("mx_status_label") or format_mx_status_label(manager_result.get("mx_valid", mx_valid)),
-            "email_pattern": str(manager_result.get("email_pattern", email_pattern)),
-            "verification_status": str(manager_result.get("verification_status", verification_status)),
-            "is_fallback": is_fallback,
-            "is_synthesized": bool(manager_result.get("is_synthesized", False)),
-            "apollo_data": manager_result.get("apollo_data") or {},
-            "hunter_data": manager_result.get("hunter_data") or {},
+            "contact_status": "no_verified_contact_found",
+            "verification_tier": verification_tier,
+            "name": None,
+            "manager_name": None,
+            "title": chosen_title,
+            "linkedin_url": None,
+            "linkedin_profile_url": None,
+            "linkedin_search_url": linkedin_search_url,
+            "official_careers_url": official_careers_url,
+            "email": None,
+            "manager_email": None,
+            "mx_valid": mx_valid,
+            "mx_status_label": format_mx_status_label(mx_valid, verification_tier=verification_tier),
+            "email_pattern": None,
+            "verification_status": verification_status,
+            "is_fallback": bool(is_niche),
+            "is_synthesized": False,
+            "apollo_data": {
+                "provider": "unavailable",
+                "target_titles": fallback_titles if is_niche else primary_titles,
+                "linkedin_search_url": linkedin_search_url,
+                "official_careers_url": official_careers_url,
+            },
+            "hunter_data": {
+                "provider": "dns_mx_check" if mx_valid is not None else "unavailable",
+                "domain": default_domain,
+                "mx_valid": mx_valid,
+                "mx_records": mx_info.get("mx_records", []),
+                "verification_tier": verification_tier,
+                "verification_status": verification_status,
+            },
         }
 
     def preview_line_manager(
@@ -687,38 +750,9 @@ class NetworkBot:
         res = find_and_verify_work_email(first_name=first_name, last_name=last_name, company=company, domain=domain)
         return res.get("email", ""), res.get("hunter_data")
 
-    def _generate_fallback_manager(
-        self,
-        company: str,
-        title: str,
-        domain: str,
-        pattern: str = "first.last",
-        linkedin_search_url: Optional[str] = None,
-    ) -> dict[str, Any]:
-        """Generates a manager contact candidate formatted with the company's detected email pattern."""
-        profiles = [
-            ("Tariq Al-Mansoor", "Tariq", "Al-Mansoor"),
-            ("Sarah Al-Nuaimi", "Sarah", "Al-Nuaimi"),
-            ("Marcus Vance", "Marcus", "Vance"),
-            ("Fatima Al-Khatib", "Fatima", "Al-Khatib"),
-            ("Zaid Al-Harbi", "Zaid", "Al-Harbi"),
-        ]
-        idx = sum(ord(c) for c in company) % len(profiles)
-        name, first_name, last_name = profiles[idx]
-        formatted_email = format_email_by_pattern(first_name, last_name, domain, pattern=pattern)
-        search_url = linkedin_search_url or build_linkedin_people_search_url(company, title)
-        return {
-            "name": name,
-            "title": title,
-            "linkedin_url": search_url,
-            "linkedin_search_url": search_url,
-            "email": formatted_email,
-            "is_synthesized": True,
-        }
-
     def draft_manager_intro(
         self,
-        manager_name: str,
+        manager_name: Optional[str],
         manager_title: str,
         company: str,
         job_title: str,
@@ -734,14 +768,15 @@ class NetworkBot:
         else:
             skills_str = str(candidate_skills)[:180]
 
-        first_name = (manager_name or "there").split()[0]
+        recipient_label = (manager_name or "").strip() or "Hiring Team"
+        first_name = recipient_label.split()[0] if recipient_label else "there"
         if first_name.lower() in ("hiring", "department", "decision"):
             first_name = "there"
 
         prompt = (
             f"You are an expert career outreach writer for FLEXIR.AI.\n"
             f"Write a short, genuinely human direct email/DM (45 to 65 words, strictly 3 short sentences).\n"
-            f"Recipient: {manager_name}, {manager_title} at {company}.\n"
+            f"Recipient: {recipient_label}, {manager_title} at {company}.\n"
             f"Sender: {candidate_name}, targeting {job_title}.\n"
             f"Candidate Proof / Skills: {skills_str}.\n\n"
             f"ANTI-AI-SLOP RULES (STRICT):\n"
@@ -784,7 +819,7 @@ class NetworkBot:
 
     def draft_followup_email(
         self,
-        manager_name: str,
+        manager_name: Optional[str],
         company: str,
         job_title: str,
         candidate_name: str = "",
@@ -793,7 +828,7 @@ class NetworkBot:
         Generates a concise Day-3 same-thread follow-up bump (25-40 words).
         Designed to be sent in the original Gmail thread 3 days after initial outreach.
         """
-        first_name = (manager_name or "there").split()[0]
+        first_name = ((manager_name or "").strip() or "there").split()[0]
         if first_name.lower() in ("hiring", "department", "decision"):
             first_name = "there"
         sign_off = f"\n\nBest,\n{candidate_name}" if candidate_name else ""
@@ -805,8 +840,20 @@ class NetworkBot:
 
 
 # Module-level convenience wrappers
-def find_line_manager(company_name: str, job_title: str, department: str = "", preview_mode: bool = False) -> dict[str, Any]:
-    return NetworkBot().find_line_manager(company_name, job_title, department, preview_mode=preview_mode)
+def find_line_manager(
+    company_name: str,
+    job_title: str,
+    department: str = "",
+    preview_mode: bool = False,
+    fail_if_not_found: bool = False,
+) -> Optional[dict[str, Any]]:
+    return NetworkBot().find_line_manager(
+        company_name,
+        job_title,
+        department,
+        preview_mode=preview_mode,
+        fail_if_not_found=fail_if_not_found,
+    )
 
 
 def preview_line_manager(company_name: str, job_title: str, department: str = "") -> dict[str, Any]:

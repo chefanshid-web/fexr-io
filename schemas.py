@@ -699,27 +699,48 @@ class AdminCandidateProfileResponse(BaseModel):
     applications: List[ApplicationDetailResponse] = Field(default_factory=list)
 
 
+ContactVerificationTier = Literal[
+    "source_verified",
+    "inferred_unverified",
+    "domain_mx_only",
+    "unavailable",
+]
+
+
 class ManagerPreviewResponse(BaseModel):
-    name: str
+    name: Optional[str] = None
+    manager_name: Optional[str] = None
     title: str
+    contact_status: str = "no_verified_contact_found"
+    verification_tier: ContactVerificationTier = "unavailable"
+    official_careers_url: Optional[str] = None
+    linkedin_search_url: Optional[str] = None
     is_fallback: bool = False
     note: Optional[str] = None
     has_unlocked_manager: bool = False
 
 
 class ManagerUnlockResponse(BaseModel):
-    name: str
+    name: Optional[str] = None
+    manager_name: Optional[str] = None
     title: str
-    linkedin_url: str
+    linkedin_url: Optional[str] = None
+    linkedin_profile_url: Optional[str] = None
     linkedin_search_url: Optional[str] = None
-    email: str
+    official_careers_url: Optional[str] = None
+    email: Optional[str] = None
+    manager_email: Optional[str] = None
+    contact_status: str = "no_verified_contact_found"
+    verification_tier: ContactVerificationTier = "unavailable"
     mx_valid: Optional[bool] = None
     mx_status_label: Optional[str] = None
     email_pattern: Optional[str] = None
     verification_status: Optional[str] = None
-    drafted_message: str
+    drafted_message: str = ""
     followup_message: Optional[str] = None
     is_fallback: bool = False
+    credit_refunded: bool = False
+    message: Optional[str] = None
     transaction_id: Optional[str] = None
 
 

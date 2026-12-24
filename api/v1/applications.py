@@ -1143,6 +1143,7 @@ def _execute_discovery_generation(
     # Apply unlock billing rules
     is_free_unlock = False
     manager_addon_authorized = False
+    addon_deducted_wallet: Optional[str] = None
     if is_admin:
         is_free_unlock = True
         if payload.add_manager:
@@ -1157,11 +1158,13 @@ def _execute_discovery_generation(
             ):
                 application.has_manager_addon = True
                 manager_addon_authorized = True
+                addon_deducted_wallet = "contact"
             elif not has_sub and (current_user.vacancy_credits or 0) >= 10 and credit_service.deduct_vacancy_credits(
                 db=db, user=current_user, amount=10, reason="unlock_manager_addon", reference_id=str(application.id)
             ):
                 application.has_manager_addon = True
                 manager_addon_authorized = True
+                addon_deducted_wallet = "vacancy"
         record_activity_event(
             db,
             "first_pack_generated",
@@ -1187,17 +1190,20 @@ def _execute_discovery_generation(
             ):
                 application.has_manager_addon = True
                 manager_addon_authorized = True
+                addon_deducted_wallet = "contact"
             elif credit_service.deduct_vacancy_credits(
                 db=db, user=current_user, amount=10, reason="unlock_manager_addon", reference_id=str(application.id)
             ):
                 application.has_manager_addon = True
                 manager_addon_authorized = True
+                addon_deducted_wallet = "vacancy"
     elif payload.add_manager:
         if (current_user.contact_credits or 0) >= 1 and credit_service.deduct_contact_credits(
             db=db, user=current_user, amount=1, reason="unlock_manager_addon", reference_id=str(application.id)
         ):
             application.has_manager_addon = True
             manager_addon_authorized = True
+            addon_deducted_wallet = "contact"
 
     line_manager_payload = None
     drafted_intro = None
@@ -1211,17 +1217,48 @@ def _execute_discovery_generation(
             job_title=payload.job_title,
         ) or {}
         if line_manager_payload:
+            contact_found = (
+                line_manager_payload.get("contact_status") != "no_verified_contact_found"
+                and bool(line_manager_payload.get("name"))
+            )
+            if not contact_found and not is_admin:
+                # Never keep user credits when no verified hiring-manager contact exists
+                refunded_addon = False
+                if addon_deducted_wallet == "contact":
+                    refunded_addon = credit_service.refund_contact_credit_idempotent(
+                        db=db,
+                        user=current_user,
+                        amount=1,
+                        reason="manager_contact_unavailable_refund",
+                        reference_id=f"{application.id}:addon_refund",
+                        application_reference_id=str(application.id),
+                    )
+                elif addon_deducted_wallet == "vacancy":
+                    credit_service.grant_credits_package(
+                        db=db,
+                        user=current_user,
+                        vacancy_amount=10,
+                        reason="manager_contact_unavailable_refund",
+                        reference_id=f"{application.id}:addon_refund",
+                    )
+                    refunded_addon = True
+                application.has_manager_addon = False
+                application.has_unlocked_manager = False
+                line_manager_payload["credit_refunded"] = refunded_addon
+
             skills_list = list(profile.skills or [])
+            mgr_name_for_draft = line_manager_payload.get("name") or "Hiring Team"
+            mgr_title_for_draft = line_manager_payload.get("title") or "Direct Manager"
             drafted_intro = network_bot.draft_manager_intro(
-                manager_name=line_manager_payload.get("name", "Hiring Manager"),
-                manager_title=line_manager_payload.get("title", "Direct Manager"),
+                manager_name=mgr_name_for_draft,
+                manager_title=mgr_title_for_draft,
                 company=payload.company_name,
                 job_title=payload.job_title,
                 candidate_name=candidate_display_name,
                 candidate_skills=skills_list,
             )
             followup_intro = network_bot.draft_followup_email(
-                manager_name=line_manager_payload.get("name", "Hiring Manager"),
+                manager_name=mgr_name_for_draft,
                 company=payload.company_name,
                 job_title=payload.job_title,
                 candidate_name=candidate_display_name,
@@ -1244,12 +1281,19 @@ def _execute_discovery_generation(
             "target_job_title": override.target_job_title,
         }
         application.line_manager_info = stored_lm
-        application.has_unlocked_manager = bool(line_manager_payload and line_manager_payload.get("linkedin_url"))
+        application.has_unlocked_manager = bool(
+            line_manager_payload
+            and line_manager_payload.get("contact_status") != "no_verified_contact_found"
+            and line_manager_payload.get("name")
+        )
     elif line_manager_payload:
         stored_lm = dict(line_manager_payload)
         stored_lm["document_language"] = payload.language
         application.line_manager_info = stored_lm
-        application.has_unlocked_manager = bool(line_manager_payload.get("linkedin_url"))
+        application.has_unlocked_manager = bool(
+            line_manager_payload.get("contact_status") != "no_verified_contact_found"
+            and line_manager_payload.get("name")
+        )
     elif payload.language != "en":
         application.line_manager_info = {"document_language": payload.language}
 
@@ -1470,28 +1514,60 @@ def find_application_manager(
         job_title=job.job_title if job else "Role",
     ) or {}
 
+    contact_unavailable = (
+        manager_info.get("contact_status") == "no_verified_contact_found"
+        or not manager_info.get("name")
+    )
     application.line_manager_info = manager_info
     db.commit()
     db.refresh(application)
 
     is_unlocked = application.has_unlocked_manager or is_pro or is_admin
     is_fallback = bool(manager_info.get("is_fallback", False))
-    is_synthesized = bool(manager_info.get("is_synthesized", False))
-    if is_synthesized:
-        note = "(Synthesized candidate: verify before outreach)"
+    verification_tier = str(manager_info.get("verification_tier") or "unavailable")
+    if contact_unavailable:
+        note = "No verified contact found — use official careers portal or LinkedIn search."
     elif is_fallback:
         note = "(Fallback: Executive level)"
     else:
         note = None
 
-    # Paywall: free users must not have unmasked (and possibly synthesized) contact
-    # channels persisted. The unlock flow re-runs the lookup and stores full data.
+    if contact_unavailable:
+        return {
+            "name": None,
+            "manager_name": None,
+            "title": manager_info.get("title", "Hiring Team"),
+            "linkedin_url": None,
+            "linkedin_profile_url": None,
+            "linkedin_search_url": manager_info.get("linkedin_search_url"),
+            "official_careers_url": manager_info.get("official_careers_url"),
+            "email": None,
+            "manager_email": None,
+            "contact_status": "no_verified_contact_found",
+            "verification_tier": verification_tier,
+            "mx_valid": manager_info.get("mx_valid"),
+            "mx_status_label": manager_info.get("mx_status_label"),
+            "email_pattern": None,
+            "verification_status": manager_info.get("verification_status"),
+            "is_fallback": is_fallback,
+            "is_synthesized": False,
+            "requires_payment": False,
+            "price": 0.0,
+            "note": note,
+        }
+
+    # Paywall: free users must not have unmasked contact channels persisted.
     if not is_unlocked:
         application.line_manager_info = {
-            "name": manager_info.get("name", "Hiring Manager"),
+            "name": manager_info.get("name"),
+            "manager_name": manager_info.get("name"),
             "title": manager_info.get("title", "Direct Manager"),
+            "contact_status": manager_info.get("contact_status"),
+            "verification_tier": verification_tier,
+            "official_careers_url": manager_info.get("official_careers_url"),
+            "linkedin_search_url": manager_info.get("linkedin_search_url"),
             "is_fallback": is_fallback,
-            "is_synthesized": is_synthesized,
+            "is_synthesized": False,
             "verification_status": manager_info.get("verification_status"),
             "note": note,
         }
@@ -1500,17 +1576,23 @@ def find_application_manager(
 
     if is_unlocked:
         return {
-            "name": manager_info.get("name", "Hiring Manager"),
+            "name": manager_info.get("name"),
+            "manager_name": manager_info.get("name"),
             "title": manager_info.get("title", "Direct Manager"),
-            "linkedin_url": manager_info.get("linkedin_url", ""),
+            "linkedin_url": manager_info.get("linkedin_url"),
+            "linkedin_profile_url": manager_info.get("linkedin_profile_url") or manager_info.get("linkedin_url"),
             "linkedin_search_url": manager_info.get("linkedin_search_url"),
-            "email": manager_info.get("email", ""),
+            "official_careers_url": manager_info.get("official_careers_url"),
+            "email": manager_info.get("email"),
+            "manager_email": manager_info.get("email"),
+            "contact_status": manager_info.get("contact_status"),
+            "verification_tier": verification_tier,
             "mx_valid": manager_info.get("mx_valid"),
             "mx_status_label": manager_info.get("mx_status_label"),
             "email_pattern": manager_info.get("email_pattern"),
             "verification_status": manager_info.get("verification_status"),
             "is_fallback": is_fallback,
-            "is_synthesized": is_synthesized,
+            "is_synthesized": False,
             "requires_payment": False,
             "price": 0.0,
             "note": note,
@@ -1518,12 +1600,19 @@ def find_application_manager(
     else:
         # Free user preview: mask contact channels
         return {
-            "name": manager_info.get("name", "Hiring Manager"),
+            "name": manager_info.get("name"),
+            "manager_name": manager_info.get("name"),
             "title": manager_info.get("title", "Direct Manager"),
             "linkedin_url": None,
+            "linkedin_profile_url": None,
+            "linkedin_search_url": manager_info.get("linkedin_search_url"),
+            "official_careers_url": manager_info.get("official_careers_url"),
             "email": None,
+            "manager_email": None,
+            "contact_status": manager_info.get("contact_status"),
+            "verification_tier": verification_tier,
             "is_fallback": is_fallback,
-            "is_synthesized": is_synthesized,
+            "is_synthesized": False,
             "requires_payment": True,
             "price": 1.00,
             "note": note,
@@ -1641,27 +1730,45 @@ def preview_line_manager_endpoint(
         or getattr(current_user, "is_admin", False)
         or getattr(current_user, "is_superuser", False)
     )
-    # Paywall: never persist unmasked (and possibly synthesized) contact channels
-    # for applications whose manager has not been unlocked.
+    contact_unavailable = (
+        manager_info.get("contact_status") == "no_verified_contact_found"
+        or not manager_info.get("name")
+    )
+    verification_tier = str(manager_info.get("verification_tier") or "unavailable")
     if is_admin_or_unlocked:
         application.line_manager_info = manager_info
     else:
         application.line_manager_info = {
-            "name": manager_info.get("name", "Hiring Manager"),
-            "title": manager_info.get("title", "Direct Manager"),
+            "name": manager_info.get("name"),
+            "manager_name": manager_info.get("name"),
+            "title": manager_info.get("title", "Hiring Team"),
+            "contact_status": manager_info.get("contact_status", "no_verified_contact_found"),
+            "verification_tier": verification_tier,
+            "official_careers_url": manager_info.get("official_careers_url"),
+            "linkedin_search_url": manager_info.get("linkedin_search_url"),
             "is_fallback": bool(manager_info.get("is_fallback", False)),
-            "is_synthesized": bool(manager_info.get("is_synthesized", False)),
+            "is_synthesized": False,
             "verification_status": manager_info.get("verification_status"),
         }
     db.commit()
     db.refresh(application)
 
     is_fallback = bool(manager_info.get("is_fallback", False))
-    note = "(Fallback: Executive level)" if is_fallback else None
+    if contact_unavailable:
+        note = "No verified contact found — use official careers portal or LinkedIn search."
+    elif is_fallback:
+        note = "(Fallback: Executive level)"
+    else:
+        note = None
 
     return ManagerPreviewResponse(
-        name=manager_info.get("name", "Hiring Manager"),
-        title=manager_info.get("title", "Direct Manager"),
+        name=None if contact_unavailable else manager_info.get("name"),
+        manager_name=None if contact_unavailable else manager_info.get("name"),
+        title=manager_info.get("title", "Hiring Team"),
+        contact_status=str(manager_info.get("contact_status") or "no_verified_contact_found"),
+        verification_tier=verification_tier if verification_tier in {"source_verified", "inferred_unverified", "domain_mx_only", "unavailable"} else "unavailable",
+        official_careers_url=manager_info.get("official_careers_url"),
+        linkedin_search_url=manager_info.get("linkedin_search_url"),
         is_fallback=is_fallback,
         note=note,
         has_unlocked_manager=application.has_unlocked_manager,
@@ -1677,9 +1784,9 @@ def unlock_line_manager_endpoint(
     """
     $1 MICRO-TRANSACTION PAYWALL:
     Deducts 1 credit ($1) via credit_service to unlock the hiring manager's
-    LinkedIn URL, work email, and a tailored 3-sentence outreach message from Gemini.
-    Logs UnlockTransaction with raw Apollo and Hunter telemetry.
-    If the API fails to find a manager, refunds the credit automatically.
+    verified LinkedIn URL / work email and a tailored 3-sentence outreach message.
+    If no verified contact is found (no_verified_contact_found), never keeps the credit:
+    automatically restores it once cleanly (idempotent) and returns search/careers alternatives.
     """
     is_admin = getattr(current_user, "is_admin", False) or getattr(current_user, "is_superuser", False)
     app_query = db.query(JobApplication).filter(JobApplication.id == application_id)
@@ -1691,27 +1798,46 @@ def unlock_line_manager_endpoint(
             status_code=status.HTTP_404_NOT_FOUND, detail="Application not found."
         )
 
-    # 1. Micro-transaction deduction if not already unlocked (never bypassed by PRO_MONTHLY)
+    existing_refund_tx = (
+        db.query(UnlockTransaction)
+        .filter(
+            UnlockTransaction.user_id == current_user.id,
+            UnlockTransaction.application_id == application.id,
+            UnlockTransaction.status == "refunded",
+        )
+        .order_by(UnlockTransaction.created_at.desc())
+        .first()
+    )
+
+    # 1. Micro-transaction balance check & deduction (never bypassed by PRO_MONTHLY)
     has_deducted = False
     if not application.has_unlocked_manager and not is_admin:
-        success = credit_service.deduct_contact_credits(
-            db=db,
-            user=current_user,
-            amount=1,
-            reason="unlock_line_manager",
-            reference_id=str(application.id),
-        )
-
-        if not success:
-            raise HTTPException(
-                status_code=status.HTTP_402_PAYMENT_REQUIRED,
-                detail="Insufficient credits to unlock manager contact details. 1 credit ($1) required. Please purchase contact credits (10 AED) or upgrade.",
+        if existing_refund_tx is None:
+            success = credit_service.deduct_contact_credits(
+                db=db,
+                user=current_user,
+                amount=1,
+                reason="unlock_line_manager",
+                reference_id=str(application.id),
             )
-        has_deducted = True
+            if not success:
+                raise HTTPException(
+                    status_code=status.HTTP_402_PAYMENT_REQUIRED,
+                    detail="Insufficient credits to unlock manager contact details. 1 credit ($1) required. Please purchase contact credits (10 AED) or upgrade.",
+                )
+            has_deducted = True
+        else:
+            # Retry after an unavailable lookup: verify balance before charging, avoid double-charge/double-refund
+            has_balance = (current_user.contact_credits or 0) >= 1 or (current_user.credits or 0) >= 1
+            if not has_balance:
+                raise HTTPException(
+                    status_code=status.HTTP_402_PAYMENT_REQUIRED,
+                    detail="Insufficient credits to unlock manager contact details. 1 credit ($1) required. Please purchase contact credits (10 AED) or upgrade.",
+                )
     elif is_admin:
         has_deducted = False
 
-    # 2. Call Apollo/Hunter via NetworkBot
+    # 2. Call Apollo/Hunter/X-Ray via NetworkBot
     job = application.job_posting
     network_bot = NetworkBot(db)
     company_name = job.company_name if job else "Company"
@@ -1722,33 +1848,102 @@ def unlock_line_manager_endpoint(
         job_title=job_title,
     )
 
-    # 3. Handle API failure -> Refund credit
-    if not manager or not manager.get("name"):
-        tx = UnlockTransaction(
-            user_id=current_user.id,
-            application_id=application.id,
-            amount=Decimal("1.00"),
-            currency="USD",
-            status="refunded",
-            apollo_data={"error": "no_decision_maker_found"},
-            hunter_data={"error": "no_email_found"},
-        )
-        db.add(tx)
-        db.commit()
+    # 3. Handle unavailable contact -> Idempotently refund credit and return explicit unavailable state
+    contact_unavailable = (
+        not manager
+        or manager.get("contact_status") == "no_verified_contact_found"
+        or not manager.get("name")
+    )
+    if contact_unavailable:
+        mgr_dict = manager if isinstance(manager, dict) else {}
+        verification_tier = str(mgr_dict.get("verification_tier") or "unavailable")
+        if verification_tier not in {"domain_mx_only", "unavailable"}:
+            verification_tier = "unavailable"
 
+        application.line_manager_info = mgr_dict or {
+            "contact_status": "no_verified_contact_found",
+            "verification_tier": verification_tier,
+            "name": None,
+            "manager_name": None,
+            "email": None,
+            "manager_email": None,
+            "linkedin_url": None,
+            "linkedin_profile_url": None,
+            "official_careers_url": mgr_dict.get("official_careers_url"),
+            "linkedin_search_url": mgr_dict.get("linkedin_search_url"),
+        }
+        application.has_unlocked_manager = False
+
+        credit_refunded = False
+        tx_id_str: Optional[str] = None
         if has_deducted:
-            credit_service.grant_credits_package(
+            tx = UnlockTransaction(
+                user_id=current_user.id,
+                application_id=application.id,
+                amount=Decimal("1.00"),
+                currency="USD",
+                status="refunded",
+                apollo_data=mgr_dict.get("apollo_data") or {"error": "no_decision_maker_found"},
+                hunter_data=mgr_dict.get("hunter_data") or {"error": "no_verified_contact_found"},
+            )
+            db.add(tx)
+            db.commit()
+            db.refresh(tx)
+            tx_id_str = str(tx.id)
+            credit_refunded = credit_service.refund_contact_credit_idempotent(
                 db=db,
                 user=current_user,
-                contact_amount=1,
-                reason="unlock_refund",
-                reference_id=str(tx.id),
+                amount=1,
+                reason="manager_contact_unavailable_refund",
+                reference_id=tx_id_str,
+                application_reference_id=str(application.id),
             )
+        else:
+            db.commit()
+            tx_id_str = str(existing_refund_tx.id) if existing_refund_tx else None
 
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="We couldn't find a direct manager for this niche role. Your credit has been refunded.",
+        return ManagerUnlockResponse(
+            name=None,
+            manager_name=None,
+            title=str(mgr_dict.get("title") or job_title or "Hiring Team"),
+            linkedin_url=None,
+            linkedin_profile_url=None,
+            linkedin_search_url=mgr_dict.get("linkedin_search_url"),
+            official_careers_url=mgr_dict.get("official_careers_url"),
+            email=None,
+            manager_email=None,
+            contact_status="no_verified_contact_found",
+            verification_tier=verification_tier,  # type: ignore[arg-type]
+            mx_valid=mgr_dict.get("mx_valid"),
+            mx_status_label=mgr_dict.get("mx_status_label"),
+            email_pattern=None,
+            verification_status=mgr_dict.get("verification_status", verification_tier),
+            drafted_message="",
+            followup_message=None,
+            is_fallback=bool(mgr_dict.get("is_fallback", False)),
+            credit_refunded=credit_refunded,
+            message=(
+                "No verified contact found — your contact credit was automatically restored."
+                if credit_refunded
+                else "No verified contact found — no credit was charged."
+            ),
+            transaction_id=tx_id_str,
         )
+
+    # If a retry now succeeded after an earlier unavailable refund, deduct 1 credit cleanly now
+    if not application.has_unlocked_manager and not is_admin and not has_deducted:
+        success = credit_service.deduct_contact_credits(
+            db=db,
+            user=current_user,
+            amount=1,
+            reason="unlock_line_manager",
+            reference_id=str(application.id),
+        )
+        if not success:
+            raise HTTPException(
+                status_code=status.HTTP_402_PAYMENT_REQUIRED,
+                detail="Insufficient credits to unlock manager contact details. 1 credit ($1) required. Please purchase contact credits (10 AED) or upgrade.",
+            )
 
     # 4. Successful Unlock -> Record Transaction & Update DB
     application.line_manager_info = manager
@@ -1775,27 +1970,39 @@ def unlock_line_manager_endpoint(
     candidate_skills = ", ".join(skills_list) if isinstance(skills_list, list) else str(skills_list)
 
     # 5. Draft 3-sentence intro message with Gemini
+    mgr_name = manager.get("name")
+    mgr_title = manager.get("title") or "Direct Manager"
     drafted_message = network_bot.draft_manager_intro(
-        manager_name=manager.get("name", "Hiring Manager"),
-        manager_title=manager.get("title", "Direct Manager"),
+        manager_name=mgr_name,
+        manager_title=mgr_title,
         company=company_name,
         job_title=job_title,
         candidate_name=candidate_name,
         candidate_skills=candidate_skills,
     )
     followup_message = network_bot.draft_followup_email(
-        manager_name=manager.get("name", "Hiring Manager"),
+        manager_name=mgr_name,
         company=company_name,
         job_title=job_title,
         candidate_name=candidate_name,
     )
 
+    verification_tier = str(manager.get("verification_tier") or "inferred_unverified")
+    if verification_tier not in {"source_verified", "inferred_unverified", "domain_mx_only", "unavailable"}:
+        verification_tier = "inferred_unverified"
+
     return ManagerUnlockResponse(
-        name=manager.get("name", "Hiring Manager"),
-        title=manager.get("title", "Direct Manager"),
-        linkedin_url=manager.get("linkedin_url", ""),
+        name=mgr_name,
+        manager_name=mgr_name,
+        title=mgr_title,
+        linkedin_url=manager.get("linkedin_url"),
+        linkedin_profile_url=manager.get("linkedin_profile_url") or manager.get("linkedin_url"),
         linkedin_search_url=manager.get("linkedin_search_url"),
-        email=manager.get("email", ""),
+        official_careers_url=manager.get("official_careers_url"),
+        email=manager.get("email"),
+        manager_email=manager.get("email"),
+        contact_status=str(manager.get("contact_status") or verification_tier),
+        verification_tier=verification_tier,  # type: ignore[arg-type]
         mx_valid=manager.get("mx_valid"),
         mx_status_label=manager.get("mx_status_label"),
         email_pattern=manager.get("email_pattern"),
@@ -1803,6 +2010,7 @@ def unlock_line_manager_endpoint(
         drafted_message=drafted_message,
         followup_message=followup_message,
         is_fallback=bool(manager.get("is_fallback", False)),
+        credit_refunded=False,
         transaction_id=str(tx.id),
     )
 

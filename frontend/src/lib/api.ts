@@ -271,6 +271,12 @@ export interface PreparedAsset {
   created_at: string;
 }
 
+export type ContactVerificationTier =
+  | "source_verified"
+  | "inferred_unverified"
+  | "domain_mx_only"
+  | "unavailable";
+
 export interface JobApplication {
   id: string;
   status: "analyzing" | "matched" | "preparing" | "package_ready" | "outreach_sent" | "failed";
@@ -285,12 +291,19 @@ export interface JobApplication {
   missing_skills: string[];
   predicted_assessments: Array<{ type: string; description?: string }>;
   line_manager_info?: {
-    name: string;
+    name?: string | null;
+    manager_name?: string | null;
     title: string;
     linkedin_url?: string | null;
+    linkedin_profile_url?: string | null;
     linkedin_search_url?: string | null;
+    official_careers_url?: string | null;
     email?: string | null;
+    manager_email?: string | null;
+    contact_status?: string | null;
+    verification_tier?: ContactVerificationTier | null;
     mx_valid?: boolean | null;
+    mx_status_label?: string | null;
     email_pattern?: string | null;
     verification_status?: string | null;
     whatsapp?: string | null;
@@ -298,6 +311,7 @@ export interface JobApplication {
     is_fallback?: boolean;
     requires_payment?: boolean;
     price?: number;
+    credit_refunded?: boolean;
     note?: string | null;
   } | null;
   has_unlocked_manager?: boolean;
@@ -322,20 +336,32 @@ export interface ApplicationDetail extends JobApplication {
 }
 
 export interface ManagerPreviewResponse {
-  name: string;
+  name?: string | null;
+  manager_name?: string | null;
   title: string;
+  contact_status?: string | null;
+  verification_tier?: ContactVerificationTier | null;
+  official_careers_url?: string | null;
+  linkedin_search_url?: string | null;
   is_fallback: boolean;
   note?: string | null;
   has_unlocked_manager?: boolean;
 }
 
 export interface LineManagerFindResponse {
-  name: string;
+  name?: string | null;
+  manager_name?: string | null;
   title: string;
   linkedin_url: string | null;
+  linkedin_profile_url?: string | null;
   linkedin_search_url?: string | null;
+  official_careers_url?: string | null;
   email: string | null;
+  manager_email?: string | null;
+  contact_status?: string | null;
+  verification_tier?: ContactVerificationTier | null;
   mx_valid?: boolean | null;
+  mx_status_label?: string | null;
   email_pattern?: string | null;
   verification_status?: string | null;
   is_fallback?: boolean;
@@ -406,11 +432,17 @@ export interface LinkedInPipelineResponse {
 }
 
 export interface ManagerUnlockResponse {
-  name: string;
+  name?: string | null;
+  manager_name?: string | null;
   title: string;
-  linkedin_url: string;
+  linkedin_url?: string | null;
+  linkedin_profile_url?: string | null;
   linkedin_search_url?: string | null;
-  email: string;
+  official_careers_url?: string | null;
+  email?: string | null;
+  manager_email?: string | null;
+  contact_status?: string | null;
+  verification_tier?: ContactVerificationTier | null;
   mx_valid?: boolean | null;
   mx_status_label?: string | null;
   email_pattern?: string | null;
@@ -418,7 +450,9 @@ export interface ManagerUnlockResponse {
   drafted_message: string;
   followup_message?: string | null;
   is_fallback: boolean;
-  transaction_id?: string;
+  credit_refunded?: boolean;
+  message?: string | null;
+  transaction_id?: string | null;
 }
 
 export interface CommunityPost {
@@ -837,15 +871,22 @@ export interface DiscoveryGenerateResponse {
   visa_feasibility_note?: string | null;
   company_brief_cached?: boolean;
   line_manager?: {
-    name?: string;
+    name?: string | null;
+    manager_name?: string | null;
     title?: string;
-    linkedin_url?: string;
-    linkedin_search_url?: string;
-    email?: string;
-    mx_valid?: boolean;
+    linkedin_url?: string | null;
+    linkedin_profile_url?: string | null;
+    linkedin_search_url?: string | null;
+    official_careers_url?: string | null;
+    email?: string | null;
+    manager_email?: string | null;
+    contact_status?: string | null;
+    verification_tier?: ContactVerificationTier | null;
+    mx_valid?: boolean | null;
     mx_status_label?: string | null;
-    email_pattern?: string;
-    verification_status?: string;
+    email_pattern?: string | null;
+    verification_status?: string | null;
+    credit_refunded?: boolean;
   } | null;
   drafted_message?: string | null;
   followup_message?: string | null;

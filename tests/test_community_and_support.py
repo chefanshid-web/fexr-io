@@ -7,6 +7,7 @@ and Feedback & Dispute Support Ticket System.
 
 import uuid
 from decimal import Decimal
+from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
@@ -146,13 +147,28 @@ def test_unlock_manager_transaction_logging(client: TestClient, db_session: Sess
 
     token = create_access_token(subject=str(user.id))
 
-    res_unlock = client.post(
-        f"/api/v1/applications/{application.id}/unlock-manager",
-        headers={"Authorization": f"Bearer {token}"},
-    )
+    verified_person = {
+        "name": "Rami Al-Farsi",
+        "first_name": "Rami",
+        "last_name": "Al-Farsi",
+        "title": "Area Sales Manager",
+        "linkedin_url": "https://www.linkedin.com/in/rami-alfarsi-careem",
+        "email": "rami.alfarsi@careem.com",
+        "organization": {"primary_domain": "careem.com"},
+        "provider": "apollo.io",
+    }
+    with patch("bots.network_bot.search_linkedin_decision_makers", return_value=verified_person), \
+         patch("bots.network_bot.verify_domain_mx", return_value={"mx_valid": True, "mx_records": ["mx1.careem.com"]}):
+        res_unlock = client.post(
+            f"/api/v1/applications/{application.id}/unlock-manager",
+            headers={"Authorization": f"Bearer {token}"},
+        )
     assert res_unlock.status_code == 200
     data = res_unlock.json()
     assert data["transaction_id"]
+    assert data["contact_status"] == "source_verified"
+    assert data["verification_tier"] == "source_verified"
+    assert data["credit_refunded"] is False
 
     # Verify UnlockTransaction record in DB
     tx = db_session.query(UnlockTransaction).filter(UnlockTransaction.id == uuid.UUID(data["transaction_id"])).first()
@@ -166,9 +182,10 @@ def test_unlock_manager_transaction_logging(client: TestClient, db_session: Sess
 
 def test_unlock_manager_auto_refund_on_failure(client: TestClient, db_session: Session):
     """
-    Verifies that if the decision-maker API search fails,
-    an UnlockTransaction with status='refunded' is created, the credit is refunded,
-    and a clear error message is returned.
+    Verifies that if no verified decision-maker contact is found,
+    an UnlockTransaction with status='refunded' is created, the contact credit
+    is automatically restored (net 0 charge), and contact_status == 'no_verified_contact_found'
+    is returned with credit_refunded=True.
     """
     user = User(
         email="unfindable_role_user@example.com",
@@ -180,7 +197,7 @@ def test_unlock_manager_auto_refund_on_failure(client: TestClient, db_session: S
     db_session.add(user)
     db_session.commit()
 
-    # Company name configured to trigger intentional API failure in NetworkBot
+    # Company name configured to trigger unavailable contact state in NetworkBot
     posting = JobPosting(
         user_id=user.id,
         source="paste",
@@ -209,11 +226,19 @@ def test_unlock_manager_auto_refund_on_failure(client: TestClient, db_session: S
         f"/api/v1/applications/{application.id}/unlock-manager",
         headers={"Authorization": f"Bearer {token}"},
     )
-    assert res_fail.status_code == 400
-    assert "We couldn't find a direct manager for this niche role. Your credit has been refunded." in res_fail.json()["detail"]
+    assert res_fail.status_code == 200, res_fail.text
+    body = res_fail.json()
+    assert body["contact_status"] == "no_verified_contact_found"
+    assert body["credit_refunded"] is True
+    assert body["name"] is None
+    assert body["email"] is None
+    assert body["linkedin_url"] is None
+    assert body["linkedin_search_url"]
+    assert "automatically restored" in body["message"].lower()
 
-    # Verify credit was not lost (deducted then refunded => still 2)
+    # Verify credit was automatically restored (2 -> 1 -> 2)
     db_session.refresh(user)
+    assert user.contact_credits == 2
     assert user.credits == 2
 
     # Verify UnlockTransaction with refunded status exists

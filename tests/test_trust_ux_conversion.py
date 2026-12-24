@@ -158,25 +158,51 @@ def test_mx_status_label_is_honest_and_never_overclaims(db_session, monkeypatch)
     network_bot._DOMAIN_PATTERN_CACHE.clear()
     network_bot._MX_CACHE.clear()
 
-    assert format_mx_status_label(True) == "Domain mail config found \u2014 verify mailbox before sending"
-    assert "Domain" in format_mx_status_label(False)
+    mx_label_true = format_mx_status_label(True).lower()
+    assert "domain mail routing only" in mx_label_true
+    assert "not that a specific mailbox or person exists" in mx_label_true
+    assert "no verified contact" in format_mx_status_label(False).lower()
 
     monkeypatch.setattr(
         network_bot,
         "verify_domain_mx",
-        lambda domain: {"mx_valid": True, "mx_records": ["aspmx.l.google.com"], "reason": "mx_active"},
+        lambda domain, **kwargs: {"mx_valid": True, "mx_records": ["aspmx.l.google.com"], "reason": "mx_active"},
     )
     monkeypatch.setattr(
         network_bot,
         "detect_email_pattern_sync",
-        lambda domain: {"domain": domain, "pattern": "f.last", "emails_found": [], "pages_scanned": 1},
+        lambda domain, **kwargs: {"domain": domain, "pattern": "f.last", "emails_found": [], "pages_scanned": 1},
     )
+    monkeypatch.setattr(network_bot, "search_public_linkedin_xray", lambda company, titles: None)
 
     bot = NetworkBot(db_session)
+    # Without a source-verified person, return domain_mx_only unavailable state (never fake a name/email)
+    result_unavail = bot.find_line_manager("Careem", "Senior Engineer")
+    assert result_unavail["mx_valid"] is True
+    assert result_unavail["contact_status"] == "no_verified_contact_found"
+    assert result_unavail["verification_tier"] == "domain_mx_only"
+    assert result_unavail["name"] is None
+    assert result_unavail["email"] is None
+
+    # With a real person returned by public X-Ray, email pattern is marked strictly inferred_unverified
+    monkeypatch.setattr(
+        network_bot,
+        "search_public_linkedin_xray",
+        lambda company, titles: {
+            "name": "Maya Mansoori",
+            "first_name": "Maya",
+            "last_name": "Mansoori",
+            "title": "Engineering Manager",
+            "linkedin_url": "https://www.linkedin.com/in/maya-mansoori",
+            "email": "",
+            "organization": {"primary_domain": "careem.com"},
+        },
+    )
     result = bot.find_line_manager("Careem", "Senior Engineer")
     assert result["mx_valid"] is True
-    assert result["verification_status"] == "mx_active_pattern_inferred"
-    assert result["mx_status_label"] == "Domain mail config found \u2014 verify mailbox before sending"
+    assert result["verification_tier"] == "inferred_unverified"
+    assert result["verification_status"] == "inferred_unverified"
+    assert "unverified" in result["mx_status_label"].lower()
 
 
 def test_funnel_analytics_validation_and_admin_summary(

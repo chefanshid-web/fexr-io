@@ -67,7 +67,21 @@ def test_zero_api_unlock_manager_returns_mx_pattern_linkedin_and_followup(client
 
     token = create_access_token(subject=str(user.id))
 
+    xray_person = {
+        "name": "Tariq Al-Mansoor",
+        "first_name": "Tariq",
+        "last_name": "Al-Mansoor",
+        "title": "Engineering Manager",
+        "linkedin_url": "https://www.linkedin.com/in/tariq-al-mansoor-careem",
+        "email": "",
+        "organization": {"primary_domain": "careem.com"},
+        "provider": "public_linkedin_xray",
+    }
     with patch.object(
+        network_bot,
+        "search_public_linkedin_xray",
+        return_value=xray_person,
+    ), patch.object(
         network_bot,
         "detect_email_pattern_sync",
         return_value={"domain": "careem.com", "pattern": "f.last", "emails_found": ["s.khan@careem.com"], "pages_scanned": 2},
@@ -85,14 +99,16 @@ def test_zero_api_unlock_manager_returns_mx_pattern_linkedin_and_followup(client
     data = resp.json()
     assert data["mx_valid"] is True
     assert data["email_pattern"] == "f.last"
-    assert data["verification_status"] == "mx_active_pattern_inferred"
-    assert data["email"].endswith("@careem.com")
-    assert "." in data["email"].split("@")[0]
+    assert data["verification_tier"] == "inferred_unverified"
+    assert data["verification_status"] == "inferred_unverified"
+    assert data["email"] == "t.almansoor@careem.com"
     assert data["linkedin_search_url"].startswith("https://www.linkedin.com/search/results/people/?keywords=")
     assert "Careem" in data["linkedin_search_url"]
+    assert data["official_careers_url"] == "https://www.careem.com/careers"
     assert data["drafted_message"]
     assert data["followup_message"]
     assert "quick bump" in data["followup_message"].lower()
+    assert data["credit_refunded"] is False
 
 
 def test_domain_derivation_formatting_and_smtp_reputation_protection():

@@ -1251,53 +1251,72 @@ export default function AdminDashboardPage() {
                             </div>
                           ) : null}
 
-                          {mgr && (
-                            <div className="bg-white border border-gray-200 rounded-xl p-3 space-y-1.5">
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <div>
-                                  <span className="font-bold text-gray-900">
-                                    Decision Maker: {mgr.name} ({mgr.title})
-                                  </span>
-                                  {mgr.mx_valid && (
-                                    <span className="ml-2 text-[10px] font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded-full">
-                                      {mgr.mx_status_label || "Domain mail config found — verify mailbox before sending"}
-                                      {mgr.email_pattern ? ` (${mgr.email_pattern})` : ""}
+                          {mgr && (() => {
+                            const isUnavailable = mgr.contact_status === "no_verified_contact_found" || !mgr.name;
+                            const liHref = (mgr.linkedin_search_url || mgr.linkedin_url) ?? undefined;
+                            const careersHref = mgr.official_careers_url ?? undefined;
+                            return (
+                              <div className="bg-white border border-gray-200 rounded-xl p-3 space-y-1.5">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div>
+                                    <span className="font-bold text-gray-900">
+                                      {isUnavailable
+                                        ? `No verified contact found (${mgr.title || "Hiring Team"})`
+                                        : `Decision Maker: ${mgr.name} (${mgr.title || "Hiring Lead"})`}
                                     </span>
-                                  )}
-                                  {mgr.email && (
-                                    <div className="text-[11px] text-purple-700 font-semibold mt-0.5">
-                                      Email: {mgr.email}
-                                    </div>
-                                  )}
+                                    {mgr.mx_valid && (
+                                      <span className="ml-2 text-[10px] font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded-full">
+                                        {mgr.verification_tier === "source_verified"
+                                          ? (mgr.mx_status_label || "Source Verified")
+                                          : "Domain MX active — mailbox unverified"}
+                                        {mgr.email_pattern ? ` (${mgr.email_pattern})` : ""}
+                                      </span>
+                                    )}
+                                    {!isUnavailable && mgr.email && (
+                                      <div className="text-[11px] text-purple-700 font-semibold mt-0.5">
+                                        Email: {mgr.email}
+                                      </div>
+                                    )}
+                                  </div>
+                                  <div className="flex flex-wrap gap-2">
+                                    {careersHref && (
+                                      <a
+                                        href={careersHref}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="px-2.5 py-1 bg-gray-100 border border-gray-300 text-gray-800 rounded-lg text-[11px] font-bold"
+                                      >
+                                        Official Careers ↗
+                                      </a>
+                                    )}
+                                    {liHref && (
+                                      <a
+                                        href={liHref}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="px-2.5 py-1 bg-blue-50 border border-blue-200 text-blue-700 rounded-lg text-[11px] font-bold"
+                                      >
+                                        Find Decision-Makers on LinkedIn ↗
+                                      </a>
+                                    )}
+                                    {!isUnavailable && mgr.email && gmailHref && (
+                                      <a
+                                        href={gmailHref}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="px-2.5 py-1 bg-red-600 text-white rounded-lg text-[11px] font-bold"
+                                      >
+                                        Review &amp; Send in Gmail ↗
+                                      </a>
+                                    )}
+                                  </div>
                                 </div>
-                                <div className="flex flex-wrap gap-2">
-                                  {(mgr.linkedin_search_url || mgr.linkedin_url) && (
-                                    <a
-                                      href={mgr.linkedin_search_url || mgr.linkedin_url}
-                                      target="_blank"
-                                      rel="noreferrer"
-                                      className="px-2.5 py-1 bg-blue-50 border border-blue-200 text-blue-700 rounded-lg text-[11px] font-bold"
-                                    >
-                                      Find Decision-Makers on LinkedIn ↗
-                                    </a>
-                                  )}
-                                  {gmailHref && (
-                                    <a
-                                      href={gmailHref}
-                                      target="_blank"
-                                      rel="noreferrer"
-                                      className="px-2.5 py-1 bg-red-600 text-white rounded-lg text-[11px] font-bold"
-                                    >
-                                      Review &amp; Send in Gmail ↗
-                                    </a>
-                                  )}
-                                </div>
+                                {!isUnavailable && bundle.drafted_message && (
+                                  <p className="text-[11px] text-gray-700 italic">&quot;{bundle.drafted_message}&quot;</p>
+                                )}
                               </div>
-                              {bundle.drafted_message && (
-                                <p className="text-[11px] text-gray-700 italic">&quot;{bundle.drafted_message}&quot;</p>
-                              )}
-                            </div>
-                          )}
+                            );
+                          })()}
                         </div>
                       )}
                     </div>

@@ -780,14 +780,42 @@ export default function DashboardPage() {
       const detail = await api.getApplicationDetail(appId);
       setSelectedApp(detail);
 
-      if (detail.has_unlocked_manager && detail.line_manager_info?.linkedin_url) {
+      if (detail.line_manager_info?.contact_status === "no_verified_contact_found") {
+        setManagerUnlocked({
+          name: null,
+          manager_name: null,
+          title: detail.line_manager_info.title || "Hiring Team",
+          linkedin_url: null,
+          linkedin_profile_url: null,
+          linkedin_search_url: detail.line_manager_info.linkedin_search_url || null,
+          official_careers_url: detail.line_manager_info.official_careers_url || null,
+          email: null,
+          manager_email: null,
+          contact_status: "no_verified_contact_found",
+          verification_tier: detail.line_manager_info.verification_tier || "unavailable",
+          mx_valid: detail.line_manager_info.mx_valid ?? null,
+          mx_status_label: detail.line_manager_info.mx_status_label || null,
+          email_pattern: null,
+          verification_status: detail.line_manager_info.verification_status || "unavailable",
+          drafted_message: "",
+          is_fallback: Boolean(detail.line_manager_info.is_fallback),
+          credit_refunded: Boolean(detail.line_manager_info.credit_refunded),
+        });
+      } else if (detail.has_unlocked_manager && detail.line_manager_info?.name) {
         setManagerUnlocked({
           name: detail.line_manager_info.name,
+          manager_name: detail.line_manager_info.manager_name ?? detail.line_manager_info.name,
           title: detail.line_manager_info.title,
-          linkedin_url: detail.line_manager_info.linkedin_url,
+          linkedin_url: detail.line_manager_info.linkedin_url ?? null,
+          linkedin_profile_url: detail.line_manager_info.linkedin_profile_url ?? detail.line_manager_info.linkedin_url ?? null,
           linkedin_search_url: detail.line_manager_info.linkedin_search_url || null,
-          email: detail.line_manager_info.email || "",
+          official_careers_url: detail.line_manager_info.official_careers_url || null,
+          email: detail.line_manager_info.email ?? null,
+          manager_email: detail.line_manager_info.manager_email ?? detail.line_manager_info.email ?? null,
+          contact_status: detail.line_manager_info.contact_status || null,
+          verification_tier: detail.line_manager_info.verification_tier || null,
           mx_valid: detail.line_manager_info.mx_valid ?? null,
+          mx_status_label: detail.line_manager_info.mx_status_label || null,
           email_pattern: detail.line_manager_info.email_pattern || null,
           verification_status: detail.line_manager_info.verification_status || null,
           drafted_message: "",
@@ -795,10 +823,15 @@ export default function DashboardPage() {
         });
       } else if (detail.line_manager_info) {
         setManagerPreview({
-          name: detail.line_manager_info.name,
+          name: detail.line_manager_info.name ?? null,
+          manager_name: detail.line_manager_info.manager_name ?? detail.line_manager_info.name ?? null,
           title: detail.line_manager_info.title,
+          contact_status: detail.line_manager_info.contact_status || null,
+          verification_tier: detail.line_manager_info.verification_tier || null,
+          official_careers_url: detail.line_manager_info.official_careers_url || null,
+          linkedin_search_url: detail.line_manager_info.linkedin_search_url || null,
           is_fallback: Boolean(detail.line_manager_info.is_fallback),
-          note: detail.line_manager_info.is_fallback ? "(Fallback: Executive level)" : null,
+          note: detail.line_manager_info.note || (detail.line_manager_info.is_fallback ? "(Fallback: Executive level)" : null),
           has_unlocked_manager: detail.has_unlocked_manager,
         });
       }
@@ -819,8 +852,13 @@ export default function DashboardPage() {
     try {
       const res = await api.previewLineManager(appId);
       setManagerPreview({
-        name: res.name,
+        name: res.name ?? null,
+        manager_name: res.manager_name ?? res.name ?? null,
         title: res.title,
+        contact_status: res.contact_status || null,
+        verification_tier: res.verification_tier || null,
+        official_careers_url: res.official_careers_url || null,
+        linkedin_search_url: res.linkedin_search_url || null,
         is_fallback: Boolean(res.is_fallback),
         note: res.note || (res.is_fallback ? "(Fallback: Executive level)" : null),
         has_unlocked_manager: Boolean(res.has_unlocked_manager),
@@ -830,8 +868,13 @@ export default function DashboardPage() {
           ...selectedApp,
           line_manager_info: {
             ...(selectedApp.line_manager_info || {}),
-            name: res.name,
+            name: res.name ?? null,
+            manager_name: res.manager_name ?? res.name ?? null,
             title: res.title,
+            contact_status: res.contact_status || null,
+            verification_tier: res.verification_tier || null,
+            official_careers_url: res.official_careers_url || null,
+            linkedin_search_url: res.linkedin_search_url || null,
             is_fallback: res.is_fallback,
             note: res.note,
           },
@@ -861,23 +904,36 @@ export default function DashboardPage() {
     try {
       const res = await api.unlockLineManager(appId);
       setManagerUnlocked(res);
-      setDraftedMessage(res.drafted_message);
+      setDraftedMessage(res.drafted_message || "");
+      const isUnavailable = res.contact_status === "no_verified_contact_found" || !res.name;
       if (selectedApp) {
         setSelectedApp({
           ...selectedApp,
           line_manager_info: {
-            name: res.name,
+            name: res.name ?? null,
+            manager_name: res.manager_name ?? res.name ?? null,
             title: res.title,
-            linkedin_url: res.linkedin_url,
-            linkedin_search_url: res.linkedin_search_url,
-            email: res.email,
-            mx_valid: res.mx_valid,
-            email_pattern: res.email_pattern,
-            verification_status: res.verification_status,
+            linkedin_url: res.linkedin_url ?? null,
+            linkedin_profile_url: res.linkedin_profile_url ?? res.linkedin_url ?? null,
+            linkedin_search_url: res.linkedin_search_url ?? null,
+            official_careers_url: res.official_careers_url ?? null,
+            email: res.email ?? null,
+            manager_email: res.manager_email ?? res.email ?? null,
+            contact_status: res.contact_status ?? null,
+            verification_tier: res.verification_tier ?? null,
+            mx_valid: res.mx_valid ?? null,
+            mx_status_label: res.mx_status_label ?? null,
+            email_pattern: res.email_pattern ?? null,
+            verification_status: res.verification_status ?? null,
             is_fallback: res.is_fallback,
+            credit_refunded: Boolean(res.credit_refunded),
           },
-          has_unlocked_manager: true,
+          has_unlocked_manager: !isUnavailable,
         });
+      }
+      if (isUnavailable && res.credit_refunded) {
+        setRefundToast(true);
+        setTimeout(() => setRefundToast(false), 5000);
       }
       const updatedUser = await api.getMe();
       setUser(updatedUser);
@@ -2798,8 +2854,12 @@ export default function DashboardPage() {
                 </button>
 
                 {(selectedApp.has_unlocked_manager ||
-                  Boolean(managerUnlocked?.linkedin_url) ||
-                  Boolean(selectedApp.line_manager_info?.linkedin_url)) && (
+                  (managerUnlocked &&
+                    managerUnlocked.contact_status !== "no_verified_contact_found" &&
+                    Boolean(managerUnlocked.name)) ||
+                  (selectedApp.line_manager_info?.contact_status !== "no_verified_contact_found" &&
+                    Boolean(selectedApp.line_manager_info?.name) &&
+                    Boolean(selectedApp.line_manager_info?.linkedin_url))) && (
                   <button
                     key="outreach_sniper"
                     type="button"
@@ -2850,23 +2910,100 @@ export default function DashboardPage() {
                 )}
               {/* Direct Contact Tab */}
               {activeAssetTab === "direct_contact" && (() => {
-                const currentManager = managerUnlocked || selectedApp.line_manager_info || managerPreview;
+                const companyLabel = selectedApp.job_posting?.company_name || "the company";
+                const roleLabel = selectedApp.job_posting?.job_title || "the open role";
+                const activeRecord = managerUnlocked || selectedApp.line_manager_info || managerPreview;
+                const activeRecordAny = activeRecord as Record<string, any> | null;
+                const contactUnavailable =
+                  activeRecordAny?.contact_status === "no_verified_contact_found" ||
+                  (activeRecordAny != null && !activeRecordAny.name && !activeRecordAny.manager_name);
 
-                // Check if linkedin_url is present and non-null (paid/unlocked)
+                if (contactUnavailable && activeRecordAny) {
+                  const tier = activeRecordAny.verification_tier as string | undefined;
+                  const searchUrl =
+                    activeRecordAny.linkedin_search_url ||
+                    `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(
+                      `${activeRecordAny.title || ""} ${companyLabel}`.trim()
+                    )}`;
+                  const careersUrl = activeRecordAny.official_careers_url || null;
+                  const wasRefunded = Boolean(managerUnlocked?.credit_refunded || activeRecordAny.credit_refunded);
+                  const tierBadge =
+                    tier === "domain_mx_only"
+                      ? "Domain MX active — mailbox unverified"
+                      : "Unavailable — no verified contact found";
+
+                  return (
+                    <div className="space-y-5 max-w-2xl mx-auto">
+                      <div className="ledger-panel rounded-panel p-6 space-y-4">
+                        <div className="flex flex-wrap items-center gap-2 font-mono text-[10px]">
+                          <span className="text-[var(--ink-primary)] bg-[var(--surface-recessed)] border hairline px-2.5 py-0.5 rounded-control uppercase font-semibold">
+                            No Verified Contact Found
+                          </span>
+                          <span className="text-[var(--accent-brass)] bg-[var(--accent-brass)]/10 border border-[var(--accent-brass)]/30 px-2.5 py-0.5 rounded-control uppercase font-semibold">
+                            {tierBadge}
+                          </span>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <h3 className="text-base font-bold text-[var(--ink-primary)]">
+                            No verified decision-maker contact found at {companyLabel}
+                          </h3>
+                          <p className="text-xs text-[var(--ink-muted)] leading-relaxed">
+                            {tier === "domain_mx_only"
+                              ? `DNS MX records are active for ${companyLabel}, which proves active domain mail routing only — NOT that any specific person or mailbox exists.`
+                              : `We did not find a source-verified contact or profile for ${roleLabel} at ${companyLabel}.`}
+                          </p>
+                        </div>
+
+                        {wasRefunded && (
+                          <div className="rounded-control border border-[var(--status-verified)]/35 bg-[var(--status-verified)]/10 px-3.5 py-2.5 text-xs font-medium text-[var(--status-verified)]">
+                            No verified contact found — your contact credit was automatically restored.
+                          </div>
+                        )}
+
+                        <div className="flex flex-wrap items-center gap-2.5 pt-2">
+                          {careersUrl && (
+                            <a
+                              href={careersUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="slate-ghost"
+                            >
+                              Official Careers Page ↗
+                            </a>
+                          )}
+                          <a
+                            href={searchUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="brass-cta"
+                          >
+                            Find Decision-Makers on LinkedIn ↗
+                          </a>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                }
+
+                // Check if unlocked verified/inferred contact has real person details
                 const isPaid = Boolean(
-                  (managerUnlocked && managerUnlocked.linkedin_url) ||
-                  (selectedApp.line_manager_info && selectedApp.line_manager_info.linkedin_url)
+                  (managerUnlocked && managerUnlocked.contact_status !== "no_verified_contact_found" && managerUnlocked.name) ||
+                  (selectedApp.has_unlocked_manager && selectedApp.line_manager_info?.name && selectedApp.line_manager_info?.contact_status !== "no_verified_contact_found")
                 );
 
                 const activeUnlocked = managerUnlocked || (
-                  selectedApp.line_manager_info?.linkedin_url
+                  selectedApp.has_unlocked_manager && selectedApp.line_manager_info?.name
                     ? {
                         name: selectedApp.line_manager_info.name,
                         title: selectedApp.line_manager_info.title,
-                        linkedin_url: selectedApp.line_manager_info.linkedin_url,
+                        linkedin_url: selectedApp.line_manager_info.linkedin_url || null,
                         linkedin_search_url: selectedApp.line_manager_info.linkedin_search_url || null,
-                        email: selectedApp.line_manager_info.email || "",
+                        official_careers_url: selectedApp.line_manager_info.official_careers_url || null,
+                        email: selectedApp.line_manager_info.email || null,
+                        verification_tier: selectedApp.line_manager_info.verification_tier || null,
                         mx_valid: selectedApp.line_manager_info.mx_valid ?? null,
+                        mx_status_label: selectedApp.line_manager_info.mx_status_label || null,
                         email_pattern: selectedApp.line_manager_info.email_pattern || null,
                         verification_status: selectedApp.line_manager_info.verification_status || null,
                         drafted_message: draftedMessage || "",
@@ -2877,39 +3014,56 @@ export default function DashboardPage() {
                 );
 
                 const previewInfo =
-                  managerPreview ||
-                  (selectedApp.line_manager_info
-                    ? {
-                        name: selectedApp.line_manager_info.name,
-                        title: selectedApp.line_manager_info.title,
-                        is_fallback: Boolean(selectedApp.line_manager_info.is_fallback),
-                        note: selectedApp.line_manager_info.note || (selectedApp.line_manager_info.is_fallback ? "(Fallback: Executive level)" : null),
-                      }
-                    : null);
+                  managerPreview && managerPreview.name
+                    ? managerPreview
+                    : (selectedApp.line_manager_info && selectedApp.line_manager_info.name
+                        ? {
+                            name: selectedApp.line_manager_info.name,
+                            title: selectedApp.line_manager_info.title,
+                            is_fallback: Boolean(selectedApp.line_manager_info.is_fallback),
+                            note: selectedApp.line_manager_info.note || (selectedApp.line_manager_info.is_fallback ? "(Fallback: Executive level)" : null),
+                          }
+                        : null);
 
-                // If linkedin_url is not null (paid), show contact details, MX badge, LinkedIn People search, and Open in Gmail
-                if (isPaid && activeUnlocked?.linkedin_url) {
-                  const companyLabel = selectedApp.job_posting?.company_name || "the company";
-                  const roleLabel = selectedApp.job_posting?.job_title || "the open role";
+                // Unlocked real contact card
+                if (isPaid && activeUnlocked?.name) {
                   const linkedInPeopleUrl =
                     activeUnlocked.linkedin_search_url ||
                     `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(
                       `${activeUnlocked.title || ""} ${companyLabel}`.trim()
                     )}`;
+                  const hasEmail = Boolean(activeUnlocked.email && activeUnlocked.email.trim());
+                  const hasProfileUrl = Boolean(activeUnlocked.linkedin_url && activeUnlocked.linkedin_url.trim());
+                  const tierLabel =
+                    activeUnlocked.verification_tier === "source_verified"
+                      ? "Source Verified"
+                      : activeUnlocked.verification_tier === "inferred_unverified"
+                        ? "Pattern Inferred — Unverified"
+                        : activeUnlocked.verification_tier === "domain_mx_only"
+                          ? "Domain MX active — mailbox unverified"
+                          : "Unverified Contact";
+                  const tierBadgeClass =
+                    activeUnlocked.verification_tier === "source_verified"
+                      ? "text-[var(--status-verified)] bg-[var(--status-verified)]/10 border-[var(--status-verified)]/30"
+                      : "text-[var(--accent-brass)] bg-[var(--accent-brass)]/10 border-[var(--accent-brass)]/30";
                   const outreachText =
                     (activeUnlocked as any).drafted_message ||
                     draftedMessage ||
                     `Hi ${(activeUnlocked.name || "there").split(" ")[0]}, saw ${companyLabel} is hiring for ${roleLabel}. Would love to connect for a quick 15-minute chat next week.`;
                   const emailSubject = `quick note re: ${roleLabel} at ${companyLabel}`;
-                  const directGmailUrl = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(
-                    activeUnlocked.email || ""
-                  )}&su=${encodeURIComponent(emailSubject)}&body=${encodeURIComponent(outreachText)}`;
+                  const directGmailUrl = hasEmail
+                    ? `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(
+                        activeUnlocked.email || ""
+                      )}&su=${encodeURIComponent(emailSubject)}&body=${encodeURIComponent(outreachText)}`
+                    : "";
                   const day3Text =
                     (activeUnlocked as any).followup_message ||
                     `Hey ${(activeUnlocked.name || "there").split(" ")[0]}, quick bump on my note below in case it got buried. Still very keen on helping ${companyLabel} with ${roleLabel} - happy to share a brief overview this week.`;
-                  const day3GmailUrl = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(
-                    activeUnlocked.email || ""
-                  )}&su=${encodeURIComponent(`Re: ${emailSubject}`)}&body=${encodeURIComponent(day3Text)}`;
+                  const day3GmailUrl = hasEmail
+                    ? `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(
+                        activeUnlocked.email || ""
+                      )}&su=${encodeURIComponent(`Re: ${emailSubject}`)}&body=${encodeURIComponent(day3Text)}`
+                    : "";
 
                   return (
                     <div className="space-y-5 max-w-2xl mx-auto">
@@ -2917,12 +3071,14 @@ export default function DashboardPage() {
                         <div className="pb-3 border-b hairline flex flex-wrap items-start justify-between gap-2">
                           <div>
                             <div className="flex flex-wrap items-center gap-2 font-mono text-[10px]">
-                              <span className="text-[var(--status-verified)] bg-[var(--status-verified)]/10 border border-[var(--status-verified)]/30 px-2 py-0.5 rounded-control uppercase font-semibold">
-                                Direct Line Unlocked
+                              <span className={`border px-2 py-0.5 rounded-control uppercase font-semibold ${tierBadgeClass}`}>
+                                {tierLabel}
                               </span>
                               {activeUnlocked.mx_valid === true && (
-                                <span className="text-[var(--accent-brass)] bg-[var(--accent-brass)]/10 border border-[var(--accent-brass)]/30 px-2 py-0.5 rounded-control uppercase font-semibold">
-                                  {activeUnlocked.mx_status_label || "Domain mail config found — verify mailbox before sending"}
+                                <span className="text-[var(--accent-brass)] bg-[var(--accent-brass)]/10 border border-[var(--accent-brass)]/30 px-2 py-0.5 rounded-control font-semibold">
+                                  {activeUnlocked.verification_tier === "source_verified"
+                                    ? (activeUnlocked.mx_status_label || "Domain MX active")
+                                    : "Domain MX active — mailbox unverified"}
                                 </span>
                               )}
                               {activeUnlocked.email_pattern && (
@@ -2935,65 +3091,87 @@ export default function DashboardPage() {
                             <p className="text-xs text-[var(--ink-muted)]">{activeUnlocked.title} at {companyLabel}</p>
                           </div>
 
-                          <a
-                            href={linkedInPeopleUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="slate-ghost"
-                          >
-                            Find Decision-Makers on LinkedIn ↗
-                          </a>
+                          <div className="flex flex-wrap items-center gap-2">
+                            {activeUnlocked.official_careers_url && (
+                              <a
+                                href={activeUnlocked.official_careers_url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="slate-ghost"
+                              >
+                                Official Careers ↗
+                              </a>
+                            )}
+                            <a
+                              href={linkedInPeopleUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="slate-ghost"
+                            >
+                              Find Decision-Makers on LinkedIn ↗
+                            </a>
+                          </div>
                         </div>
 
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                           <div className="ledger-recessed p-3.5 rounded-control space-y-1">
-                            <span className="font-mono text-[10px] uppercase text-[var(--ink-muted)] block">LinkedIn Lookup URL</span>
-                            <a href={activeUnlocked.linkedin_url} target="_blank" rel="noreferrer" className="text-[var(--accent-brass)] font-mono text-[11px] break-all hover:underline">
-                              {activeUnlocked.linkedin_url}
-                            </a>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                copyToClipboard(activeUnlocked.linkedin_url, () => {
-                                  setCopiedLinkedIn(true);
-                                  setTimeout(() => setCopiedLinkedIn(false), 2000);
-                                });
-                              }}
-                              className="text-[11px] text-[var(--ink-muted)] hover:text-[var(--ink-primary)] font-medium block pt-1 cursor-pointer"
-                            >
-                              {copiedLinkedIn ? "Copied" : "Copy Profile URL"}
-                            </button>
+                            <span className="font-mono text-[10px] uppercase text-[var(--ink-muted)] block">LinkedIn Profile</span>
+                            {hasProfileUrl && activeUnlocked.linkedin_url ? (
+                              <>
+                                <a href={activeUnlocked.linkedin_url} target="_blank" rel="noreferrer" className="text-[var(--accent-brass)] font-mono text-[11px] break-all hover:underline">
+                                  {activeUnlocked.linkedin_url}
+                                </a>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    copyToClipboard(activeUnlocked.linkedin_url || "", () => {
+                                      setCopiedLinkedIn(true);
+                                      setTimeout(() => setCopiedLinkedIn(false), 2000);
+                                    });
+                                  }}
+                                  className="text-[11px] text-[var(--ink-muted)] hover:text-[var(--ink-primary)] font-medium block pt-1 cursor-pointer"
+                                >
+                                  {copiedLinkedIn ? "Copied" : "Copy Profile URL"}
+                                </button>
+                              </>
+                            ) : (
+                              <a href={linkedInPeopleUrl} target="_blank" rel="noreferrer" className="text-[var(--accent-brass)] font-mono text-[11px] hover:underline block">
+                                Search profile on LinkedIn ↗
+                              </a>
+                            )}
                           </div>
 
                           <div className="ledger-recessed p-3.5 rounded-control space-y-1">
-                            <span className="font-mono text-[10px] uppercase text-[var(--ink-muted)] block">Target Work Email</span>
-                            {activeUnlocked.email ? (
-                              <a href={`mailto:${activeUnlocked.email}`} className="text-[var(--status-verified)] font-mono text-[11px] break-all hover:underline">
-                                {activeUnlocked.email}
-                              </a>
+                            <span className="font-mono text-[10px] uppercase text-[var(--ink-muted)] block">
+                              {activeUnlocked.verification_tier === "source_verified" ? "Verified Work Email" : "Unverified Domain Email Pattern"}
+                            </span>
+                            {hasEmail && activeUnlocked.email ? (
+                              <>
+                                <a href={`mailto:${activeUnlocked.email}`} className="text-[var(--status-verified)] font-mono text-[11px] break-all hover:underline">
+                                  {activeUnlocked.email}
+                                </a>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    copyToClipboard(activeUnlocked.email || "", () => {
+                                      setCopiedEmail(true);
+                                      setTimeout(() => setCopiedEmail(false), 2000);
+                                    });
+                                  }}
+                                  className="text-[11px] text-[var(--ink-muted)] hover:text-[var(--ink-primary)] font-medium block pt-1 cursor-pointer"
+                                >
+                                  {copiedEmail ? "Copied" : "Copy Email"}
+                                </button>
+                              </>
                             ) : (
                               <span className="text-[var(--ink-muted)] font-mono text-[11px] block">
-                                Available via LinkedIn
+                                No email returned by source — reach out via LinkedIn search
                               </span>
-                            )}
-                            {activeUnlocked.email && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  copyToClipboard(activeUnlocked.email, () => {
-                                    setCopiedEmail(true);
-                                    setTimeout(() => setCopiedEmail(false), 2000);
-                                  });
-                                }}
-                                className="text-[11px] text-[var(--ink-muted)] hover:text-[var(--ink-primary)] font-medium block pt-1 cursor-pointer"
-                              >
-                                {copiedEmail ? "Copied" : "Copy Email"}
-                              </button>
                             )}
                           </div>
                         </div>
 
-                        {/* Tailored 3-Sentence Message + 1-Click Open in Gmail */}
+                        {/* Tailored 3-Sentence Message + 1-Click Open in Gmail (only when email is present) */}
                         <div className="ledger-recessed p-4 rounded-control border-[var(--accent-brass)]/30 space-y-2.5">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <span className="text-xs font-semibold text-[var(--accent-brass)]">Direct Note (Send from Your Gmail):</span>
@@ -3005,14 +3183,16 @@ export default function DashboardPage() {
                               >
                                 {copied ? "Copied" : "Copy Message"}
                               </button>
-                              <a
-                                href={directGmailUrl}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="brass-cta"
-                              >
-                                Review &amp; Send in Gmail ↗
-                              </a>
+                              {hasEmail && directGmailUrl && (
+                                <a
+                                  href={directGmailUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="brass-cta"
+                                >
+                                  Review &amp; Send in Gmail ↗
+                                </a>
+                              )}
                             </div>
                           </div>
                           <p className="text-xs text-[var(--ink-primary)] italic bg-[var(--surface-elevated)] p-3 rounded-control border hairline">
@@ -3021,22 +3201,24 @@ export default function DashboardPage() {
                         </div>
 
                         {/* Day-3 Follow-Up Draft */}
-                        <div className="ledger-recessed p-4 rounded-control space-y-2">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="text-xs font-semibold text-[var(--ink-primary)]">Day-3 Same-Thread Follow-Up Bump:</span>
-                            <a
-                              href={day3GmailUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="slate-ghost"
-                            >
-                              Review &amp; Send Follow-Up in Gmail ↗
-                            </a>
+                        {hasEmail && day3GmailUrl && (
+                          <div className="ledger-recessed p-4 rounded-control space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-xs font-semibold text-[var(--ink-primary)]">Day-3 Same-Thread Follow-Up Bump:</span>
+                              <a
+                                href={day3GmailUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="slate-ghost"
+                              >
+                                Review &amp; Send Follow-Up in Gmail ↗
+                              </a>
+                            </div>
+                            <p className="text-xs text-[var(--ink-muted)] bg-[var(--surface-elevated)] p-3 rounded-control border hairline">
+                              {day3Text}
+                            </p>
                           </div>
-                          <p className="text-xs text-[var(--ink-muted)] bg-[var(--surface-elevated)] p-3 rounded-control border hairline">
-                            {day3Text}
-                          </p>
-                        </div>
+                        )}
 
                         {/* Report an Issue Link */}
                         <div className="pt-3 border-t hairline flex items-center justify-between">
@@ -3054,8 +3236,8 @@ export default function DashboardPage() {
                   );
                 }
 
-                // If linkedin_url is null (free preview), show the blurred placeholder and the "Unlock Details (10 AED / 1 Contact Credit)" button
-                if (previewInfo) {
+                // If free preview with real person name found, show blurred placeholder and Unlock button
+                if (previewInfo && previewInfo.name) {
                   return (
                     <div className="ledger-panel rounded-panel p-6 max-w-xl mx-auto space-y-5">
                       <div>
@@ -3100,7 +3282,7 @@ export default function DashboardPage() {
                     <div>
                       <p className="font-mono text-[10px] uppercase tracking-wider text-[var(--accent-brass)]">Decision Maker Lookup</p>
                       <h3 className="text-base font-bold text-[var(--ink-primary)] mt-1">Find the Hiring Manager</h3>
-                      <p className="text-xs text-[var(--ink-muted)] mt-1">Locate the department decision-maker and preview name and title for free.</p>
+                      <p className="text-xs text-[var(--ink-muted)] mt-1">Search for a verified department decision-maker before spending a contact credit.</p>
                     </div>
                     <button
                       type="button"
@@ -3366,14 +3548,16 @@ ${user?.email?.split("@")[0] || "Candidate"}`;
                             >
                               {copiedDraft === "email" ? "Copied" : "Copy Draft"}
                             </button>
-                            <a
-                              href={gmailComposeUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="brass-cta"
-                            >
-                              Review &amp; Send in Gmail ↗
-                            </a>
+                            {email && (
+                              <a
+                                href={gmailComposeUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="brass-cta"
+                              >
+                                Review &amp; Send in Gmail ↗
+                              </a>
+                            )}
                             {email && (
                               <a
                                 href={`mailto:${email}?subject=${encodeURIComponent(emailSubject)}&body=${encodeURIComponent(emailBody)}`}
@@ -3411,14 +3595,16 @@ ${user?.email?.split("@")[0] || "Candidate"}`;
                             >
                               {copiedDraft === "followup" ? "Copied Bump" : "Copy Follow-Up"}
                             </button>
-                            <a
-                              href={gmailFollowUpUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="brass-cta"
-                            >
-                              Send Day-3 Bump in Gmail ↗
-                            </a>
+                            {email && (
+                              <a
+                                href={gmailFollowUpUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="brass-cta"
+                              >
+                                Send Day-3 Bump in Gmail ↗
+                              </a>
+                            )}
                           </div>
                         </div>
                       </div>

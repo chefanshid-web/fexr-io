@@ -154,14 +154,16 @@ def _build_instant_matches(
         location = job.get("location") or "Dubai, UAE"
         platform = job.get("publisher") or "Direct Hiring"
 
-        preview_mgr = net_bot.preview_line_manager(company_name=company, job_title=title)
+        preview_mgr = net_bot.preview_line_manager(company_name=company, job_title=title) or {}
         mgr_title = preview_mgr.get("title") or "Hiring Lead / Department Head"
-        mgr_name = preview_mgr.get("name") or "Hiring Lead"
-        first_name = mgr_name.split()[0] if mgr_name else "there"
-
-        # Masked preview name (First name + initial) so free funnel stays preview-only
-        parts = mgr_name.split()
-        masked_name = f"{parts[0]} {parts[1][0]}." if len(parts) >= 2 else mgr_name
+        raw_mgr_name = (preview_mgr.get("name") or "").strip()
+        if raw_mgr_name and preview_mgr.get("contact_status") != "no_verified_contact_found":
+            first_name = raw_mgr_name.split()[0]
+            parts = raw_mgr_name.split()
+            masked_name = f"{parts[0]} {parts[1][0]}." if len(parts) >= 2 else raw_mgr_name
+        else:
+            first_name = "there"
+            masked_name = "Verify on LinkedIn"
 
         subject = f"quick note re: {title} at {company}"
         pitch = (
