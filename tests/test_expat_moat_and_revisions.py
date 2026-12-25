@@ -166,7 +166,7 @@ def test_expat_filtering_and_enrichment_badges(client, db_session, test_user, te
     backend_card = next(j for j in expat_jobs if j["company_name"] == "Noon")
     assert backend_card["external_job_id"] == "LI-222"
     assert backend_card["source_board"] == "LinkedIn"
-    assert backend_card["verified_live_label"].startswith("Verified Live")
+    assert backend_card["vacancy_status"] == "Unverified"
     assert "UAE Driving License Required" in backend_card["warning_flags"]
     assert backend_card["expat_eligibility_badge"] in {
         "Likely eligible",

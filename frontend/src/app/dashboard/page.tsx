@@ -1816,9 +1816,9 @@ export default function DashboardPage() {
                                   Company Careers Portal ↗
                                 </a>
                               )}
-                              {job.verified_live_label && (
+                              {(
                                 <span className="px-2 py-0.5 rounded-control border border-[var(--status-verified)]/30 bg-[var(--status-verified)]/10 text-[var(--status-verified)]">
-                                  {job.verified_live_label}
+                                  {job.vacancy_status ?? "Unverified"}
                                 </span>
                               )}
                               {job.expat_eligibility_badge && (() => {

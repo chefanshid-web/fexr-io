@@ -573,6 +573,9 @@ def search_jobs_endpoint(
     for job in jobs:
         if not job.get("company_careers_url"):
             job["company_careers_url"] = derive_company_careers_url(job.get("company_name") or "")
+        # Keep the checked URL private on locked cards.
+        if not job.get("apply_url"):
+            job.pop("verified_source_url", None)
         enriched_items.append(HunterJobItem(**job))
     return enriched_items
 

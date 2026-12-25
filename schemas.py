@@ -1005,6 +1005,8 @@ class HunterJobItem(BaseModel):
     posted_date: Optional[str] = "Recently Posted"
     location: Optional[str] = "United Arab Emirates"
     is_unlocked: bool = False
+    vacancy_status: Literal["Open", "Expired", "Unverified"] = "Unverified"
+    verified_source_url: Optional[str] = None
     verified_live_at: Optional[str] = None
     company_careers_url: Optional[str] = None
     verified_live_label: Optional[str] = None

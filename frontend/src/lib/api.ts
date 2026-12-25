@@ -975,6 +975,7 @@ export interface HunterJob {
   posted_date?: string;
   location?: string;
   is_unlocked?: boolean;
+  vacancy_status?: "Open" | "Expired" | "Unverified";
   verified_live_at?: string | null;
   verified_live_label?: string | null;
   eligibility_tier?: "likely_eligible" | "needs_verification" | "restricted" | string | null;

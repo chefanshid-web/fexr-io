@@ -453,7 +453,6 @@ async def fetch_linkedin_guest_jobs_async(
 
     soup = BeautifulSoup(resp.text, "html.parser")
     cards = soup.select("li") or soup.select("div.base-card")
-    fetched_iso = datetime.now(timezone.utc).isoformat()
     results: List[Dict[str, Any]] = []
     seen_ids: set[str] = set()
 
@@ -496,7 +495,6 @@ async def fetch_linkedin_guest_jobs_async(
             "publisher": "LinkedIn",
             "posted_date": posted_str,
             "location": loc_text,
-            "verified_live_at": fetched_iso,
         })
         if len(results) >= limit:
             break
@@ -610,7 +608,6 @@ def search_direct_careers_jobs(
     )
 
     raw_links = _run_coro_sync(fetch_public_xray_links_async(dork, limit=limit * 2))
-    fetched_iso = datetime.now(timezone.utc).isoformat()
     results: List[Dict[str, Any]] = []
     seen_ids: set[str] = set()
 
@@ -632,6 +629,7 @@ def search_direct_careers_jobs(
         results.append({
             "job_title": clean_title,
             "company_name": company,
+            "_source_url": real_url,
             "job_url": None if mask_links else real_url,
             "apply_url": None if mask_links else real_url,
             "real_url": real_url,
@@ -643,7 +641,6 @@ def search_direct_careers_jobs(
             "posted_date": "Direct ATS Portal",
             "location": loc_label,
             "is_unlocked": not mask_links,
-            "verified_live_at": fetched_iso,
         })
         if len(results) >= limit:
             break
@@ -704,7 +701,6 @@ def search_gulf_boards_jobs(
     dork = f"({site_filter}) {q} {loc_label}"
 
     raw_links = _run_coro_sync(fetch_public_xray_links_async(dork, limit=limit * 2))
-    fetched_iso = datetime.now(timezone.utc).isoformat()
     results: List[Dict[str, Any]] = []
     seen_ids: set[str] = set()
 
@@ -729,6 +725,7 @@ def search_gulf_boards_jobs(
         results.append({
             "job_title": clean_title,
             "company_name": company,
+            "_source_url": real_url,
             "job_url": None if mask_links else real_url,
             "apply_url": None if mask_links else real_url,
             "real_url": real_url,
@@ -741,7 +738,6 @@ def search_gulf_boards_jobs(
             "location": loc_label,
             "company_careers_url": derive_company_careers_url(company),
             "is_unlocked": not mask_links,
-            "verified_live_at": fetched_iso,
         })
         if len(results) >= limit:
             break
@@ -763,7 +759,6 @@ def search_hiring_posts(
     dork = f'(site:linkedin.com/posts OR site:linkedin.com/pulse) "hiring" "{q}" {city_hint}'
 
     raw_links = _run_coro_sync(fetch_public_xray_links_async(dork, limit=limit * 2))
-    fetched_iso = datetime.now(timezone.utc).isoformat()
     results: List[Dict[str, Any]] = []
     seen_ids: set[str] = set()
 
@@ -809,7 +804,6 @@ def search_hiring_posts(
             "posted_date": "Warm Hiring Post",
             "location": city_hint,
             "is_unlocked": not mask_links,
-            "verified_live_at": fetched_iso,
         })
         if len(results) >= limit:
             break
@@ -878,6 +872,7 @@ def search_jobs(
                 cached_result.append({
                     "job_title": item["job_title"],
                     "company_name": item["company_name"],
+                    "_source_url": real_url,
                     "job_url": real_url if link_visible else None,
                     "apply_url": real_url if link_visible else None,
                     "external_job_id": ext_id,
@@ -888,7 +883,6 @@ def search_jobs(
                     "posted_date": item["posted_date"],
                     "location": item["location"],
                     "is_unlocked": not mask_links,
-                    "verified_live_at": item.get("verified_live_at") or datetime.fromtimestamp(cached_time, tz=timezone.utc).isoformat(),
                 })
             return cached_result
 
@@ -966,7 +960,6 @@ def search_jobs(
                     if src_mode == "direct_careers" and not badge:
                         badge = "Direct Company Portal • No Aggregator Noise"
                     _register_job_url(company, title, real_url)
-                    fetched_iso = datetime.now(timezone.utc).isoformat()
                     raw_cache_items.append({
                         "job_title": title,
                         "company_name": company,
@@ -978,12 +971,12 @@ def search_jobs(
                         "publisher": pub,
                         "posted_date": str(posted_at)[:10] if str(posted_at).startswith("20") else "Recently Posted",
                         "location": loc,
-                        "verified_live_at": fetched_iso,
                     })
 
                     cleaned_jobs.append({
                         "job_title": title,
                         "company_name": company,
+                        "_source_url": real_url,
                         "job_url": None if mask_links else real_url,
                         "apply_url": None if mask_links else real_url,
                         "external_job_id": ext_id,
@@ -994,7 +987,6 @@ def search_jobs(
                         "posted_date": str(posted_at)[:10] if str(posted_at).startswith("20") else "Recently Posted",
                         "location": loc,
                         "is_unlocked": not mask_links,
-                        "verified_live_at": fetched_iso,
                     })
 
                 if cleaned_jobs:
@@ -1023,18 +1015,17 @@ def search_jobs(
                 continue
             board, ext_id = extract_source_board_and_id(real_url, item.get("publisher", ""))
             _register_job_url(comp, item["job_title"], real_url)
-            fetched_iso = item.get("verified_live_at") or datetime.now(timezone.utc).isoformat()
             cache_item = dict(item)
             cache_item.update({
                 "real_url": real_url,
                 "external_job_id": ext_id,
                 "source_board": board,
-                "verified_live_at": fetched_iso,
             })
             valid_cache_items.append(cache_item)
             apify_cleaned.append({
                 "job_title": item["job_title"],
                 "company_name": comp,
+                "_source_url": real_url,
                 "job_url": None if mask_links else real_url,
                 "apply_url": None if mask_links else real_url,
                 "external_job_id": ext_id,
@@ -1044,7 +1035,6 @@ def search_jobs(
                 "posted_date": item["posted_date"],
                 "location": item["location"],
                 "is_unlocked": not mask_links,
-                "verified_live_at": fetched_iso,
             })
         if apify_cleaned:
             _JSEARCH_CACHE[cache_key] = (now, valid_cache_items)
@@ -1059,6 +1049,7 @@ def search_jobs(
             guest_cleaned.append({
                 "job_title": item["job_title"],
                 "company_name": item["company_name"],
+                "_source_url": real_url,
                 "job_url": None if mask_links else real_url,
                 "apply_url": None if mask_links else real_url,
                 "external_job_id": item["external_job_id"],
@@ -1068,7 +1059,6 @@ def search_jobs(
                 "posted_date": item["posted_date"],
                 "location": item["location"],
                 "is_unlocked": not mask_links,
-                "verified_live_at": item["verified_live_at"],
             })
         _JSEARCH_CACHE[cache_key] = (now, guest_raw)
         return guest_cleaned
@@ -1162,24 +1152,34 @@ def is_nationalization_restricted(title: str, description: str) -> bool:
     return any(term in haystack for term in _NATIONALIZATION_PATTERNS)
 
 
-def _format_verified_live_label(iso_ts: Optional[str]) -> str:
-    now = datetime.now(timezone.utc)
-    if not iso_ts:
-        return f"Verified Live · {now.strftime('%b %d')} (just now)"
+def check_vacancy(url: str, title: str) -> dict:
+    """Only probe known HTTPS job hosts. Never follow a redirect to another site."""
+    result = dict(vacancy_status="Unverified", verified_live_at=None, verified_source_url=None)
     try:
-        dt = datetime.fromisoformat(iso_ts.replace("Z", "+00:00"))
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        hours = int(max(0, (now - dt).total_seconds() // 3600))
-        date_str = dt.strftime("%b %d")
-        if hours == 0:
-            return f"Verified Live · {date_str} (<1h ago)"
-        if hours < 24:
-            return f"Verified Live · {date_str} ({hours}h ago)"
-        days = hours // 24
-        return f"Verified Live · {date_str} ({days}d ago)"
-    except Exception:
-        return f"Verified Live · {now.strftime('%b %d')} (just now)"
+        source = httpx.URL(url)
+        if source.scheme != "https" or source.host not in {
+            "jobs.lever.co", "boards.greenhouse.io", "job-boards.greenhouse.io",
+            "www.linkedin.com", "www.bayt.com", "www.gulftalent.com",
+        } or source.port or not title:
+            return result
+        response = httpx.get(source, timeout=2, follow_redirects=False)
+        if response.status_code == 410:
+            result["vacancy_status"] = "Expired"
+        elif response.status_code == 200:
+            page = BeautifulSoup(response.text, "html.parser")
+            body = " ".join(page.stripped_strings).lower()
+            if title.lower() not in body:
+                return result
+            if re.search(r"no longer accepting|vacancy has expired|job has expired|position has been filled|applications closed", body):
+                result["vacancy_status"] = "Expired"
+            elif any(re.fullmatch(r"apply( now| for this job)?", el.get_text(strip=True), re.I)
+                     for el in page.select("a[href], button:not([disabled])")):
+                result["vacancy_status"] = "Open"
+        if result["vacancy_status"] != "Unverified":
+            result.update(verified_source_url=url, verified_live_at=datetime.now(timezone.utc).isoformat())
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError):
+        pass
+    return result
 
 
 def enrich_expat_job_listing(
@@ -1208,9 +1208,9 @@ def enrich_expat_job_listing(
             enriched["source_badge"] = badge
     enriched["work_mode"] = detect_work_mode(title, desc, loc)
 
-    verified_iso = enriched.get("verified_live_at") or datetime.now(timezone.utc).isoformat()
-    enriched["verified_live_at"] = verified_iso
-    enriched["verified_live_label"] = _format_verified_live_label(verified_iso)
+    url = enriched.pop("_source_url", None) or enriched.get("real_url") or enriched.get("apply_url") or enriched.get("job_url")
+    enriched.update(check_vacancy(url or "", job.get("job_title") or ""))
+    enriched["verified_live_label"] = enriched["vacancy_status"]
 
     warnings: List[str] = []
     if any(k in combined_lower for k in ("driving license", "driver's license", "drivers license", "uae license", "valid uae driving")):
