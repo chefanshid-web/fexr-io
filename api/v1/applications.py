@@ -1215,7 +1215,7 @@ def _execute_discovery_generation(
         line_manager_payload = network_bot.find_line_manager(
             company_name=payload.company_name,
             job_title=payload.job_title,
-        ) or {}
+        ) or {"contact_status": "no_verified_contact_found", "verification_tier": "unavailable"}
         if line_manager_payload:
             contact_found = (
                 line_manager_payload.get("contact_status") != "no_verified_contact_found"
@@ -1792,7 +1792,7 @@ def unlock_line_manager_endpoint(
     app_query = db.query(JobApplication).filter(JobApplication.id == application_id)
     if not is_admin:
         app_query = app_query.filter(JobApplication.user_id == current_user.id)
-    application = app_query.first()
+    application = app_query.with_for_update().first()
     if not application:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Application not found."
@@ -1810,6 +1810,7 @@ def unlock_line_manager_endpoint(
     )
 
     # 1. Micro-transaction balance check & deduction (never bypassed by PRO_MONTHLY)
+    legacy_wallet = (current_user.contact_credits or 0) < 1
     has_deducted = False
     if not application.has_unlocked_manager and not is_admin:
         if existing_refund_tx is None:
@@ -1817,7 +1818,7 @@ def unlock_line_manager_endpoint(
                 db=db,
                 user=current_user,
                 amount=1,
-                reason="unlock_line_manager",
+                reason="unlock_line_manager", commit=False,
                 reference_id=str(application.id),
             )
             if not success:
@@ -1887,8 +1888,7 @@ def unlock_line_manager_endpoint(
                 hunter_data=mgr_dict.get("hunter_data") or {"error": "no_verified_contact_found"},
             )
             db.add(tx)
-            db.commit()
-            db.refresh(tx)
+            db.flush()
             tx_id_str = str(tx.id)
             credit_refunded = credit_service.refund_contact_credit_idempotent(
                 db=db,
@@ -1896,8 +1896,12 @@ def unlock_line_manager_endpoint(
                 amount=1,
                 reason="manager_contact_unavailable_refund",
                 reference_id=tx_id_str,
+                legacy_wallet=legacy_wallet,
                 application_reference_id=str(application.id),
             )
+            if not credit_refunded:
+                db.rollback()
+                raise HTTPException(status_code=500, detail="Contact unlock rolled back.")
         else:
             db.commit()
             tx_id_str = str(existing_refund_tx.id) if existing_refund_tx else None
@@ -1936,7 +1940,7 @@ def unlock_line_manager_endpoint(
             db=db,
             user=current_user,
             amount=1,
-            reason="unlock_line_manager",
+            reason="unlock_line_manager", commit=False,
             reference_id=str(application.id),
         )
         if not success:
@@ -2100,6 +2104,19 @@ def unlock_application_bundle(
 
     has_sub = credit_service.has_active_subscription(current_user)
 
+    # Check availability before spending a wallet balance on a bundle add-on.
+    include_manager = payload.add_manager
+    if include_manager and ((current_user.contact_credits or 0) >= 1 or (
+        current_user.free_unlocks_used and not has_sub and (current_user.vacancy_credits or 0) >= 20
+    )):
+        contact = NetworkBot(db).find_line_manager(
+            company_name=job.company_name if job else "Company",
+            job_title=job.job_title if job else "Role",
+        ) or {"contact_status": "no_verified_contact_found", "verification_tier": "unavailable"}
+        include_manager = bool(contact.get("name")) and contact.get("contact_status") != "no_verified_contact_found"
+        if not include_manager:
+            application.line_manager_info = contact
+
     # 1. First Unlock is 100% Free
     if (current_user.free_unlocks_used or 0) == 0:
         current_user.free_unlocks_used = 1
@@ -2109,7 +2126,7 @@ def unlock_application_bundle(
         application.apply_url = apply_url
         
         # Check if user requested manager add-on
-        if payload.add_manager:
+        if include_manager:
             if (current_user.contact_credits or 0) >= 1:
                 credit_service.deduct_contact_credits(
                     db=db,
@@ -2119,6 +2136,8 @@ def unlock_application_bundle(
                     reference_id=str(application.id),
                 )
                 application.has_manager_addon = True
+                application.line_manager_info = contact
+                application.has_unlocked_manager = True
             else:
                 # Add-on requires 10 AED payment
                 gateway = PaymentGateway(db)
@@ -2183,7 +2202,7 @@ def unlock_application_bundle(
         application.application_status = "unlocked"
         application.apply_url = apply_url
 
-        if payload.add_manager:
+        if include_manager:
             if (current_user.contact_credits or 0) >= 1 and credit_service.deduct_contact_credits(
                 db=db,
                 user=current_user,
@@ -2192,6 +2211,8 @@ def unlock_application_bundle(
                 reference_id=str(application.id),
             ):
                 application.has_manager_addon = True
+                application.line_manager_info = contact
+                application.has_unlocked_manager = True
             else:
                 gateway = PaymentGateway(db)
                 checkout = gateway.create_checkout_session(
@@ -2242,7 +2263,7 @@ def unlock_application_bundle(
     # 2. Subsequent Unlocks: Check Wallet Credits (10 Credits = 10 AED)
     user_credits = current_user.vacancy_credits or 0
     has_sufficient_for_request = user_credits >= (
-        20 if (payload.add_manager and (current_user.contact_credits or 0) < 1) else 10
+        20 if (include_manager and (current_user.contact_credits or 0) < 1) else 10
     )
     if has_sufficient_for_request:
         credit_service.deduct_vacancy_credits(
@@ -2256,7 +2277,7 @@ def unlock_application_bundle(
         application.unlocked_at = datetime.now(timezone.utc)
         application.apply_url = apply_url
 
-        if payload.add_manager:
+        if include_manager:
             if (current_user.contact_credits or 0) >= 1:
                 credit_service.deduct_contact_credits(
                     db=db,
@@ -2266,6 +2287,8 @@ def unlock_application_bundle(
                     reference_id=str(application.id),
                 )
                 application.has_manager_addon = True
+                application.line_manager_info = contact
+                application.has_unlocked_manager = True
             elif user_credits >= 20:  # 10 for job + 10 for manager
                 credit_service.deduct_vacancy_credits(
                     db=db,
@@ -2275,6 +2298,8 @@ def unlock_application_bundle(
                     reference_id=str(application.id),
                 )
                 application.has_manager_addon = True
+                application.line_manager_info = contact
+                application.has_unlocked_manager = True
 
         db.commit()
         db.refresh(application)

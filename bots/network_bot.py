@@ -515,11 +515,8 @@ class NetworkBot:
 
         clean_company = (company_name or "").strip()
         default_domain = derive_domain_from_company(clean_company)
-        official_careers_url: Optional[str] = (
-            f"https://www.{default_domain}/careers"
-            if clean_company and default_domain and "." in default_domain
-            else None
-        )
+        known_domain = _KNOWN_DOMAIN_OVERRIDES.get(clean_company.lower())
+        official_careers_url = f"https://{known_domain}" if known_domain else None
         target_role_for_search = fallback_target_title if is_niche else primary_target_title
         linkedin_search_url = build_linkedin_people_search_url(clean_company, target_role_for_search)
 
@@ -599,7 +596,7 @@ class NetworkBot:
             if full_name:
                 # Never fabricate a /in/... profile URL if upstream omitted it
                 raw_li = (person.get("linkedin_url") or "").strip()
-                linkedin_profile_url: Optional[str] = raw_li if raw_li.startswith(("http://", "https://")) else None
+                linkedin_profile_url: Optional[str] = raw_li if re.fullmatch(r"https?://(?:[a-z]+[.])?linkedin[.]com/in/[^/?#\s]+/?(?:[?#].*)?", raw_li, re.I) else None
                 domain = (person.get("organization") or {}).get("primary_domain") or default_domain
 
                 email_lookup = find_and_verify_work_email(
@@ -609,77 +606,82 @@ class NetworkBot:
                     domain=domain,
                     apollo_person=person,
                 )
-                if email_lookup.get("verified"):
-                    email: Optional[str] = (email_lookup.get("email") or "").strip() or None
-                    mx_info = verify_domain_mx(domain) if not preview_mode else {"mx_valid": None, "mx_records": []}
-                    mx_valid = mx_info.get("mx_valid")
-                    verification_tier = "source_verified" if email else ("domain_mx_only" if mx_valid else "unavailable")
-                    verification_status = str(email_lookup.get("verification_status") or verification_tier)
-                else:
-                    pattern_info = detect_email_pattern_sync(domain) if not preview_mode else {"pattern": "first.last"}
-                    email_pattern = str(pattern_info.get("pattern") or "first.last")
-                    email = (
-                        format_email_by_pattern(first_name, last_name, domain, pattern=email_pattern)
-                        if first_name and domain and "." in domain
-                        else None
-                    )
-                    mx_smtp = (
-                        verify_email_with_mx_and_smtp_fallback(email)
-                        if (not preview_mode and email)
-                        else (verify_domain_mx(domain) if not preview_mode else {"mx_valid": None, "mx_records": [], "reason": "skipped_in_preview"})
-                    )
-                    mx_info = mx_smtp
-                    mx_valid = mx_smtp.get("mx_valid")
-                    verification_tier = "inferred_unverified" if email else ("domain_mx_only" if mx_valid else "unavailable")
-                    verification_status = verification_tier
+                # A name and a guessed address alone are never a billable contact.
+                verified_email = email_lookup.get("verified") and _EMAIL_RE.fullmatch(
+                    (email_lookup.get("email") or "").strip()
+                )
+                if linkedin_profile_url or verified_email:
+                    if verified_email:
+                        email: Optional[str] = (email_lookup.get("email") or "").strip() or None
+                        mx_info = verify_domain_mx(domain) if not preview_mode else {"mx_valid": None, "mx_records": []}
+                        mx_valid = mx_info.get("mx_valid")
+                        verification_tier = "source_verified" if email else ("domain_mx_only" if mx_valid else "unavailable")
+                        verification_status = str(email_lookup.get("verification_status") or verification_tier)
+                    else:
+                        pattern_info = detect_email_pattern_sync(domain) if not preview_mode else {"pattern": "first.last"}
+                        email_pattern = str(pattern_info.get("pattern") or "first.last")
+                        email = (
+                            format_email_by_pattern(first_name, last_name, domain, pattern=email_pattern)
+                            if first_name and domain and "." in domain
+                            else None
+                        )
+                        mx_smtp = (
+                            verify_email_with_mx_and_smtp_fallback(email)
+                            if (not preview_mode and email)
+                            else (verify_domain_mx(domain) if not preview_mode else {"mx_valid": None, "mx_records": [], "reason": "skipped_in_preview"})
+                        )
+                        mx_info = mx_smtp
+                        mx_valid = mx_smtp.get("mx_valid")
+                        verification_tier = "inferred_unverified" if email else ("domain_mx_only" if mx_valid else "unavailable")
+                        verification_status = verification_tier
 
-                raw_hunter_data = email_lookup.get("hunter_data") or {}
-                if isinstance(raw_hunter_data, dict):
-                    raw_hunter_data = {
-                        **raw_hunter_data,
-                        "verification_tier": verification_tier,
-                        "verification_status": verification_status,
-                        "email_verified": bool(email_lookup.get("verified")),
-                        "email_provider": email_lookup.get("provider"),
-                        "email_pattern": email_pattern,
-                        "mx_valid": mx_valid,
-                        "mx_records": mx_info.get("mx_records", []),
-                        "linkedin_search_url": linkedin_search_url,
-                    }
+                    raw_hunter_data = email_lookup.get("hunter_data") or {}
+                    if isinstance(raw_hunter_data, dict):
+                        raw_hunter_data = {
+                            **raw_hunter_data,
+                            "verification_tier": verification_tier,
+                            "verification_status": verification_status,
+                            "email_verified": bool(verified_email),
+                            "email_provider": email_lookup.get("provider"),
+                            "email_pattern": email_pattern,
+                            "mx_valid": mx_valid,
+                            "mx_records": mx_info.get("mx_records", []),
+                            "linkedin_search_url": linkedin_search_url,
+                        }
 
-                if preview_mode:
+                    if preview_mode:
+                        return {
+                            "name": full_name,
+                            "manager_name": full_name,
+                            "title": str(title),
+                            "contact_status": verification_tier,
+                            "verification_tier": verification_tier,
+                            "official_careers_url": official_careers_url,
+                            "linkedin_search_url": linkedin_search_url,
+                            "is_fallback": is_fallback,
+                        }
+
                     return {
+                        "contact_status": verification_tier,
+                        "verification_tier": verification_tier,
                         "name": full_name,
                         "manager_name": full_name,
                         "title": str(title),
-                        "contact_status": verification_tier,
-                        "verification_tier": verification_tier,
-                        "official_careers_url": official_careers_url,
+                        "linkedin_url": linkedin_profile_url,
+                        "linkedin_profile_url": linkedin_profile_url,
                         "linkedin_search_url": linkedin_search_url,
+                        "official_careers_url": official_careers_url,
+                        "email": email,
+                        "manager_email": email,
+                        "mx_valid": mx_valid,
+                        "mx_status_label": format_mx_status_label(mx_valid, verification_tier=verification_tier),
+                        "email_pattern": email_pattern,
+                        "verification_status": verification_status,
                         "is_fallback": is_fallback,
+                        "is_synthesized": False,
+                        "apollo_data": raw_apollo_data or {},
+                        "hunter_data": raw_hunter_data or {},
                     }
-
-                return {
-                    "contact_status": verification_tier,
-                    "verification_tier": verification_tier,
-                    "name": full_name,
-                    "manager_name": full_name,
-                    "title": str(title),
-                    "linkedin_url": linkedin_profile_url,
-                    "linkedin_profile_url": linkedin_profile_url,
-                    "linkedin_search_url": linkedin_search_url,
-                    "official_careers_url": official_careers_url,
-                    "email": email,
-                    "manager_email": email,
-                    "mx_valid": mx_valid,
-                    "mx_status_label": format_mx_status_label(mx_valid, verification_tier=verification_tier),
-                    "email_pattern": email_pattern,
-                    "verification_status": verification_status,
-                    "is_fallback": is_fallback,
-                    "is_synthesized": False,
-                    "apollo_data": raw_apollo_data or {},
-                    "hunter_data": raw_hunter_data or {},
-                }
 
         # 3. No source-verified decision maker found -> NEVER invent a fake name, email, or /in/ URL
         if fail_if_not_found:

@@ -104,7 +104,7 @@ def test_zero_api_unlock_manager_returns_mx_pattern_linkedin_and_followup(client
     assert data["email"] == "t.almansoor@careem.com"
     assert data["linkedin_search_url"].startswith("https://www.linkedin.com/search/results/people/?keywords=")
     assert "Careem" in data["linkedin_search_url"]
-    assert data["official_careers_url"] == "https://www.careem.com/careers"
+    assert data["official_careers_url"] == "https://careem.com"
     assert data["drafted_message"]
     assert data["followup_message"]
     assert "quick bump" in data["followup_message"].lower()

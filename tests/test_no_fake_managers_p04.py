@@ -38,7 +38,7 @@ def test_network_bot_never_fabricates_contacts_or_profile_urls(db_session):
     assert res["manager_email"] is None
     assert res["linkedin_url"] is None
     assert res["linkedin_profile_url"] is None
-    assert res["official_careers_url"] == "https://www.talabat.com/careers"
+    assert res["official_careers_url"] == "https://talabat.com"
     assert res["linkedin_search_url"].startswith("https://www.linkedin.com/search/results/people/?keywords=")
     assert "not that a specific mailbox or person exists" in res["mx_status_label"].lower()
     assert res["is_synthesized"] is False
@@ -72,11 +72,13 @@ def test_network_bot_never_fabricates_contacts_or_profile_urls(db_session):
          patch("bots.network_bot.verify_domain_mx", return_value={"mx_valid": True, "mx_records": ["mx1.talabat.com"]}):
         res_inferred = bot.find_line_manager("Talabat", "Product Manager")
 
-    assert res_inferred["name"] == "Lina Qureshi"
+    assert res_inferred["name"] is None
+    assert res_inferred["email"] is None
+    assert res_unavail["official_careers_url"] is None
     assert res_inferred["linkedin_url"] is None
     assert res_inferred["linkedin_profile_url"] is None
-    assert res_inferred["verification_tier"] == "inferred_unverified"
-    assert "unverified" in res_inferred["mx_status_label"].lower()
+    assert res_inferred["verification_tier"] == "domain_mx_only"
+    assert res_inferred["contact_status"] == "no_verified_contact_found"
 
 
 def test_unlock_manager_auto_refunds_and_is_idempotent_on_retry(client, db_session):
@@ -85,9 +87,9 @@ def test_unlock_manager_auto_refunds_and_is_idempotent_on_retry(client, db_sessi
 
     user = User(
         email="credit.protect@gmail.com",
-        credits=3,
-        vacancy_credits=3,
-        contact_credits=3,
+        credits=0,
+        vacancy_credits=0,
+        contact_credits=1,
         is_active=True,
         subscription_tier=PlanType.FREE,
     )
@@ -136,14 +138,14 @@ def test_unlock_manager_auto_refunds_and_is_idempotent_on_retry(client, db_sessi
     assert d1["manager_email"] is None
     assert d1["linkedin_url"] is None
     assert d1["linkedin_profile_url"] is None
-    assert d1["official_careers_url"] == "https://www.careem.com/careers"
+    assert d1["official_careers_url"] == "https://careem.com"
     assert d1["linkedin_search_url"].startswith("https://www.linkedin.com/search/results/people/?keywords=")
     assert d1["credit_refunded"] is True
     assert "automatically restored" in d1["message"].lower()
 
     db_session.refresh(user)
     db_session.refresh(application)
-    assert user.contact_credits == 3
+    assert user.contact_credits == 1
     assert application.has_unlocked_manager is False
 
     refund_entries = (
@@ -156,7 +158,7 @@ def test_unlock_manager_auto_refunds_and_is_idempotent_on_retry(client, db_sessi
     )
     assert len(refund_entries) == 1
     assert refund_entries[0].amount == 1
-    assert refund_entries[0].balance_after == 3
+    assert refund_entries[0].balance_after == 1
 
     # Direct idempotency helper check on same tx reference: must NOT double-refund
     assert d1["transaction_id"]
@@ -170,7 +172,7 @@ def test_unlock_manager_auto_refunds_and_is_idempotent_on_retry(client, db_sessi
     )
     assert second_call is False
     db_session.refresh(user)
-    assert user.contact_credits == 3
+    assert user.contact_credits == 1
 
     # Retry HTTP endpoint: still unavailable -> neither double-charges nor double-refunds
     with patch("bots.network_bot.search_linkedin_decision_makers", return_value=None), \
@@ -184,7 +186,7 @@ def test_unlock_manager_auto_refunds_and_is_idempotent_on_retry(client, db_sessi
     assert d2["contact_status"] == "no_verified_contact_found"
     assert d2["credit_refunded"] is False
     db_session.refresh(user)
-    assert user.contact_credits == 3
+    assert user.contact_credits == 1
     assert (
         db_session.query(CreditLedger)
         .filter(CreditLedger.user_id == user.id, CreditLedger.reason == "manager_contact_unavailable_refund")
@@ -197,6 +199,29 @@ def test_unlock_manager_auto_refunds_and_is_idempotent_on_retry(client, db_sessi
         .count()
         == 1
     )
+
+
+def test_bundle_skips_unavailable_manager_before_spending_credit(client, db_session, test_user, auth_headers):
+    test_user.contact_credits = 1
+    test_user.free_unlocks_used = 0
+    posting = JobPosting(user_id=test_user.id, source="paste", job_title="Engineer",
+                         company_name="Careem", description_text="Platform services in Dubai.")
+    db_session.add(posting)
+    db_session.flush()
+    app = JobApplication(user_id=test_user.id, job_posting_id=posting.id, fit_score=80)
+    db_session.add(app)
+    db_session.commit()
+    with patch.object(NetworkBot, "find_line_manager", return_value=None), patch(
+        "api.v1.applications.HeadBot.process_application_ready"
+    ):
+        result = client.post(f"/api/v1/applications/{app.id}/unlock", headers=auth_headers,
+                             json={"add_manager": True})
+    assert result.status_code == 200, result.text
+    assert result.json()["has_manager_addon"] is False
+    db_session.refresh(test_user)
+    assert test_user.contact_credits == 1
+    db_session.refresh(app)
+    assert app.line_manager_info["contact_status"] == "no_verified_contact_found"
 
 
 def test_find_manager_and_generate_addon_refund_when_unavailable(client, db_session):
@@ -273,5 +298,5 @@ def test_find_manager_and_generate_addon_refund_when_unavailable(client, db_sess
     assert fdata["price"] == 0.0
     assert fdata["name"] is None
     assert fdata["email"] is None
-    assert fdata["official_careers_url"] == "https://www.careem.com/careers"
+    assert fdata["official_careers_url"] == "https://careem.com"
     assert fdata["linkedin_search_url"].startswith("https://www.linkedin.com/search/results/people/?keywords=")

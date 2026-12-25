@@ -3032,7 +3032,7 @@ export default function DashboardPage() {
                     `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(
                       `${activeUnlocked.title || ""} ${companyLabel}`.trim()
                     )}`;
-                  const hasEmail = Boolean(activeUnlocked.email && activeUnlocked.email.trim());
+                  const hasEmail = activeUnlocked.verification_tier === "source_verified" && Boolean(activeUnlocked.email?.trim());
                   const hasProfileUrl = Boolean(activeUnlocked.linkedin_url && activeUnlocked.linkedin_url.trim());
                   const tierLabel =
                     activeUnlocked.verification_tier === "source_verified"
@@ -3316,7 +3316,8 @@ export default function DashboardPage() {
                 const company = selectedApp.job_posting?.company_name || "Company";
                 const jobTitle = selectedApp.job_posting?.job_title || "Target Role";
                 const linkedinUrl = activeUnlocked?.linkedin_url || selectedApp.line_manager_info?.linkedin_url || "";
-                const email = activeUnlocked?.email || selectedApp.line_manager_info?.email || "";
+                const contact = managerUnlocked || selectedApp.line_manager_info;
+                const email = contact?.verification_tier === "source_verified" ? contact.email || "" : "";
                 const rawWhatsapp = (selectedApp.line_manager_info as any)?.whatsapp || "";
                 const whatsappDigits = rawWhatsapp.replace(/[^0-9]/g, "");
 

@@ -92,7 +92,8 @@ def deduct_vacancy_credits(
 
 
 def deduct_contact_credits(
-    db: Session, user: User, amount: int = 1, reason: str = "unlock_line_manager", reference_id: Optional[str] = None
+    db: Session, user: User, amount: int = 1, reason: str = "unlock_line_manager", reference_id: Optional[str] = None,
+    *, commit: bool = True,
 ) -> bool:
     """
     Atomically deducts contact credits with a row lock.
@@ -116,7 +117,10 @@ def deduct_contact_credits(
             reference_id=reference_id,
         )
         db.add(ledger_entry)
-        db.commit()
+        if commit:
+            db.commit()
+        else:
+            db.flush()
         return True
 
     # Fallback for legacy tests where user.credits was explicitly set to 1
@@ -134,7 +138,10 @@ def deduct_contact_credits(
             reference_id=reference_id,
         )
         db.add(ledger_entry)
-        db.commit()
+        if commit:
+            db.commit()
+        else:
+            db.flush()
         return True
 
     logger.warning(f"Insufficient contact credits for user {user.id}. Balance: {current_contact}")
@@ -148,6 +155,7 @@ def refund_contact_credit_idempotent(
     reason: str = "manager_contact_unavailable_refund",
     reference_id: Optional[str] = None,
     application_reference_id: Optional[str] = None,
+    legacy_wallet: bool = False,
 ) -> bool:
     """
     Idempotently restores a deducted contact credit (or legacy credits fallback)
@@ -188,14 +196,10 @@ def refund_contact_credit_idempotent(
             .first()
         )
 
-    # Restore whichever wallet was decremented: modern contact_credits OR legacy credits fallback
-    cur_contact = locked_user.contact_credits if locked_user.contact_credits is not None else 0
-    restored_via_legacy = (
-        prior_deduct is not None
-        and cur_contact == 0
-        and prior_deduct.balance_after == (locked_user.credits or 0)
-    )
-    if restored_via_legacy:
+    if prior_deduct is None:
+        return False
+    cur_contact = locked_user.contact_credits or 0
+    if legacy_wallet:
         new_legacy = (locked_user.credits or 0) + amount
         locked_user.credits = new_legacy
         if locked_user.vacancy_credits is not None:

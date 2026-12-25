@@ -82,7 +82,7 @@ def test_network_bot_class_and_strict_fields(db_session: Session):
     assert unavailable["manager_email"] is None
     assert unavailable["linkedin_url"] is None
     assert unavailable["linkedin_profile_url"] is None
-    assert unavailable["official_careers_url"] == "https://www.careem.com/careers"
+    assert unavailable["official_careers_url"] == "https://careem.com"
     assert unavailable["linkedin_search_url"].startswith("https://www.linkedin.com/search/results/people/?keywords=")
     assert "phone" not in unavailable
 
