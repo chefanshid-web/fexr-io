@@ -1,5 +1,6 @@
 "use client";
 
+import { LanguageSwitch, usePublicLanguage } from "@/components/usePublicLanguage";
 import React, { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -13,6 +14,7 @@ const STORAGE_SESSION_KEY = "flexir_ats_session_id";
 const MAX_CLIENT_BYTES = 10 * 1024 * 1024;
 
 function AtsCheckWorkspace() {
+  const { t } = usePublicLanguage();
   const router = useRouter();
   const searchParams = useSearchParams();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -188,25 +190,26 @@ function AtsCheckWorkspace() {
   };
 
   return (
-    <div className="ledger-shell min-h-screen">
+    <div className="public-entry ledger-shell min-h-screen pb-24">
       <header className="sticky top-0 z-30 border-b hairline bg-[var(--surface-base)]/92 backdrop-blur-md">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
+        <div className="mx-auto flex flex-wrap max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <Link href="/match" className="flex items-center gap-2.5">
             <Logo size="md" variant="light" />
           </Link>
-          <div className="flex items-center gap-3 text-xs font-semibold">
+          <div className="flex flex-wrap items-center gap-3 text-sm font-semibold">
+            <LanguageSwitch />
             <Link href="/how-it-works" className="text-[var(--ink-muted)] hover:text-[var(--ink-primary)]">
-              How It Works
+              {t("How It Works", "كيف يعمل")}
             </Link>
             <Link href="/tools" className="text-[var(--ink-muted)] hover:text-[var(--ink-primary)]">
-              UAE Calculators
+              {t("UAE Tools", "أدوات الإمارات")}
             </Link>
             <Link href="/match" className="text-[var(--ink-muted)] hover:text-[var(--ink-primary)]">
-              60s Match
+              {t("Match", "المطابقة")}
             </Link>
             {session && (
               <button type="button" onClick={handleReset} className="slate-ghost">
-                Scan Another CV
+                {t("Scan Another CV", "افحص سيرة أخرى")}
               </button>
             )}
           </div>
@@ -215,16 +218,14 @@ function AtsCheckWorkspace() {
 
       <main className="mx-auto max-w-6xl space-y-6 px-4 py-8 sm:px-6">
         <div className="space-y-2">
-          <span className="inline-block rounded-full border border-[var(--status-verified)]/40 bg-[var(--status-verified)]/10 px-3 py-1 font-mono text-[11px] font-bold text-[var(--status-verified)]">
-            8-Rule Production-Locked ATS Engine
+          <span className="inline-block rounded-full border border-[var(--status-verified)]/40 bg-[var(--status-verified)]/10 px-3 py-1 font-mono text-xs font-bold text-[var(--status-verified)]">
+            {t("Free ATS CV check", "فحص مجاني للسيرة الذاتية")}
           </span>
           <h1 className="font-display text-3xl text-[var(--ink-primary)] sm:text-4xl">
-            ATS Check, Fact-Locked Clarification &amp; Watermark-Free Builder
+            {t("Is your CV easy for hiring software to read?", "هل تستطيع أنظمة التوظيف قراءة سيرتك بسهولة؟")}
           </h1>
           <p className="max-w-3xl text-xs sm:text-sm text-[var(--ink-muted)]">
-            Drop any PDF or DOCX (including Canva / multi-column CVs). We lock your verified identity
-            facts, clarify ambiguities via HITL controls, score genuinely across 6 ATS dimensions,
-            and run a round-trip Highlight Test before export.
+            {t("Upload your CV to check its formatting, identify missing information and review suggested improvements. You stay in control of every change.", "ارفع سيرتك لفحص التنسيق والبيانات الناقصة ومراجعة التحسينات المقترحة. أنت تقرر كل تغيير.")}
           </p>
         </div>
 
@@ -256,7 +257,7 @@ function AtsCheckWorkspace() {
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
               <div>
                 <label className="mb-1 block text-xs font-semibold text-[var(--ink-muted)]">
-                  Target Role (Optional)
+                  {t("Target role (optional)", "الوظيفة المطلوبة (اختياري)")}
                 </label>
                 <input
                   type="text"
@@ -268,7 +269,7 @@ function AtsCheckWorkspace() {
               </div>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-[var(--ink-muted)]">
-                  Target Market
+                  {t("Target market", "السوق المستهدف")}
                 </label>
                 <select
                   value={targetMarket}
@@ -281,7 +282,7 @@ function AtsCheckWorkspace() {
               </div>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-[var(--ink-muted)]">
-                  Export Layout
+                  {t("Export layout", "تنسيق الملف")}
                 </label>
                 <select
                   value={pageMode}
@@ -298,7 +299,7 @@ function AtsCheckWorkspace() {
 
             <div>
               <label className="mb-1 block text-xs font-semibold text-[var(--ink-muted)]">
-                Target Job Description (Optional — improves keyword match accuracy)
+                {t("Job description (optional)", "الوصف الوظيفي (اختياري)")}
               </label>
               <textarea
                 rows={3}
@@ -318,10 +319,10 @@ function AtsCheckWorkspace() {
               className="flex flex-col items-center justify-center gap-3 rounded-panel border-2 border-dashed hairline bg-[var(--surface-recessed)] px-6 py-10 text-center"
             >
               <p className="text-sm font-bold text-[var(--ink-primary)]">
-                Drop your PDF or DOCX CV here (max 10 MB, up to 10 pages)
+                {t("Upload a PDF or DOCX CV (up to 10 MB and 10 pages)", "ارفع سيرة PDF أو DOCX حتى ١٠ ميغابايت و١٠ صفحات")}
               </p>
               <p className="text-xs text-[var(--ink-muted)]">
-                Multi-column layouts are auto-flattened; image-only Canva PDFs trigger OCR rescue.
+                {t("We can read scanned PDFs and multi-column CVs.", "يمكننا قراءة الملفات الممسوحة والسير متعددة الأعمدة.")}
               </p>
               <input
                 ref={fileInputRef}
@@ -335,7 +336,7 @@ function AtsCheckWorkspace() {
                 onClick={() => fileInputRef.current?.click()}
                 className="brass-cta"
               >
-                Upload &amp; Run 8-Rule ATS Audit
+                {t("Check My CV Free", "افحص سيرتي مجانًا")}
               </button>
             </div>
           </section>

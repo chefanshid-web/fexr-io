@@ -1,5 +1,6 @@
 "use client";
 
+import { usePublicLanguage } from "./usePublicLanguage";
 import React from "react";
 
 interface JourneyStepperProps {
@@ -8,15 +9,16 @@ interface JourneyStepperProps {
 }
 
 const STEPS = [
-  { id: 1 as const, code: "01", label: "Drop Your CV" },
-  { id: 2 as const, code: "02", label: "Pick a Verified Role" },
-  { id: 3 as const, code: "03", label: "Send White-Label Pack" },
+  { id: 1 as const, code: "01", label: "Add your CV" },
+  { id: 2 as const, code: "02", label: "Choose a matching job" },
+  { id: 3 as const, code: "03", label: "Send your application" },
 ];
 
 export default function JourneyStepper({
   currentStep,
   variant = "dark",
 }: JourneyStepperProps) {
+  const { ar } = usePublicLanguage();
   const isLight = variant === "light";
 
   return (
@@ -40,7 +42,7 @@ export default function JourneyStepper({
               className="flex items-center gap-2.5 min-w-0"
             >
               <span
-                className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md font-mono text-[11px] font-semibold tabular-nums transition-colors duration-150 ${
+                className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md font-mono text-xs font-semibold tabular-nums transition-colors duration-150 ${
                   isCompleted
                     ? "bg-[var(--status-verified)] text-ink-950"
                     : isActive
@@ -82,7 +84,7 @@ export default function JourneyStepper({
                         : "font-medium text-[var(--ink-muted)]"
                 }`}
               >
-                {step.label}
+                {ar ? ["أضف سيرتك", "اختر وظيفة مناسبة", "أرسل طلبك"][step.id - 1] : step.label}
               </span>
             </li>
           );

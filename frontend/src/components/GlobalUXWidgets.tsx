@@ -1,5 +1,6 @@
 "use client";
 
+import { usePublicLanguage } from "./usePublicLanguage";
 import React, { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import SupportModal from "@/components/SupportModal";
@@ -11,8 +12,15 @@ interface BeforeInstallPromptEvent extends Event {
 }
 
 export default function GlobalUXWidgets() {
+  const { t } = usePublicLanguage();
+  const [longWait, setLongWait] = useState(false);
   const pathname = usePathname();
   const [coldStartActive, setColdStartActive] = useState(false);
+  useEffect(() => {
+    if (!coldStartActive) { setLongWait(false); return; }
+    const timer = setTimeout(() => setLongWait(true), 10000);
+    return () => clearTimeout(timer);
+  }, [coldStartActive]);
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [showIosInstall, setShowIosInstall] = useState(false);
   const [pwaDismissed, setPwaDismissed] = useState(true);
@@ -120,7 +128,9 @@ export default function GlobalUXWidgets() {
         >
           <span className="w-3.5 h-3.5 border-2 border-emerald-400 border-t-transparent rounded-full animate-spin shrink-0" />
           <span>
-            We are experiencing heavy user traffic right now — please wait a moment while we process your request...
+            {longWait
+              ? t("Still working on your request. You don’t need to submit it again.", "ما زلنا نعالج طلبك. لا حاجة لإعادة الإرسال.")
+              : t("Getting things ready… Your first visit may take longer. Please keep this page open.", "جارٍ التجهيز… قد تستغرق الزيارة الأولى وقتًا أطول. أبقِ الصفحة مفتوحة.")}
           </span>
         </div>
       )}
@@ -163,10 +173,10 @@ export default function GlobalUXWidgets() {
 
       {/* Floating Need Help Support Pill */}
       {!immersive ? (
-        <div ref={helpContainerRef} className="fixed bottom-5 right-4 sm:bottom-6 sm:right-6 z-40 flex flex-col items-end gap-2">
+        <div ref={helpContainerRef} className="public-help fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] end-4 z-40 flex flex-col items-end gap-2">
         {showHelpMenu && (
           <div className="bg-white border border-gray-200 rounded-2xl shadow-2xl p-3 w-56 space-y-2 text-xs animate-in fade-in slide-in-from-bottom-2 duration-150">
-            <div className="font-bold text-gray-900 px-1">Need Help?</div>
+            <div className="font-bold text-gray-900 px-1">{t("Need Help?", "تحتاج مساعدة؟")}</div>
             {isAuthed && (
               <button
                 type="button"
@@ -176,7 +186,7 @@ export default function GlobalUXWidgets() {
                 }}
                 className="w-full text-left px-3 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-800 font-semibold cursor-pointer transition-colors"
               >
-                Open Support Ticket
+                {t("Open Support Ticket", "فتح تذكرة دعم")}
               </button>
             )}
             {whatsappHelpUrl ? (
@@ -187,7 +197,7 @@ export default function GlobalUXWidgets() {
                 onClick={() => setShowHelpMenu(false)}
                 className="block w-full text-left px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold transition-colors"
               >
-                WhatsApp Help Chat
+                {t("WhatsApp Help Chat", "الدعم عبر واتساب")}
               </a>
             ) : (
               <a
@@ -195,7 +205,7 @@ export default function GlobalUXWidgets() {
                 onClick={() => setShowHelpMenu(false)}
                 className="block w-full text-left px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold transition-colors"
               >
-                Email Support (flexirjobsuae@gmail.com)
+                {t("Email Support", "الدعم بالبريد")} (flexirjobsuae@gmail.com)
               </a>
             )}
           </div>
@@ -209,7 +219,7 @@ export default function GlobalUXWidgets() {
           className="px-4 py-2.5 rounded-full bg-slate-900 hover:bg-slate-800 text-white border border-slate-700 shadow-xl text-xs font-bold flex items-center gap-2 cursor-pointer transition-all hover:scale-105 active:scale-95"
         >
           <span className="w-2 h-2 rounded-full bg-emerald-400" />
-          <span>Need Help?</span>
+          <span>{t("Need Help?", "تحتاج مساعدة؟")}</span>
         </button>
         </div>
       ) : null}

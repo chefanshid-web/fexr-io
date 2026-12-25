@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "motion/react";
 import { useGSAP } from "@gsap/react";
 import Logo from "@/components/Logo";
-import JourneyStepper from "@/components/JourneyStepper";
+import { LanguageSwitch, usePublicLanguage } from "@/components/usePublicLanguage";
 import SamplePackModal from "@/components/SamplePackModal";
 import PublicFooter from "@/components/PublicFooter";
 import {
@@ -52,24 +52,6 @@ const GCC_MARKETS = [
   { id: "qa", label: "Qatar (Doha)" },
 ];
 
-const SIGNAL_TICKER = [
-  "Dubai · Senior Backend Engineer · Active Hiring",
-  "Abu Dhabi · Finance Manager · AED 28k",
-  "Riyadh · Product Lead · Hybrid",
-  "Doha · Supply Chain Analyst · Urgent",
-  "Sharjah · MEP Engineer · Immediate",
-  "Dubai · Guest Relations Supervisor · Hospitality",
-  "Riyadh · Data Analyst · Visa Sponsored",
-  "Abu Dhabi · Registered Nurse · DHA Ready",
-];
-
-const LEDGER_METRICS = [
-  { value: "60s", label: "Match scan" },
-  { value: "0", label: "Signup required" },
-  { value: "10 AED", label: "Per pack unlock" },
-  { value: "Free", label: "Career vault" },
-];
-
 const parseLinkedInSlug = (raw: string): { valid: boolean; normalized?: string; error?: string } => {
   const trimmed = raw.trim();
   if (!trimmed) {
@@ -94,6 +76,13 @@ const parseLinkedInSlug = (raw: string): { valid: boolean; normalized?: string; 
 };
 
 export default function InstantMatchPage() {
+  const { t } = usePublicLanguage();
+  const faq = [
+    [t("What does it cost?", "ما التكلفة؟"), t("Your first full pack is free. Each additional pack costs 10 AED. Optional Line Manager outreach costs 10 AED when available. No subscription required. Paid AED checkouts add a 1.50 AED fee.", "أول حزمة مجانية ثم ١٠ دراهم لكل حزمة. التواصل الاختياري مع المدير المباشر يكلف ١٠ دراهم عند توفره. لا يلزم اشتراك. تضاف رسوم ١٫٥٠ درهم لكل عملية دفع بالدرهم.")],
+    [t("Who sends my application?", "من يرسل طلبي؟"), t("You review and send your own application. We never sell your CV.", "أنت تراجع الطلب وترسله بنفسك. لا نبيع سيرتك الذاتية.")],
+    [t("Can I include a photo?", "هل يمكنني إضافة صورة؟"), t("Only on the cover letter. Your ATS CV stays text-only and single-column.", "في خطاب التقديم فقط. تظل سيرتك نصية بعمود واحد.")],
+    [t("Which languages can I use?", "ما اللغات المتاحة؟"), t("Choose English, Arabic or bilingual documents.", "اختر الإنجليزية أو العربية أو كلتيهما.")],
+  ];
   const router = useRouter();
   const rootRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -172,7 +161,7 @@ export default function InstantMatchPage() {
     }
 
     setLoading(true);
-    setLoadingLabel("Resolving LinkedIn profile & matching GCC hiring managers...");
+    setLoadingLabel(t("Looking for matching roles…", "جارٍ البحث عن وظائف مناسبة…"));
     try {
       const res = await api.publicInstantMatch({
         linkedin_url: parsed.normalized,
@@ -200,7 +189,7 @@ export default function InstantMatchPage() {
       return;
     }
     setLoading(true);
-    setLoadingLabel("Scanning active GCC employers & hiring teams...");
+    setLoadingLabel(t("Matching your answers…", "جارٍ مطابقة إجاباتك…"));
     try {
       const res = await api.publicInstantMatch({
         target_role: targetRole.trim(),
@@ -233,7 +222,7 @@ export default function InstantMatchPage() {
     }
 
     setLoading(true);
-    setLoadingLabel("Extracting your resume & drafting personalized manager hooks...");
+    setLoadingLabel(t("Reading your CV…", "جارٍ قراءة سيرتك…"));
     try {
       const res = await api.publicInstantMatchFromResume(file, country, workMode);
       setResults(res);
@@ -258,7 +247,7 @@ export default function InstantMatchPage() {
       );
     }
     if (api.isAuthenticated()) {
-      router.push("/dashboard");
+      router.push("/");
     } else {
       router.push(referralCode ? `/login?ref=${encodeURIComponent(referralCode)}` : "/login");
     }
@@ -267,7 +256,7 @@ export default function InstantMatchPage() {
   return (
     <div
       ref={rootRef}
-      className="ledger-shell min-h-screen pb-24 sm:pb-16 overflow-x-clip max-w-full"
+      className="public-entry ledger-shell min-h-screen pb-24 sm:pb-16 overflow-x-clip max-w-full"
     >
       <SmoothScrollController />
 
@@ -278,210 +267,76 @@ export default function InstantMatchPage() {
             <Link href="/match" className="inline-flex shrink-0 items-center">
               <Logo size="md" variant="light" />
             </Link>
-            <span className="hidden border-l hairline pl-4 font-mono text-[11px] text-[var(--ink-muted)] md:inline-block">
+            <span className="hidden border-l hairline pl-4 font-mono text-xs text-[var(--ink-muted)] md:inline-block">
               UAE · KSA · Qatar
             </span>
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3">
             {referralCode && (
-              <span className="hidden rounded-control border border-[var(--accent-brass)]/35 bg-[var(--accent-brass)]/10 px-2.5 py-1 font-mono text-[11px] text-[var(--accent-brass)] sm:inline-flex">
+              <span className="hidden rounded-control border border-[var(--accent-brass)]/35 bg-[var(--accent-brass)]/10 px-2.5 py-1 font-mono text-xs text-[var(--accent-brass)] sm:inline-flex">
                 REF {referralCode}
               </span>
             )}
+            <LanguageSwitch />
             <Link href="/ats-check" className="slate-ghost hidden sm:inline-flex">
-              ATS Check
+              {t("ATS Check", "فحص السيرة")}
             </Link>
             <Link href="/how-it-works" className="slate-ghost hidden md:inline-flex">
-              How It Works
+              {t("How It Works", "كيف يعمل")}
             </Link>
             <Link href="/tools" className="slate-ghost hidden sm:inline-flex">
-              UAE Tools
+              {t("UAE Tools", "أدوات الإمارات")}
             </Link>
             <Link
               href={
                 isAuthed
-                  ? "/dashboard"
+                  ? "/"
                   : referralCode
                     ? `/login?ref=${encodeURIComponent(referralCode)}`
                     : "/login"
               }
               className="brass-cta"
             >
-              {isAuthed ? "Open Workspace" : "Sign In"}
+              {isAuthed ? t("Profile", "ملفي") : t("Sign In", "دخول")}
             </Link>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl px-4 pt-6 sm:px-6 sm:pt-10 space-y-16 min-w-0">
-        <JourneyStepper currentStep={1} variant="dark" />
+      <main className="mx-auto max-w-6xl px-4 pt-6 sm:px-6 sm:pt-10 space-y-8 min-w-0">
 
-        {/* ------------------------------------------- Asymmetric Editorial Hero */}
-        <section className="grid grid-cols-1 gap-10 border-b hairline pb-14 lg:grid-cols-12 lg:items-end lg:gap-12">
-          <motion.div
-            initial={{ opacity: 0, y: 14 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.22, ease: EDITORIAL_EASE }}
-            className="lg:col-span-7 space-y-6"
-          >
-            <p className="font-mono text-xs text-[var(--accent-brass)]">
-              01 / GCC Hiring Intelligence &amp; Direct Outreach
-            </p>
-
-            <h1 className="font-display text-5xl leading-[0.98] tracking-tight text-[var(--ink-primary)] sm:text-6xl lg:text-[4.5rem]">
-              Reach the hiring manager,{" "}
-              <span className="italic text-[var(--accent-brass)]">before the portal buries you.</span>
-            </h1>
-
-            <p className="max-w-xl text-base leading-relaxed text-[var(--ink-muted)]">
-              A single Gulf vacancy receives over 1,000 automated portal submissions. FLEXIR.AI maps
-              your CV against live roles across Dubai, Riyadh, and Doha, identifies the real
-              decision maker, and builds a white-label application pack you send yourself.
-            </p>
-
-            <div className="flex flex-wrap items-center gap-3 pt-1">
-              <a href="#scan" className="brass-cta px-5 py-3 text-sm">
-                Run 60-second scan
-                <ArrowIcon />
-              </a>
-              <button
-                type="button"
-                onClick={() => setShowSamplePack(true)}
-                className="slate-ghost px-5 py-3 text-sm"
-              >
-                Inspect sample pack
-              </button>
-            </div>
-
-            {/* Tabular ledger strip (zero card clutter) */}
-            <dl className="grid grid-cols-2 gap-6 border-t hairline pt-6 sm:grid-cols-4">
-              {LEDGER_METRICS.map((item) => (
-                <div key={item.label}>
-                  <dt className="font-mono text-2xl font-semibold tabular-nums text-[var(--ink-primary)]">
-                    {item.value}
-                  </dt>
-                  <dd className="mt-1 text-xs text-[var(--ink-muted)]">{item.label}</dd>
-                </div>
-              ))}
-            </dl>
-          </motion.div>
-
-          {/* Editorial Dispatch Dossier Specimen */}
-          <motion.aside
-            initial={{ opacity: 0, y: 16 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.26, delay: 0.06, ease: EDITORIAL_EASE }}
-            aria-label="Sample dossier specification"
-            className="ledger-panel rounded-panel p-5 sm:p-6 lg:col-span-5"
-          >
-            <div className="flex items-center justify-between border-b hairline pb-3">
-              <span className="font-mono text-[11px] text-[var(--ink-muted)]">
-                DOSSIER SPECIMEN · DXB-04
-              </span>
-              <span className="font-mono text-[11px] text-[var(--status-verified)]">
-                Candidate-Controlled
-              </span>
-            </div>
-
-            <div className="mt-4 space-y-4">
-              <div>
-                <p className="text-xs text-[var(--ink-muted)]">Target Vacancy</p>
-                <p className="mt-0.5 text-base font-bold text-[var(--ink-primary)]">
-                  Senior Operations Lead — Dubai Logistics Hub
-                </p>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3 border-y hairline py-3.5">
-                <div>
-                  <p className="text-[11px] text-[var(--ink-muted)]">Keyword Alignment</p>
-                  <p className="mt-0.5 font-mono text-xl font-semibold tabular-nums text-[var(--status-verified)]">
-                    88%
-                  </p>
-                </div>
-                <div>
-                  <p className="text-[11px] text-[var(--ink-muted)]">Decision Maker</p>
-                  <p className="mt-0.5 text-xs font-semibold text-[var(--ink-primary)]">
-                    VP Operations · Verified Work Email
-                  </p>
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <p className="font-mono text-[11px] text-[var(--accent-brass)]">
-                  PACK CONTENTS INCLUDED
-                </p>
-                <ul className="space-y-1.5 text-xs text-[var(--ink-muted)]">
-                  <li className="flex items-center justify-between">
-                    <span>01. White-label tailored CV</span>
-                    <span className="font-mono text-[var(--ink-primary)]">PDF / DOCX</span>
-                  </li>
-                  <li className="flex items-center justify-between">
-                    <span>02. 250-word STAR cover letter</span>
-                    <span className="font-mono text-[var(--ink-primary)]">Draft</span>
-                  </li>
-                  <li className="flex items-center justify-between">
-                    <span>03. Gmail outreach + Day-3 bump</span>
-                    <span className="font-mono text-[var(--ink-primary)]">Direct</span>
-                  </li>
-                  <li className="flex items-center justify-between">
-                    <span>04. HireVue / technical prep sheet</span>
-                    <span className="font-mono text-[var(--ink-primary)]">Structured</span>
-                  </li>
-                </ul>
-              </div>
-            </div>
-          </motion.aside>
-        </section>
-
-        {/* ------------------------------------------------- Live Market Wire */}
-        <div className="relative overflow-hidden border-y hairline py-3">
-          <div className="pointer-events-none absolute inset-y-0 left-0 z-10 w-14 bg-gradient-to-r from-[var(--surface-base)] to-transparent" />
-          <div className="pointer-events-none absolute inset-y-0 right-0 z-10 w-14 bg-gradient-to-l from-[var(--surface-base)] to-transparent" />
-          <div className="flex w-max animate-ticker-marquee items-center gap-6">
-            {[...SIGNAL_TICKER, ...SIGNAL_TICKER].map((signal, index) => (
-              <span
-                key={`${signal}-${index}`}
-                className="inline-flex shrink-0 items-center gap-2 font-mono text-[11px] text-[var(--ink-muted)]"
-              >
-                <span className="h-1.5 w-1.5 rounded-full bg-[var(--status-verified)]" />
-                {signal}
-              </span>
-            ))}
+        <section className="max-w-4xl space-y-5">
+          <h1 className="font-display text-[2.5rem] leading-[1.08] tracking-tight sm:text-6xl">
+            {t("Find Gulf jobs that match your CV.", "اعثر على وظائف في الخليج تناسب سيرتك الذاتية.")}
+            <span className="block text-[var(--accent-brass)]">{t("Get your first application pack free.", "احصل على أول حزمة تقديم مجانًا.")}</span>
+          </h1>
+          <p className="max-w-2xl text-base leading-relaxed text-[var(--ink-muted)]">
+            {t("Upload your CV to find matching roles across the UAE, Saudi Arabia, Qatar and the GCC. Get a tailored ATS-friendly CV, cover letter and interview preparation for your chosen job.", "ارفع سيرتك للعثور على وظائف في الإمارات والسعودية وقطر ودول الخليج. احصل على سيرة مناسبة لأنظمة التوظيف وخطاب تقديم وتحضير للمقابلة حسب الوظيفة.")}
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <a href="#scan" className="brass-cta w-full sm:w-auto">{t("Match My CV Free", "طابق سيرتي مجانًا")}</a>
+            <button type="button" onClick={() => setShowSamplePack(true)} className="slate-ghost w-full sm:w-auto">{t("See a Real Sample Pack", "شاهد نموذج حزمة التقديم")}</button>
+            <Link className="text-sm underline underline-offset-4" href="/ats-check">{t("Check My CV for ATS", "افحص توافق سيرتي مع أنظمة التوظيف")}</Link>
           </div>
-        </div>
+          <p className="text-sm">{t("Takes about 60 seconds · No signup required", "حوالي ٦٠ ثانية · بدون تسجيل")}</p>
+          <div className="border-t hairline pt-4 text-sm leading-6">
+            <strong className="text-[var(--accent-brass)]">{t("First full application pack — 0 AED", "أول حزمة تقديم كاملة — ٠ درهم")}</strong>
+            <p>{t("Additional packs — 10 AED each · No subscription required", "كل حزمة إضافية — ١٠ دراهم · لا يلزم اشتراك")}</p>
+            <p>{t("Paid AED checkouts add a 1.50 AED fee (11.50 AED for one pack).", "تضاف رسوم ١٫٥٠ درهم لكل عملية دفع بالدرهم (١١٫٥٠ درهم للحزمة الواحدة).")}</p>
+            <p>{t("Optional Line Manager outreach — 10 AED when available", "التواصل الاختياري مع المدير المباشر — ١٠ دراهم عند توفره")}</p>
+          </div>
+        </section>
 
         {/* --------------------------------------- Asymmetric Scanner Workbench */}
         <section
-          id="scan"
+          id="scan" style={{ scrollMarginTop: "6rem" }}
           data-editorial-reveal
           className="grid grid-cols-1 gap-8 lg:grid-cols-12 lg:items-start"
         >
           <div className="lg:col-span-4 space-y-5">
-            <p className="font-mono text-xs text-[var(--accent-brass)]">
-              02 / Instant Match Workbench
-            </p>
-            <h2 className="font-display text-3xl leading-tight text-[var(--ink-primary)] sm:text-4xl">
-              Inspect real matches before creating an account.
-            </h2>
-            <p className="text-sm leading-relaxed text-[var(--ink-muted)]">
-              Paste a public LinkedIn URL, upload a PDF/DOCX CV, or run the 60-second role quiz.
-            </p>
-
-            <dl className="space-y-3 border-t hairline pt-4 text-xs">
-              <div>
-                <dt className="font-semibold text-[var(--ink-primary)]">Zero credential risk</dt>
-                <dd className="mt-0.5 text-[var(--ink-muted)]">
-                  Never stores LinkedIn passwords or auto-submits applications without your review.
-                </dd>
-              </div>
-              <div>
-                <dt className="font-semibold text-[var(--ink-primary)]">Watermark-free export</dt>
-                <dd className="mt-0.5 text-[var(--ink-muted)]">
-                  Your tailored CV and direct Gmail draft belong solely to you.
-                </dd>
-              </div>
-            </dl>
+            <h2 className="font-display text-3xl">{t("Find your matches", "ابحث عن وظائف مناسبة")}</h2>
+            <p className="text-sm leading-relaxed">{t("Use your public LinkedIn link, upload a PDF or DOCX, or take the short quiz.", "استخدم رابط لينكدإن العام أو ارفع ملف PDF أو DOCX أو أجب عن أسئلة قصيرة.")}</p>
           </div>
 
           <div className="ledger-panel rounded-panel p-5 sm:p-7 lg:col-span-8">
@@ -493,8 +348,8 @@ export default function InstantMatchPage() {
             >
               {(
                 [
-                  { id: "linkedin", label: "LinkedIn / Drop Resume" },
-                  { id: "quiz", label: "60-Second Quick Quiz" },
+                  { id: "linkedin", label: t("LinkedIn / Upload CV", "لينكدإن / رفع السيرة") },
+                  { id: "quiz", label: t("Quick Quiz", "أسئلة قصيرة") },
                 ] as const
               ).map((tab) => {
                 const active = mode === tab.id;
@@ -536,9 +391,9 @@ export default function InstantMatchPage() {
                 <button
                   type="button"
                   onClick={() => setError("")}
-                  className="ml-3 font-mono text-[11px] font-semibold text-[var(--status-critical)]"
+                  className="ml-3 font-mono text-xs font-semibold text-[var(--status-critical)]"
                 >
-                  Dismiss
+                  {t("Dismiss", "إغلاق")}
                 </button>
               </div>
             )}
@@ -547,7 +402,7 @@ export default function InstantMatchPage() {
               <form onSubmit={runLinkedInMatch} className="mt-6 space-y-5">
                 <div className="space-y-1.5">
                   <label htmlFor="match-linkedin-url" className="block text-xs font-semibold text-[var(--ink-primary)]">
-                    Public LinkedIn profile link
+                    {t("Public LinkedIn profile link", "رابط ملف لينكدإن العام")}
                   </label>
                   <div className="flex flex-col gap-2.5 sm:flex-row">
                     <div className="relative flex-1">
@@ -569,18 +424,18 @@ export default function InstantMatchPage() {
                       disabled={loading}
                       className="brass-cta whitespace-nowrap px-5 py-3"
                     >
-                      {loading ? "Matching..." : "Find My Matches"}
+                      {loading ? t("Matching...", "جارٍ البحث...") : t("Find My Matches", "ابحث عن وظائف مناسبة")}
                     </button>
                   </div>
-                  <p className="text-[11px] text-[var(--ink-muted)]">
-                    Use your public linkedin.com/in/yourname link rather than /in/me.
+                  <p className="text-xs text-[var(--ink-muted)]">
+                    {t("Use your public linkedin.com/in/yourname link rather than /in/me.", "استخدم رابطك العام مثل linkedin.com/in/yourname")}
                   </p>
                 </div>
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
                     <label htmlFor="match-linkedin-role" className="mb-1 block text-xs font-medium text-[var(--ink-muted)]">
-                      Target Role (optional — auto-detected)
+                      {t("Target Role (optional — auto-detected)", "الوظيفة المطلوبة (اختياري)")}
                     </label>
                     <input
                       id="match-linkedin-role"
@@ -594,7 +449,7 @@ export default function InstantMatchPage() {
                   </div>
                   <div>
                     <label htmlFor="match-linkedin-country" className="mb-1 block text-xs font-medium text-[var(--ink-muted)]">
-                      Target Market
+                      {t("Target Market", "السوق المستهدف")}
                     </label>
                     <select
                       id="match-linkedin-country"
@@ -614,14 +469,14 @@ export default function InstantMatchPage() {
 
                 <div className="flex flex-wrap items-center justify-between gap-3 border-t hairline pt-4">
                   <div className="flex flex-wrap items-center gap-2.5 text-xs text-[var(--ink-muted)]">
-                    <span>Prefer uploading a CV?</span>
+                    <span>{t("Prefer uploading a CV?", "تفضل رفع السيرة؟")}</span>
                     <button
                       type="button"
                       disabled={loading}
                       onClick={() => fileInputRef.current?.click()}
                       className="slate-ghost"
                     >
-                      Upload PDF / DOCX
+                      {t("Upload PDF / DOCX", "ارفع PDF أو DOCX")}
                     </button>
                     <input
                       id="match-resume-upload"
@@ -639,8 +494,8 @@ export default function InstantMatchPage() {
                     />
                   </div>
 
-                  <span className="font-mono text-[11px] text-[var(--ink-muted)]">
-                    Free preview · No signup
+                  <span className="font-mono text-xs text-[var(--ink-muted)]">
+                    {t("Free preview · No signup", "معاينة مجانية بدون تسجيل")}
                   </span>
                 </div>
               </form>
@@ -648,7 +503,7 @@ export default function InstantMatchPage() {
               <form onSubmit={runQuizMatch} className="mt-6 space-y-5">
                 <div>
                   <label htmlFor="match-quiz-role" className="mb-2 block text-xs font-semibold text-[var(--ink-primary)]">
-                    1. Target role
+                    {t("1. Target role", "١. الوظيفة المطلوبة")}
                   </label>
                   <div className="mb-3 flex flex-wrap gap-1.5">
                     {ROLE_PRESETS.map((preset) => {
@@ -658,7 +513,7 @@ export default function InstantMatchPage() {
                           key={preset}
                           type="button"
                           onClick={() => setTargetRole(preset)}
-                          className={`rounded-control border px-3 py-1.5 text-[11px] font-semibold transition-colors duration-150 ${
+                          className={`rounded-control border px-3 py-1.5 text-xs font-semibold transition-colors duration-150 ${
                             selected
                               ? "border-[var(--accent-brass)] bg-[var(--accent-brass)]/15 text-[var(--accent-brass)]"
                               : "hairline bg-[var(--surface-recessed)] text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
@@ -683,7 +538,7 @@ export default function InstantMatchPage() {
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <div>
                     <label htmlFor="match-quiz-exp" className="mb-1 block text-xs font-medium text-[var(--ink-muted)]">
-                      2. Experience
+                      {t("2. Experience", "٢. الخبرة")}
                     </label>
                     <select
                       id="match-quiz-exp"
@@ -701,7 +556,7 @@ export default function InstantMatchPage() {
                   </div>
                   <div>
                     <label htmlFor="match-quiz-workmode" className="mb-1 block text-xs font-medium text-[var(--ink-muted)]">
-                      3. Work setup
+                      {t("3. Work setup", "٣. نظام العمل")}
                     </label>
                     <select
                       id="match-quiz-workmode"
@@ -719,7 +574,7 @@ export default function InstantMatchPage() {
                   </div>
                   <div>
                     <label htmlFor="match-quiz-country" className="mb-1 block text-xs font-medium text-[var(--ink-muted)]">
-                      4. Target market
+                      {t("4. Target market", "٤. السوق المستهدف")}
                     </label>
                     <select
                       id="match-quiz-country"
@@ -739,7 +594,7 @@ export default function InstantMatchPage() {
 
                 <div>
                   <label htmlFor="match-quiz-skills" className="mb-1 block text-xs font-medium text-[var(--ink-muted)]">
-                    Key skills (optional)
+                    {t("Key skills (optional)", "المهارات (اختياري)")}
                   </label>
                   <input
                     id="match-quiz-skills"
@@ -753,7 +608,7 @@ export default function InstantMatchPage() {
                 </div>
 
                 <button type="submit" disabled={loading} className="brass-cta w-full py-3">
-                  {loading ? "Scanning..." : "Show Hiring Teams & Decision Makers"}
+                  {loading ? t("Scanning…", "جارٍ البحث…") : t("Find My Matches", "ابحث عن وظائف مناسبة")}
                 </button>
               </form>
             )}
@@ -802,7 +657,7 @@ export default function InstantMatchPage() {
                 onClick={() => handleUnlockHandoff()}
                 className="brass-cta shrink-0"
               >
-                Unlock Full CVs &amp; Direct Contacts
+                {t("Create my application pack", "أنشئ حزمة التقديم")}
               </button>
             </div>
 
@@ -833,19 +688,19 @@ export default function InstantMatchPage() {
                             !Number.isFinite(fitScore);
                           if (isInsufficient) {
                             return (
-                              <span className="rounded-control border hairline bg-[var(--surface-recessed)] px-2 py-0.5 font-mono text-[11px] font-semibold text-[var(--ink-muted)]">
+                              <span className="rounded-control border hairline bg-[var(--surface-recessed)] px-2 py-0.5 font-mono text-xs font-semibold text-[var(--ink-muted)]">
                                 Insufficient data
                               </span>
                             );
                           }
                           return (
                             <>
-                              <span className="rounded-control border border-[var(--status-verified)]/35 bg-[var(--status-verified)]/10 px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-[var(--status-verified)]">
+                              <span className="rounded-control border border-[var(--status-verified)]/35 bg-[var(--status-verified)]/10 px-2 py-0.5 font-mono text-xs font-semibold tabular-nums text-[var(--status-verified)]">
                                 Job Fit: {Math.round(fitScore)}%
                               </span>
                               {typeof m.ats_keyword_coverage === "number" &&
                                 Number.isFinite(m.ats_keyword_coverage) && (
-                                  <span className="rounded-control border hairline bg-[var(--surface-recessed)] px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-[var(--ink-primary)]">
+                                  <span className="rounded-control border hairline bg-[var(--surface-recessed)] px-2 py-0.5 font-mono text-xs font-semibold tabular-nums text-[var(--ink-primary)]">
                                     ATS Coverage: {Math.round(m.ats_keyword_coverage)}%
                                   </span>
                                 )}
@@ -860,7 +715,7 @@ export default function InstantMatchPage() {
                         </strong>
                       </p>
 
-                      <div className="mt-2.5 flex flex-wrap items-center gap-2 font-mono text-[11px]">
+                      <div className="mt-2.5 flex flex-wrap items-center gap-2 font-mono text-xs">
                         {m.source_board && (
                           <span className="rounded-control border hairline bg-[var(--surface-recessed)] px-2 py-0.5 text-[var(--ink-primary)]">
                             {m.source_board}
@@ -890,24 +745,24 @@ export default function InstantMatchPage() {
                       </p>
                     )}
 
-                    <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
                       {m.company_careers_url && (
                         <a
                           href={m.company_careers_url}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="slate-ghost !py-1 text-[11px]"
+                          className="slate-ghost !py-1 text-xs"
                         >
                           Company Careers Portal ↗
                         </a>
                       )}
-                      <span className="font-mono text-[11px] text-[var(--ink-muted)]">
-                        Apply link + hiring manager email unlocked in workspace
+                      <span className="font-mono text-xs text-[var(--ink-muted)]">
+                        Contact details depend on availability and verification
                       </span>
                     </div>
 
                     <div className="ledger-recessed rounded-control p-3.5">
-                      <div className="font-mono text-[11px] text-[var(--accent-brass)]">
+                      <div className="font-mono text-xs text-[var(--accent-brass)]">
                         Direct Note Subject: {m.outreach_subject}
                       </div>
                       <p className="mt-1.5 text-xs leading-relaxed text-[var(--ink-primary)]">
@@ -926,7 +781,7 @@ export default function InstantMatchPage() {
                       onClick={() => handleUnlockHandoff(m)}
                       className="brass-cta sm:w-full"
                     >
-                      Generate CV &amp; Email
+                      {t("Create application pack", "إنشاء حزمة تقديم")}
                     </button>
                   </div>
                 </motion.article>
@@ -935,6 +790,13 @@ export default function InstantMatchPage() {
           </section>
         )}
 
+        <section className="space-y-3 border-t hairline pt-6">
+          <h2 className="font-display text-3xl">{t("Your documents, your identity.", "مستنداتك بهويتك.")}</h2>
+          <p>{t("Single-column, text-only ATS CV. Optional photo on your cover letter only.", "سيرة نصية بعمود واحد. الصورة اختيارية في خطاب التقديم فقط.")}</p>
+          <p>{t("English, Arabic or bilingual. PDF and DOCX without watermarks or FLEXIR.AI branding.", "بالإنجليزية أو العربية أو باللغتين. ملفات PDF وDOCX بدون علامات مائية أو شعار المنصة.")}</p>
+          <button type="button" className="slate-ghost" onClick={() => setShowSamplePack(true)}>{t("See a Real Sample Pack", "شاهد نموذج حزمة التقديم")}</button>
+        </section>
+
         {/* ------------------------------------- Asymmetric Outreach Comparison */}
         <section
           data-editorial-reveal
@@ -942,15 +804,13 @@ export default function InstantMatchPage() {
         >
           <div className="lg:col-span-5 space-y-5">
             <p className="font-mono text-xs text-[var(--accent-brass)]">
-              03 / Outreach Anatomy
+              {t("How it works", "كيف يعمل")}
             </p>
             <h2 className="font-display text-3xl leading-tight text-[var(--ink-primary)] sm:text-4xl">
-              Concise direct notes get replies.{" "}
-              <span className="italic text-[var(--ink-muted)]">Automated blasts get archived.</span>
+              {t("You choose what to send.", "أنت تقرر ما ترسله.")}
             </h2>
             <p className="text-sm leading-relaxed text-[var(--ink-muted)]">
-              Every outreach draft opens inside your own Gmail with your white-label PDF attached
-              by you, paired with a Day-3 same-thread follow-up.
+              {t("Review your documents and send them yourself. Optional Line Manager outreach is available when contact information can be verified.", "راجع مستنداتك وأرسلها بنفسك. يتوفر التواصل مع المدير المباشر عند التحقق من بيانات الاتصال.")}
             </p>
 
             <div role="tablist" aria-label="Outreach comparison" className="inline-flex rounded-control border hairline bg-[var(--surface-recessed)] p-1">
@@ -1015,12 +875,12 @@ export default function InstantMatchPage() {
                     Would love to bring that same reliability work to your payments infrastructure.
                     Open to a quick 15-minute chat next week?
                   </p>
-                  <div className="flex flex-wrap gap-2 border-t hairline pt-3 font-mono text-[11px] text-[var(--status-verified)]">
+                  <div className="flex flex-wrap gap-2 border-t hairline pt-3 font-mono text-xs text-[var(--status-verified)]">
                     <span>Opens in your Gmail</span>
                     <span>·</span>
-                    <span>White-label CV attached by you</span>
+                    <span>Attach your CV yourself</span>
                     <span>·</span>
-                    <span>Day-3 thread follow-up</span>
+                    <span>Follow up after three days</span>
                   </div>
                 </motion.div>
               ) : (
@@ -1042,7 +902,7 @@ export default function InstantMatchPage() {
                     followed your rapid growth, I believe my specialized expertise closely aligns
                     with your dynamic operational requirements...
                   </p>
-                  <div className="border-t hairline pt-3 font-mono text-[11px] text-[var(--status-critical)]">
+                  <div className="border-t hairline pt-3 font-mono text-xs text-[var(--status-critical)]">
                     Flagged as template outreach — skipped in crowded hiring inboxes.
                   </div>
                 </motion.div>
@@ -1076,7 +936,7 @@ export default function InstantMatchPage() {
                   <div className="font-mono text-2xl font-semibold leading-none tabular-nums text-[var(--ink-primary)]">
                     {publicReviews.average_rating.toFixed(1)}
                   </div>
-                  <div className="mt-1 font-mono text-[11px] tabular-nums text-[var(--ink-muted)]">
+                  <div className="mt-1 font-mono text-xs tabular-nums text-[var(--ink-muted)]">
                     {publicReviews.total_reviews}{" "}
                     {publicReviews.total_reviews === 1 ? "review" : "reviews"}
                   </div>
@@ -1103,7 +963,7 @@ export default function InstantMatchPage() {
                         <div className="truncate text-sm font-bold text-[var(--ink-primary)]">
                           {rev.display_name}
                         </div>
-                        <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[11px] text-[var(--ink-muted)]">
+                        <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-xs text-[var(--ink-muted)]">
                           <span className="text-[var(--accent-brass)]">{rev.target_role}</span>
                           <span>·</span>
                           <span>{rev.city}</span>
@@ -1117,7 +977,7 @@ export default function InstantMatchPage() {
                     </p>
                   </div>
 
-                  <div className="flex items-center justify-between border-t hairline pt-3 font-mono text-[11px] tabular-nums text-[var(--ink-muted)]">
+                  <div className="flex items-center justify-between border-t hairline pt-3 font-mono text-xs tabular-nums text-[var(--ink-muted)]">
                     <span>{new Date(rev.created_at).toLocaleDateString()}</span>
                     <span>
                       {rev.comments.length} {rev.comments.length === 1 ? "reply" : "replies"}
@@ -1130,7 +990,7 @@ export default function InstantMatchPage() {
             <div className="ledger-panel rounded-panel p-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="space-y-1">
                 <p className="text-sm font-bold text-[var(--ink-primary)]">
-                  No verified candidate reviews published yet.
+                  {t("No verified candidate reviews published yet.", "لا توجد تقييمات موثقة بعد.")}
                 </p>
                 <p className="text-xs text-[var(--ink-muted)]">
                   Sign in and open the Community Board inside your workspace to share interview
@@ -1138,10 +998,23 @@ export default function InstantMatchPage() {
                 </p>
               </div>
               <Link href="/login" className="slate-ghost shrink-0">
-                Share a review
+                {t("Share a review", "شارك تجربتك")}
               </Link>
             </div>
           )}
+        </section>
+        <section className="border-t hairline pt-6">
+          <h2 className="font-display text-3xl">{t("Common questions", "الأسئلة الشائعة")}</h2>
+          {faq.map(([question, answer]) => (
+            <details key={question} className="border-b hairline py-2">
+              <summary className="cursor-pointer py-3 font-semibold">{question}</summary>
+              <p className="pb-3 leading-relaxed">{answer}</p>
+            </details>
+          ))}
+          <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify({
+            "@context": "https://schema.org", "@type": "FAQPage",
+            mainEntity: faq.map(([name, text]) => ({ "@type": "Question", name, acceptedAnswer: { "@type": "Answer", text } })),
+          }) }} />
         </section>
       </main>
 
@@ -1150,8 +1023,8 @@ export default function InstantMatchPage() {
       <SamplePackModal
         isOpen={showSamplePack}
         onClose={() => setShowSamplePack(false)}
-        ctaHref={referralCode ? `/login?ref=${encodeURIComponent(referralCode)}` : "/login"}
-        ctaLabel="Start Free & Claim 1st Pack"
+        ctaHref="#scan"
+        ctaLabel={t("Match My CV Free", "طابق سيرتي مجانًا")}
       />
     </div>
   );
@@ -1224,20 +1097,6 @@ function Stars({ value, size = "md" }: { value: number; size?: "sm" | "md" }) {
         </svg>
       ))}
     </div>
-  );
-}
-
-function ArrowIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <path
-        d="M5 12h13M13 6l6 6-6 6"
-        stroke="currentColor"
-        strokeWidth="2.2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
   );
 }
 

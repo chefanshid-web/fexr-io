@@ -351,3 +351,34 @@
     break-inside: avoid;
   }
 }
+
+/* Keep public controls comfortably tappable without changing dashboard density. */
+.public-entry :is(a, button), .public-footer a, .public-help :is(a, button) {
+  min-height: 44px;
+  min-width: 44px;
+}
+.public-entry a:not(.hidden), .public-footer a {
+  display: inline-flex;
+  align-items: center;
+}
+.public-entry .brass-cta {
+  min-height: 48px;
+  font-size: 1rem;
+}
+.public-entry .slate-ghost, .public-entry .text-xs, .public-footer a {
+  font-size: .875rem;
+  line-height: 1.4;
+}
+.public-entry :is(input:not([type="file"], [type="checkbox"], [type="radio"]), select, textarea) {
+  min-height: 48px;
+  font-size: 1rem;
+}
+.public-entry [dir="rtl"] h1, html[dir="rtl"] .public-entry h1 { line-height: 1.35; }
+body:has([role="dialog"], .public-entry :is(input, textarea, select):focus) .public-help {
+  display: none;
+}
+@media (max-width: 639px) {
+  .public-entry header .hidden { display: none; }
+  .public-entry header .brass-cta { padding-inline: .625rem; font-size: .875rem; }
+  .public-entry footer { padding-bottom: calc(5rem + env(safe-area-inset-bottom)); }
+}

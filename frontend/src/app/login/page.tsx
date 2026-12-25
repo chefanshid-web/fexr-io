@@ -1,5 +1,6 @@
 // frontend/src/app/login/page.tsx
 "use client";
+import { LanguageSwitch, usePublicLanguage } from "@/components/usePublicLanguage";
 
 import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
@@ -25,7 +26,7 @@ function LoginContent() {
   const searchParams = useSearchParams();
   const nextPath = safeNextPath(searchParams.get("next"));
 
-  const [lang, setLang] = useState<"EN" | "AR">("EN");
+  const { ar: isRtl, t } = usePublicLanguage();
   const [isSignUp, setIsSignUp] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -69,17 +70,7 @@ function LoginContent() {
             router.replace("/admin");
             return;
           }
-          const profile = await api.getProfile().catch(() => null);
-          const isComplete = Boolean(
-            profile && profile.completion_percentage && profile.completion_percentage > 0
-          );
-          router.replace(
-            isComplete
-              ? nextPath || "/profile"
-              : nextPath
-                ? `/onboarding?next=${encodeURIComponent(nextPath)}`
-                : "/onboarding"
-          );
+          router.replace(nextPath || "/profile");
         })
         .catch(() => {
           api.clearToken();
@@ -109,7 +100,7 @@ function LoginContent() {
     return () => clearTimeout(timer);
   }, [resendCooldown]);
 
-  const isRtl = lang === "AR";
+
 
   const routeAfterAuthentication = async (res: AuthResponse) => {
     if (res?.role === "admin" || res?.is_admin || res?.is_super_admin) {
@@ -117,11 +108,7 @@ function LoginContent() {
       return;
     }
 
-    const profile = await api.getProfile().catch(() => null);
-    const profileComplete = Boolean(
-      profile && profile.completion_percentage && profile.completion_percentage > 0
-    );
-    if (profileComplete) {
+    if (!res.is_new_user) {
       router.replace(nextPath || "/profile");
     } else {
       router.replace(
@@ -202,7 +189,7 @@ function LoginContent() {
         trackSignUpOnce(cleanEmail);
       }
 
-      await routeAfterAuthentication(res);
+      await routeAfterAuthentication({ ...res, is_new_user: isSignUp });
     } catch (err) {
       setSuccess(false);
       setError(
@@ -273,7 +260,7 @@ function LoginContent() {
   return (
     <div
       dir={isRtl ? "rtl" : "ltr"}
-      className="min-h-screen bg-slate-900 bg-radial from-slate-900 via-slate-950 to-black text-slate-100 flex flex-col justify-center items-center p-4 selection:bg-blue-500 selection:text-white relative overflow-hidden"
+      className="public-entry min-h-screen bg-slate-900 bg-radial from-slate-900 via-slate-950 to-black text-slate-100 flex flex-col justify-center items-center p-4 selection:bg-blue-500 selection:text-white relative overflow-hidden"
     >
       {/* Subtle Glow Backdrop */}
       <div className="absolute top-1/4 -left-32 w-96 h-96 bg-blue-600/15 rounded-full blur-3xl pointer-events-none" />
@@ -281,13 +268,7 @@ function LoginContent() {
 
       {/* Top Language Toggle */}
       <div className="w-full max-w-md flex justify-end mb-4 relative z-10">
-        <button
-          type="button"
-          onClick={() => setLang(lang === "EN" ? "AR" : "EN")}
-          className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-800/80 hover:bg-slate-700/80 border border-slate-700/80 rounded-full text-xs font-semibold text-slate-300 shadow-sm hover:scale-105 active:scale-95 transition-all cursor-pointer backdrop-blur-md"
-        >
-          <span>{lang === "EN" ? "العربية (AR)" : "English (EN)"}</span>
-        </button>
+        <LanguageSwitch />
       </div>
 
       {/* Main Auth Card */}
@@ -295,9 +276,7 @@ function LoginContent() {
         <div className="text-center space-y-3 flex flex-col items-center">
           <Logo size="xl" layout="vertical" variant="light" />
           <p className="text-xs text-slate-400 font-medium">
-            {isRtl
-              ? "المساعد الذكي لتخطي أنظمة التوظيف وحجز المقابلات في الخليج"
-              : "GCC AI Career Co-Pilot • Verified HR Emails & White-Label Packs"}
+            {t("Sign in to access your CV, saved jobs and application packs.", "سجّل الدخول لعرض سيرتك ووظائفك المحفوظة وحزم التقديم.")}
           </p>
         </div>
 
@@ -306,7 +285,7 @@ function LoginContent() {
           <div className="flex items-center justify-center">
             <Link
               href="/match"
-              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/10 border border-amber-500/30 text-[11px] font-semibold text-amber-300 hover:bg-amber-500/15 transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/10 border border-amber-500/30 text-sm font-semibold text-amber-300 hover:bg-amber-500/15 transition-colors"
             >
               <svg className="w-3.5 h-3.5 fill-amber-400 text-amber-400" viewBox="0 0 20 20" fill="currentColor">
                 <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
@@ -360,7 +339,7 @@ function LoginContent() {
         )}
 
         {referralCode && (
-          <div className="bg-emerald-950/60 border border-emerald-700/80 text-emerald-300 px-3.5 py-2 rounded-xl text-[11px] font-semibold text-center">
+          <div className="bg-emerald-950/60 border border-emerald-700/80 text-emerald-300 px-3.5 py-2 rounded-xl text-sm font-semibold text-center">
             Referral invite active ({referralCode}) — claim your 1st free unlock to reward your friend.
           </div>
         )}
@@ -418,7 +397,7 @@ function LoginContent() {
                   {isRtl ? "كلمة المرور" : "Password"}
                 </label>
                 {isSignUp && (
-                  <span className="text-[11px] text-slate-400">
+                  <span className="text-sm text-slate-400">
                     {isRtl ? "6 أحرف على الأقل" : "Min. 6 characters"}
                   </span>
                 )}
@@ -441,7 +420,7 @@ function LoginContent() {
                   aria-label={showPassword ? "Hide password" : "Show password"}
                   aria-pressed={showPassword}
                   onClick={() => setShowPassword((prev) => !prev)}
-                  className="absolute inset-y-0 end-2.5 flex items-center text-[11px] font-semibold text-slate-400 hover:text-slate-200 cursor-pointer"
+                  className="absolute inset-y-0 end-2.5 flex items-center text-sm font-semibold text-slate-400 hover:text-slate-200 cursor-pointer"
                 >
                   {showPassword
                     ? isRtl
@@ -485,17 +464,18 @@ function LoginContent() {
               ) : isSignUp ? (
                 <span>{isRtl ? "إنشاء حساب والبدء" : "Create Account & Continue"}</span>
               ) : (
-                <span>{isRtl ? "تسجيل الدخول" : "Sign In to Workspace"}</span>
+                <span>{isRtl ? "تسجيل الدخول" : "Sign In"}</span>
               )}
             </button>
           </form>
-          <div className="flex items-center gap-3 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+          <div className="flex items-center gap-3 text-xs font-semibold uppercase tracking-wider text-slate-300">
             <span className="h-px flex-1 bg-slate-700" />
             <span>{isRtl ? "أو" : "or"}</span>
             <span className="h-px flex-1 bg-slate-700" />
           </div>
           <div className="flex justify-center">
             <GoogleLogin
+              key={isRtl ? "ar" : "en"} locale={isRtl ? "ar" : "en"}
               onSuccess={handleGoogleSuccess}
               onError={() => setError("Google sign-in failed. Please try again.")}
               text={isSignUp ? "signup_with" : "signin_with"}
@@ -520,7 +500,7 @@ function LoginContent() {
                 <button
                   type="button"
                   onClick={() => setOtpCode(devOtp)}
-                  className="text-[11px] bg-amber-800/60 hover:bg-amber-700/60 text-amber-200 px-2 py-0.5 rounded cursor-pointer"
+                  className="text-sm bg-amber-800/60 hover:bg-amber-700/60 text-amber-200 px-2 py-0.5 rounded cursor-pointer"
                 >
                   Auto-Fill
                 </button>
@@ -539,7 +519,7 @@ function LoginContent() {
                   type="button"
                   onClick={handleResendAdminOtp}
                   disabled={loading || resendCooldown > 0}
-                  className="text-[11px] font-semibold text-emerald-400 hover:text-emerald-300 disabled:text-slate-500 cursor-pointer disabled:cursor-not-allowed"
+                  className="text-sm font-semibold text-emerald-400 hover:text-emerald-300 disabled:text-slate-300 cursor-pointer disabled:cursor-not-allowed"
                 >
                   {resendCooldown > 0 ? `Resend (${resendCooldown}s)` : "Resend OTP"}
                 </button>
@@ -587,7 +567,7 @@ function LoginContent() {
                 setDevOtp(null);
                 setError("");
               }}
-              className="w-full text-center text-[11px] text-slate-400 hover:text-slate-200 cursor-pointer"
+              className="w-full text-center text-sm text-slate-400 hover:text-slate-200 cursor-pointer"
             >
               {isRtl ? "العودة لتسجيل الدخول" : "Back to Sign In"}
             </button>
@@ -597,53 +577,53 @@ function LoginContent() {
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400 pt-2 border-t border-slate-800">
           <Link
             href="/match"
-            className="text-[11px] font-semibold text-blue-400 hover:text-blue-300 hover:underline"
+            className="text-sm font-semibold text-blue-400 hover:text-blue-300 hover:underline"
           >
-            Preview matches first (60s) &rarr;
+            {t("Preview matches first (60s)", "استعرض الوظائف أولاً")}
           </Link>
           <button
             type="button"
             onClick={() => setShowSamplePack(true)}
-            className="text-[11px] font-bold text-emerald-300 hover:text-emerald-200 underline cursor-pointer"
+            className="text-sm font-bold text-emerald-300 hover:text-emerald-200 underline cursor-pointer"
           >
-            See a Real Sample Pack
+            {t("See a Real Sample Pack", "شاهد نموذج حزمة التقديم")}
           </button>
-          <span className="text-[11px] text-emerald-400 font-semibold bg-emerald-950/60 border border-emerald-800/80 px-2.5 py-0.5 rounded-full">
-            1st Job Application FREE
+          <span className="text-sm text-emerald-400 font-semibold bg-emerald-950/60 border border-emerald-800/80 px-2.5 py-0.5 rounded-full">
+            {t("First pack free · Then 10 AED each + 1.50 AED per paid AED checkout", "أول حزمة مجانية ثم ١٠ دراهم لكل حزمة + ١٫٥٠ درهم لكل عملية دفع بالدرهم")}
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center justify-center gap-3 text-[11px] text-slate-500 pt-1">
+        <div className="flex flex-wrap items-center justify-center gap-3 text-sm text-slate-300 pt-1">
           <Link href="/ats-check" className="hover:text-slate-300 transition-colors">
-            ATS Check
+            {t("ATS Check", "فحص السيرة")}
           </Link>
           <span>•</span>
           <Link href="/how-it-works" className="hover:text-slate-300 transition-colors">
-            How It Works
+            {t("How It Works", "كيف يعمل")}
           </Link>
           <span>•</span>
           <Link href="/about" className="hover:text-slate-300 transition-colors">
-            About
+            {t("About", "عن المنصة")}
           </Link>
           <span>•</span>
           <Link href="/changelog" className="hover:text-slate-300 transition-colors">
-            Changelog
+            {t("Changelog", "التحديثات")}
           </Link>
           <span>•</span>
           <Link href="/tools" className="hover:text-slate-300 transition-colors">
-            UAE Tools
+            {t("UAE Tools", "أدوات الإمارات")}
           </Link>
           <span>•</span>
           <Link href="/privacy" className="hover:text-slate-300 transition-colors">
-            Privacy Policy
+            {t("Privacy Policy", "الخصوصية")}
           </Link>
           <span>•</span>
           <Link href="/terms" className="hover:text-slate-300 transition-colors">
-            Terms of Service
+            {t("Terms of Service", "الشروط")}
           </Link>
           <span>•</span>
           <Link href="/refund" className="hover:text-slate-300 transition-colors">
-            Refund Policy
+            {t("Refund Policy", "الاسترداد")}
           </Link>
           <span>•</span>
           <a
@@ -658,7 +638,7 @@ function LoginContent() {
             rel="noopener noreferrer"
             className="font-semibold text-emerald-400 hover:text-emerald-300 transition-colors"
           >
-            Need help signing in?
+            {t("Need help signing in?", "تحتاج مساعدة في تسجيل الدخول؟")}
           </a>
         </div>
       </div>
@@ -666,8 +646,8 @@ function LoginContent() {
       <SamplePackModal
         isOpen={showSamplePack}
         onClose={() => setShowSamplePack(false)}
-        ctaHref="/match"
-        ctaLabel="Preview Matches First (60s)"
+        ctaHref="/match#scan"
+        ctaLabel={t("Match My CV Free", "طابق سيرتي مجانًا")}
       />
     </div>
   );
