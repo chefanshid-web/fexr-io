@@ -118,7 +118,11 @@ def rotate_refresh_token(db: Session, token_str: str) -> Tuple[User, str, str]:
         )
 
     # Token rotation: invalidate old token
-    record.is_revoked = True
+    if not db.query(RefreshToken).filter(
+        RefreshToken.token == token_str, RefreshToken.is_revoked.is_(False)
+    ).update({"is_revoked": True}, synchronize_session="fetch"):
+        db.rollback()
+        raise HTTPException(401, "Refresh token already revoked")
 
     # Issue new refresh token & access token
     new_refresh_token = create_refresh_token(db=db, user_id=user.id)

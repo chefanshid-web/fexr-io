@@ -81,11 +81,6 @@ def _dispatch_admin_login_otp(user: User, db: Session) -> TokenResponse:
     code_hash = get_password_hash(code)
     expires_at = now + timedelta(minutes=10)
 
-    db.query(OTPCode).filter(
-        func.lower(OTPCode.email) == func.lower(user.email),
-        OTPCode.is_used == False,
-    ).update({"is_used": True}, synchronize_session=False)
-
     otp_record = OTPCode(
         email=user.email.lower().strip(),
         code_hash=code_hash,
@@ -104,6 +99,12 @@ def _dispatch_admin_login_otp(user: User, db: Session) -> TokenResponse:
             detail="Unable to send admin verification email right now. Please try again in a minute.",
         )
 
+    db.query(OTPCode).filter(
+        func.lower(OTPCode.email) == func.lower(user.email),
+        OTPCode.is_used == False, OTPCode.id != otp_record.id,
+    ).update({"is_used": True}, synchronize_session=False)
+
+    db.commit()
     is_prod = getattr(settings, "ENVIRONMENT", "").lower() == "production"
     has_resend = bool(getattr(settings, "RESEND_API_KEY", "") and not getattr(settings, "RESEND_API_KEY", "").startswith("re_your_key"))
     has_smtp = bool(getattr(settings, "SMTP_USER", "") and getattr(settings, "SMTP_APP_PASSWORD", ""))
@@ -491,7 +492,13 @@ def verify_otp(
             detail="Invalid or expired OTP code.",
         )
 
-    matching_record.is_used = True
+    claimed = db.query(OTPCode).filter(
+        OTPCode.id == matching_record.id, OTPCode.is_used.is_(False),
+        OTPCode.expires_at > datetime.now(timezone.utc),
+    ).update({"is_used": True}, synchronize_session=False)
+    if claimed != 1:
+        db.rollback()
+        raise HTTPException(400, "Invalid or expired OTP code.")
     db.commit()
 
     # Find or provision user
