@@ -8,6 +8,7 @@ Supports both Vacancy Credits and Contact Credits with audit trails.
 from __future__ import annotations
 
 import logging
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional, Tuple
@@ -413,3 +414,24 @@ class CreditService:
 
 
 credit_service = CreditService()
+
+
+@contextmanager
+def pack_reservation(db: Session, user_id: UUID):
+    """Keep helper commits inside the caller's transaction until validation succeeds."""
+    try:
+        db.flush()
+        # Serialize the free slot and wallet, including on SQLite without FOR UPDATE.
+        if db.query(User).filter_by(id=user_id).update(
+            {User.free_unlocks_used: User.free_unlocks_used}, synchronize_session=False
+        ) != 1:
+            raise ValueError("Missing pack owner")
+        with Session(bind=db.connection(), join_transaction_mode="rollback_only",
+                     autoflush=False) as work:
+            yield work, work.get(User, user_id)
+            work.flush()
+        db.commit()
+        db.expire_all()
+    except Exception:
+        db.rollback()
+        raise

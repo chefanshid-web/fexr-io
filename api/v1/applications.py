@@ -836,7 +836,33 @@ def generate_discovery_application(
     return _execute_discovery_generation(payload=payload, current_user=current_user, db=db)
 
 
-def _execute_discovery_generation(
+def _validate_pack(assets, previous=()):
+    required = {"cv", "cover_letter", "prep_pack", "brief"}
+    ready = {a.asset_type for a in assets if a.is_current and a.id not in previous
+             and (a.content_text or "").strip().lower() not in {"", "none", "null", "{}", "[]"}}
+    if required - ready:
+        raise HTTPException(502, "Incomplete application pack. No entitlement was used.")
+
+
+def _generate_reserved(db, user, generate, **kwargs):
+    with credit_service.pack_reservation(db, user.id) as (work, owner):
+        result = generate(db=work, current_user=owner, **kwargs)
+        delivery = work.info.get("pack_delivery")
+    if delivery:
+        app_id, options = delivery
+        try:
+            HeadBot(db).process_application_ready(db.get(JobApplication, app_id), **options)
+        except Exception as exc:
+            db.rollback()
+            logger.warning("Pack saved but delivery failed for %s: %s", app_id, exc)
+    return result
+
+
+def _execute_discovery_generation(payload, current_user, db):
+    return _generate_reserved(db, current_user, _build_discovery_pack, payload=payload)
+
+
+def _build_discovery_pack(
     payload: DiscoveryGenerateRequest,
     current_user: User,
     db: Session,
@@ -869,7 +895,7 @@ def _execute_discovery_generation(
             )
 
     # Row-lock User to prevent concurrent first-free-unlock race exploits
-    locked_user = db.query(User).filter(User.id == current_user.id).with_for_update().first()
+    locked_user = db.query(User).populate_existing().filter(User.id == current_user.id).with_for_update().first()
     if locked_user is not None:
         current_user = locked_user
 
@@ -1334,13 +1360,13 @@ def _execute_discovery_generation(
             language=payload.language,
             cv_header_meta=cv_header_meta or None,
         )
-        head_bot = HeadBot(db)
-        head_bot.process_application_ready(
-            application,
+        db.refresh(application)
+        _validate_pack(application.assets)
+        db.info["pack_delivery"] = (application.id, dict(
             recipient_email=effective_delivery_email,
             candidate_name_override=candidate_display_name if override is not None else None,
             photo_data_override=getattr(profile, "photo_data", None) if override is not None else None,
-        )
+        ))
     except Exception as exc:
         record_bot_failure(
             "PrepHeadPipeline",
@@ -1348,7 +1374,8 @@ def _execute_discovery_generation(
             context=f"application_id={application.id}",
             route="/api/v1/applications/generate",
         )
-        logger.warning(f"Prep/Head pipeline warning during discovery generation for {application.id}: {exc}")
+        raise HTTPException(502, "Pack generation failed. No entitlement was used.") from exc
+
 
     db.refresh(application)
 
@@ -2105,7 +2132,7 @@ def unlock_application_bundle(
         )
 
     # Row-lock User to prevent concurrent free-unlock double-claim race conditions
-    locked_user = db.query(User).filter(User.id == current_user.id).with_for_update().first()
+    locked_user = db.query(User).populate_existing().filter(User.id == current_user.id).with_for_update().first()
     if locked_user is not None:
         current_user = locked_user
 
@@ -2742,6 +2769,10 @@ def revise_application_bundle(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> DiscoveryGenerateResponse:
+    return _generate_reserved(db, current_user, _build_revision, application_id=application_id, payload=payload)
+
+
+def _build_revision(application_id, payload, current_user, db):
     """
     Regenerates an unlocked application bundle using the user's latest Profile/CV.
     Policy: 1 free revision allowed within 30 days of unlocked_at; subsequent
@@ -2800,14 +2831,12 @@ def revise_application_bundle(
     db.commit()
     db.refresh(application)
 
+    previous = {asset.id for asset in application.assets}
     prep_bot = PrepBot(db)
     prep_bot.generate_package(current_user, profile, application, language=payload.language)
-
-    try:
-        head_bot = HeadBot(db)
-        head_bot.process_application_ready(application)
-    except Exception as exc:
-        logger.warning(f"Failed to dispatch revised package email for {application.id}: {exc}")
+    db.refresh(application)
+    _validate_pack(application.assets, previous)
+    db.info["pack_delivery"] = (application.id, {})
 
     db.refresh(application)
     db.refresh(current_user)
