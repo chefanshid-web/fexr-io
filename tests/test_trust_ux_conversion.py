@@ -61,7 +61,10 @@ def test_visa_sprint_3_pack_grants_30_credits_and_leaves_zero_stranded_balance(
     ok = gateway._fulfill_payment(
         provider_tx_id=tx.provider_transaction_id,
         user_id_str=str(test_user.id),
-        payload={"tier": "tier_visa_sprint_3_25"},
+        payload={"id": tx.provider_transaction_id, "payment_status": "paid",
+         "amount_total": int(tx.amount * 100), "currency": "aed",
+         "metadata": {"tier": tx.purchase_tier, "transaction_id": str(tx.id), "user_id": str(tx.user_id)}},
+        provider=tx.provider,
         fallback_tx_id=str(tx.id),
     )
     assert ok is True

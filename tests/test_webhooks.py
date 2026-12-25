@@ -8,9 +8,25 @@ and payment idempotency (double-spend prevention).
 from decimal import Decimal
 from unittest.mock import patch
 import pytest
+import time
+from uuid import UUID
+from config import settings
 
 from enums import PaymentProvider, PaymentStatus, PlanType
 from models import PaymentTransaction, User
+
+
+@pytest.fixture
+def owned_application(db_session, test_user):
+    from models import JobApplication, JobPosting
+    job = JobPosting(user_id=test_user.id, job_title="Engineer", company_name="Example",
+                     description_text="Engineering")
+    db_session.add(job)
+    db_session.flush()
+    app = JobApplication(user_id=test_user.id, job_posting_id=job.id)
+    db_session.add(app)
+    db_session.commit()
+    return str(app.id)
 
 
 def test_stripe_webhook_missing_signature(client):
@@ -59,8 +75,9 @@ def test_stripe_webhook_success_and_idempotency(client, db_session, test_user):
         user_id=test_user.id,
         provider=PaymentProvider.STRIPE,
         provider_transaction_id=session_id,
-        amount=Decimal("29.000"),
-        currency="USD",
+        amount=Decimal("11.50"),
+        currency="AED", purchase_tier="tier_single_unlock_10",
+        vacancy_credits_granted=credits_to_grant,
         credits_granted=credits_to_grant,
         plan_type=PlanType.STARTER,
         status=PaymentStatus.PENDING,
@@ -76,12 +93,13 @@ def test_stripe_webhook_success_and_idempotency(client, db_session, test_user):
             "object": {
                 "id": session_id,
                 "client_reference_id": str(test_user.id),
-                "payment_status": "paid",
+                "payment_status": "paid", "amount_total": 1150, "currency": "aed",
+                "metadata": {"tier": tx.purchase_tier, "user_id": str(tx.user_id), "transaction_id": str(tx.id)},
             }
         },
     }
 
-    with patch("stripe.Webhook.construct_event", return_value=fake_stripe_event):
+    with patch.object(settings, "STRIPE_WEBHOOK_SECRET", "whsec_fixture"), patch("stripe.Webhook.construct_event", return_value=fake_stripe_event):
         # 1st Delivery: Process & Grant
         resp1 = client.post(
             "/api/v1/payments/webhook/stripe",
@@ -224,6 +242,7 @@ def test_tap_webhook_signature_and_auto_unlock_with_headbot_dispatch(client, db_
     tap_payload = {
         "id": tx.provider_transaction_id,
         "status": "CAPTURED",
+        "metadata": {"tier": tx.purchase_tier, "user_id": str(tx.user_id), "transaction_id": str(tx.id), "application_id": str(app.id)},
         "amount": 21.5,
         "currency": "AED",
         "reference": {"transaction": str(tx.id), "gateway": "gw_1", "payment": "pm_1"},
@@ -274,7 +293,7 @@ def test_tap_webhook_signature_and_auto_unlock_with_headbot_dispatch(client, db_
         assert mock_headbot.call_count == 1
 
 
-def test_paddle_checkout_live_and_sandbox_fallback(client, db_session, test_user, auth_headers):
+def test_paddle_checkout_live_and_sandbox_fallback(client, db_session, test_user, auth_headers, owned_application):
     """
     Verifies Paddle checkout & topup creation:
       1. Without live Paddle keys -> cleanly returns mock_paddle checkout URL pointing to flexir-ai.pages.dev.
@@ -328,7 +347,7 @@ def test_paddle_checkout_live_and_sandbox_fallback(client, db_session, test_user
                 "currency": "AED",
                 "credits": 10,
                 "purchase_tier": "tier_bundle_with_manager_20",
-                "application_id": "11111111-1111-1111-1111-111111111111",
+                "application_id": owned_application,
                 "add_manager": True,
             },
         )
@@ -337,11 +356,11 @@ def test_paddle_checkout_live_and_sandbox_fallback(client, db_session, test_user
     assert captured["url"] == "https://sandbox-api.paddle.com/transactions"
     assert captured["json"]["items"] == [{"price_id": "pri_bundle_20", "quantity": 1}]
     assert captured["json"]["custom_data"]["tier"] == "tier_bundle_with_manager_20"
-    assert captured["json"]["custom_data"]["application_id"] == "11111111-1111-1111-1111-111111111111"
+    assert captured["json"]["custom_data"]["application_id"] == owned_application
     assert captured["json"]["custom_data"]["include_manager"] is True
 
 
-def test_paddle_webhook_signature_idempotency_and_fulfillment(client, db_session, test_user, auth_headers):
+def test_paddle_webhook_signature_idempotency_and_fulfillment(client, db_session, test_user, auth_headers, monkeypatch):
     """
     Verifies POST /api/v1/payments/webhook/paddle:
       - Rejects missing/invalid Paddle-Signature with HTTP 400.
@@ -355,6 +374,8 @@ def test_paddle_webhook_signature_idempotency_and_fulfillment(client, db_session
     from enums import ApplicationStatus
     from models import JobApplication, JobPosting
 
+    monkeypatch.setattr(settings, "PADDLE_PRICE_TOPUP_25", "topup_product")
+    monkeypatch.setattr(settings, "PADDLE_PRICE_BUNDLE", "bundle_product")
     # Case A: Wallet top-up (25 credits) + idempotency
     initial_vac = test_user.vacancy_credits or 0
     with patch.object(settings, "PADDLE_API_KEY", ""):
@@ -367,11 +388,14 @@ def test_paddle_webhook_signature_idempotency_and_fulfillment(client, db_session
     topup_tx_id = res_topup.json()["transaction_id"]
 
     paddle_wh_secret = "pdl_ntfset_test_secret_abc123"
-    ts = "1733720000"
+    ts = str(int(time.time()))
     topup_event = {
         "event_type": "transaction.completed",
         "data": {
-            "id": "txn_paddle_topup_001",
+            "id": db_session.get(PaymentTransaction, UUID(topup_tx_id)).provider_transaction_id,
+            "currency_code": "AED",
+            "details": {"totals": {"grand_total": "2650"}},
+            "items": [{"price": {"id": "topup_product"}, "quantity": 1}],
             "status": "completed",
             "custom_data": {
                 "transaction_id": topup_tx_id,
@@ -459,6 +483,9 @@ def test_paddle_webhook_signature_idempotency_and_fulfillment(client, db_session
         "event_type": "transaction.completed",
         "data": {
             "id": unlock_tx.provider_transaction_id,
+            "currency_code": "AED",
+            "details": {"totals": {"grand_total": "2150"}},
+            "items": [{"price": {"id": "bundle_product"}, "quantity": 1}],
             "status": "completed",
             "custom_data": {
                 "transaction_id": str(unlock_tx.id),
@@ -496,7 +523,7 @@ def test_paddle_webhook_signature_idempotency_and_fulfillment(client, db_session
         assert mock_headbot.call_count == 1
 
 
-def test_dodo_checkout_live_and_sandbox_fallback(client, db_session, test_user, auth_headers):
+def test_dodo_checkout_live_and_sandbox_fallback(client, db_session, test_user, auth_headers, owned_application):
     """
     Verifies Dodo Payments checkout & topup creation:
       1. Without live Dodo keys -> cleanly returns mock_dodo checkout URL pointing to flexir-ai.pages.dev.
@@ -548,7 +575,7 @@ def test_dodo_checkout_live_and_sandbox_fallback(client, db_session, test_user, 
                 "currency": "AED",
                 "credits": 10,
                 "purchase_tier": "tier_bundle_with_manager_20",
-                "application_id": "22222222-2222-2222-2222-222222222222",
+                "application_id": owned_application,
                 "add_manager": True,
             },
         )
@@ -557,12 +584,12 @@ def test_dodo_checkout_live_and_sandbox_fallback(client, db_session, test_user, 
     assert captured["url"] == "https://test.dodopayments.com/checkouts"
     assert captured["json"]["product_cart"] == [{"product_id": "pdt_bundle_20", "quantity": 1}]
     assert captured["json"]["metadata"]["tier"] == "tier_bundle_with_manager_20"
-    assert captured["json"]["metadata"]["application_id"] == "22222222-2222-2222-2222-222222222222"
+    assert captured["json"]["metadata"]["application_id"] == owned_application
     assert captured["json"]["metadata"]["include_manager"] == "true"
     assert captured["json"]["return_url"].startswith("https://flexir-ai.pages.dev/dashboard?payment=success")
 
 
-def test_dodo_webhook_standard_webhooks_signature_idempotency_and_fulfillment(client, db_session, test_user, auth_headers):
+def test_dodo_webhook_standard_webhooks_signature_idempotency_and_fulfillment(client, db_session, test_user, auth_headers, monkeypatch):
     """
     Verifies POST /api/v1/payments/webhook/dodo:
       - Rejects missing/invalid Standard Webhooks headers (webhook-id, webhook-timestamp, webhook-signature) with HTTP 400.
@@ -589,6 +616,8 @@ def test_dodo_webhook_standard_webhooks_signature_idempotency_and_fulfillment(cl
             "webhook-signature": f"v1,{digest}",
         }
 
+    monkeypatch.setattr(settings, "DODO_PRODUCT_TOPUP_25", "topup_product")
+    monkeypatch.setattr(settings, "DODO_PRODUCT_BUNDLE", "bundle_product")
     # Case A: Wallet top-up (25 credits) + idempotency
     initial_vac = test_user.vacancy_credits or 0
     with patch.object(settings, "DODO_API_KEY", ""):
@@ -604,6 +633,9 @@ def test_dodo_webhook_standard_webhooks_signature_idempotency_and_fulfillment(cl
         "type": "payment.succeeded",
         "data": {
             "payment_id": "pay_dodo_001",
+            "checkout_session_id": db_session.get(PaymentTransaction, UUID(topup_tx_id)).provider_transaction_id,
+            "total_amount": 2650, "currency": "AED",
+            "product_cart": [{"product_id": "topup_product", "quantity": 1}],
             "status": "succeeded",
             "metadata": {
                 "transaction_id": topup_tx_id,
@@ -613,7 +645,7 @@ def test_dodo_webhook_standard_webhooks_signature_idempotency_and_fulfillment(cl
         },
     }
     raw_topup = py_json.dumps(topup_event).encode("utf-8")
-    headers_topup = sign_dodo("msg_001", "1733730000", raw_topup)
+    headers_topup = sign_dodo("msg_001", str(int(time.time())), raw_topup)
 
     with patch.object(settings, "DODO_WEBHOOK_SECRET", dodo_wh_secret):
         # Missing headers -> 400
@@ -625,7 +657,7 @@ def test_dodo_webhook_standard_webhooks_signature_idempotency_and_fulfillment(cl
                 content=raw_topup,
                 headers={
                     "webhook-id": "msg_001",
-                    "webhook-timestamp": "1733730000",
+                    "webhook-timestamp": str(int(time.time())),
                     "webhook-signature": "v1,invalidbase64sig==",
                 },
             ).status_code
@@ -688,9 +720,11 @@ def test_dodo_webhook_standard_webhooks_signature_idempotency_and_fulfillment(cl
     assert unlock_tx is not None
 
     unlock_event = {
-        "type": "subscription.active",
+        "type": "payment.succeeded",
         "data": {
-            "subscription_id": "sub_dodo_001",
+            "payment_id": "pay_dodo_002", "status": "succeeded",
+            "total_amount": 2150, "currency": "AED",
+            "product_cart": [{"product_id": "bundle_product", "quantity": 1}],
             "checkout_session_id": unlock_tx.provider_transaction_id,
             "metadata": {
                 "transaction_id": str(unlock_tx.id),
@@ -702,7 +736,7 @@ def test_dodo_webhook_standard_webhooks_signature_idempotency_and_fulfillment(cl
         },
     }
     raw_unlock = py_json.dumps(unlock_event).encode("utf-8")
-    headers_unlock = sign_dodo("msg_002", "1733730010", raw_unlock)
+    headers_unlock = sign_dodo("msg_002", str(int(time.time())), raw_unlock)
 
     with patch.object(settings, "DODO_WEBHOOK_SECRET", dodo_wh_secret), \
          patch("bots.head_bot.HeadBot.process_application_ready", return_value=True) as mock_headbot:

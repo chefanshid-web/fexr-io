@@ -63,6 +63,10 @@ def create_checkout(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(exc),
         )
+    except HTTPException:
+        raise
+    except RuntimeError as exc:
+        raise HTTPException(503, "Checkout provider unavailable.") from exc
     except Exception as exc:
         logger.exception(f"Checkout creation failed for user {current_user.id}: {exc}")
         raise HTTPException(
@@ -110,6 +114,10 @@ def create_topup(
             currency=tier_meta.get("currency", "AED"),
             purchase_tier=tier_key,
         )
+    except HTTPException:
+        raise
+    except RuntimeError as exc:
+        raise HTTPException(503, "Checkout provider unavailable.") from exc
     except Exception as exc:
         logger.exception(f"Top-up checkout creation failed for user {current_user.id}: {exc}")
         raise HTTPException(

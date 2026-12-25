@@ -16,6 +16,8 @@ import hashlib
 import json
 import logging
 import uuid
+import time
+from fastapi import HTTPException
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Optional
@@ -203,6 +205,28 @@ class PaymentGateway:
         if not purchase_tier or purchase_tier not in PRICING_TIERS:
             raise ValueError(f"Invalid or unsupported purchase_tier: {purchase_tier!r}")
 
+        if settings.production_billing:
+            key, secret, live = {
+                PaymentProvider.STRIPE: (settings.STRIPE_SECRET_KEY, settings.STRIPE_WEBHOOK_SECRET,
+                                         settings.STRIPE_SECRET_KEY.startswith("sk_live_")),
+                PaymentProvider.TAP: (settings.TAP_API_KEY, settings.TAP_WEBHOOK_SECRET,
+                                      settings.TAP_API_KEY.startswith("sk_live_")),
+                PaymentProvider.PADDLE: (settings.PADDLE_API_KEY, settings.PADDLE_WEBHOOK_SECRET,
+                                         settings.PADDLE_ENVIRONMENT == "production" and self._resolve_paddle_price_id(purchase_tier)),
+                PaymentProvider.DODO: (settings.DODO_API_KEY, settings.DODO_WEBHOOK_SECRET,
+                                       settings.DODO_ENVIRONMENT == "live_mode" and self._resolve_dodo_product_id(purchase_tier)),
+            }[provider]
+            if not live or any(not value.strip() or any(x in value.lower() for x in ("mock", "sandbox", "your_key"))
+                               for value in (key, secret)):
+                raise HTTPException(503, "Live checkout or webhook configuration is missing.")
+        if application_id:
+            app = self.db.query(JobApplication).filter_by(id=uuid.UUID(str(application_id)), user_id=user.id).first()
+            if not app or purchase_tier not in {"tier_single_unlock_10", "tier_bundle_with_manager_20", "tier_manager_addon_10"}:
+                raise ValueError("Invalid application or product")
+            if purchase_tier == "tier_manager_addon_10" and not app.is_unlocked:
+                raise ValueError("Unlock the application before purchasing an add-on")
+            add_manager = purchase_tier != "tier_single_unlock_10"
+
         tier_meta = PRICING_TIERS[purchase_tier]
         plan_type = tier_meta["plan_type"]
         amount = tier_meta["amount"]
@@ -264,6 +288,12 @@ class PaymentGateway:
         else:
             raise ValueError(f"Unsupported provider: {provider}")
 
+        if settings.production_billing and (
+            not tx.provider_transaction_id or not checkout_url or not checkout_url.startswith("https://")
+            or "mock" in checkout_url.lower() or "mock" in tx.provider_transaction_id.lower()
+            or checkout_url.startswith(self._resolve_frontend_base() + "/")
+        ):
+            raise HTTPException(503, "Payment provider did not return a live checkout.")
         return {
             "checkout_url": checkout_url,
             "transaction_id": str(tx.id),
@@ -283,6 +313,7 @@ class PaymentGateway:
         metadata = {
             "transaction_id": str(tx.id),
             "user_id": str(user.id),
+            "tier": tx.purchase_tier,
             "application_id": str(pending_ctx.get("pending_application_id") or ""),
             "add_manager": str(bool(pending_ctx.get("add_manager"))).lower(),
         }
@@ -338,6 +369,8 @@ class PaymentGateway:
                 raise RuntimeError("Stripe checkout session creation failed.") from exc
             logger.warning("Stripe mock/sandbox mode active (no live key configured); returning sandbox checkout URL.")
             # Mock fallback for development when live key is unconfigured
+            if settings.production_billing:
+                raise HTTPException(503, "Live checkout is unavailable.")
             tx.provider_transaction_id = f"cs_mock_{uuid.uuid4().hex[:8]}"
             self.db.commit()
             return f"{frontend_base}/dashboard?mock_payment={tx.id}"
@@ -372,6 +405,7 @@ class PaymentGateway:
             "metadata": {
                 "transaction_id": str(tx.id),
                 "user_id": str(user.id),
+                "tier": tx.purchase_tier,
                 "application_id": str(pending_ctx.get("pending_application_id") or ""),
                 "add_manager": str(bool(pending_ctx.get("add_manager"))).lower(),
             },
@@ -395,6 +429,8 @@ class PaymentGateway:
             logger.warning("Tap mock/sandbox mode active (no live key configured); returning sandbox checkout URL.")
 
         # Fallback redirect for unconfigured sandbox/dev
+        if settings.production_billing:
+            raise HTTPException(503, "Live checkout is unavailable.")
         tx.provider_transaction_id = f"chg_tap_mock_{uuid.uuid4().hex[:8]}"
         self.db.commit()
         return f"{frontend_base}/dashboard?mock_tap={tx.id}"
@@ -468,6 +504,8 @@ class PaymentGateway:
                 raise RuntimeError("Paddle checkout creation failed.") from exc
 
         # Clean sandbox/mock fallback when live Paddle API key or price ID is unset
+        if settings.production_billing:
+            raise HTTPException(503, "Live checkout is unavailable.")
         tx.provider_transaction_id = f"txn_paddle_mock_{uuid.uuid4().hex[:8]}"
         self.db.commit()
         return f"{frontend_base}/dashboard?mock_paddle={tx.id}"
@@ -545,6 +583,8 @@ class PaymentGateway:
                 raise RuntimeError("Dodo checkout creation failed.") from exc
 
         # Clean sandbox/mock fallback when live Dodo API key or product ID is unset
+        if settings.production_billing:
+            raise HTTPException(503, "Live checkout is unavailable.")
         tx.provider_transaction_id = f"dodo_mock_{uuid.uuid4().hex[:8]}"
         self.db.commit()
         return f"{frontend_base}/dashboard?mock_dodo={tx.id}"
@@ -571,14 +611,14 @@ class PaymentGateway:
     def _verify_dodo_signature(raw_body: bytes, headers: dict[str, Any]) -> bool:
         """Verifies Standard Webhooks HMAC-SHA256 signature (webhook-id, webhook-timestamp, webhook-signature)."""
         secret = (settings.DODO_WEBHOOK_SECRET or "").strip()
-        if not secret:
+        if not secret or "mock" in secret.lower():
             return False
 
         lower_headers = {str(k).lower(): str(v) for k, v in (headers or {}).items()}
         wh_id = (lower_headers.get("webhook-id") or "").strip()
         wh_ts = (lower_headers.get("webhook-timestamp") or "").strip()
         wh_sig = (lower_headers.get("webhook-signature") or "").strip()
-        if not wh_id or not wh_ts or not wh_sig:
+        if not wh_id or not wh_sig or not wh_ts.isdecimal() or len(wh_ts) > 12 or abs(time.time() - int(wh_ts)) > 300:
             return False
 
         raw_secret = secret[6:] if secret.startswith("whsec_") else secret
@@ -611,7 +651,7 @@ class PaymentGateway:
             return False
 
         event_type = (event.get("type") or event.get("event_type") or "").strip().lower()
-        if event_type in ("payment.succeeded", "subscription.active"):
+        if event_type == "payment.succeeded":
             data_obj = event.get("data") or {}
             if not isinstance(data_obj, dict):
                 return False
@@ -627,7 +667,7 @@ class PaymentGateway:
             if not provider_tx_id and not fallback_tx_id:
                 return False
             return self._fulfill_payment(
-                provider_tx_id=provider_tx_id,
+                provider=PaymentProvider.DODO, provider_tx_id=provider_tx_id,
                 user_id_str=user_id_str,
                 payload=data_obj,
                 fallback_tx_id=fallback_tx_id,
@@ -639,7 +679,7 @@ class PaymentGateway:
     def _verify_paddle_signature(raw_body: bytes, signature: Optional[str]) -> bool:
         """Verifies Paddle-Signature (ts=...;h1=...) HMAC-SHA256 against PADDLE_WEBHOOK_SECRET."""
         secret = (settings.PADDLE_WEBHOOK_SECRET or "").strip()
-        if not secret or not signature:
+        if not secret or "mock" in secret.lower() or not signature:
             return False
 
         ts_val = ""
@@ -656,7 +696,7 @@ class PaymentGateway:
             elif k == "h1":
                 h1_vals.append(v)
 
-        if not ts_val or not h1_vals:
+        if not h1_vals or not ts_val.isdecimal() or len(ts_val) > 12 or abs(time.time() - int(ts_val)) > 300:
             return False
 
         signed_payload = f"{ts_val}:".encode("utf-8") + raw_body
@@ -693,7 +733,7 @@ class PaymentGateway:
             return self._fulfill_payment(
                 provider_tx_id=provider_tx_id,
                 user_id_str=user_id_str,
-                payload=tx_obj,
+                payload=tx_obj, provider=PaymentProvider.PADDLE,
                 fallback_tx_id=fallback_tx_id,
             )
 
@@ -701,7 +741,7 @@ class PaymentGateway:
 
     def _handle_stripe_webhook(self, raw_body: bytes, signature: Optional[str]) -> bool:
         """Verifies raw bytes and event signature, grants credits idempotently."""
-        if not signature:
+        if not signature or not settings.STRIPE_WEBHOOK_SECRET.strip() or "mock" in settings.STRIPE_WEBHOOK_SECRET.lower():
             logger.warning("Missing stripe-signature")
             return False
 
@@ -719,7 +759,7 @@ class PaymentGateway:
         if event.get("type") == "checkout.session.completed":
             session_data = event["data"]["object"]
             payment_status = session_data.get("payment_status")
-            if payment_status and payment_status not in ("paid", "no_payment_required"):
+            if payment_status != "paid":
                 logger.info(f"Stripe checkout session {session_data.get('id')} status={payment_status}; awaiting settlement.")
                 return True
             provider_tx_id = session_data.get("id")
@@ -728,7 +768,7 @@ class PaymentGateway:
             return self._fulfill_payment(
                 provider_tx_id,
                 client_ref_id,
-                session_data,
+                session_data, provider=PaymentProvider.STRIPE,
                 fallback_tx_id=fallback_tx_id,
             )
 
@@ -792,30 +832,61 @@ class PaymentGateway:
 
         if status_val == "CAPTURED":
             ref_tx = (data.get("reference") or {}).get("transaction") or (data.get("metadata") or {}).get("transaction_id")
-            return self._fulfill_payment(provider_tx_id, None, data, fallback_tx_id=ref_tx)
+            return self._fulfill_payment(provider_tx_id, (data.get("metadata") or {}).get("user_id"),
+                                         data, provider=PaymentProvider.TAP, fallback_tx_id=ref_tx)
 
         return True
 
-    def _fulfill_payment(
-        self,
-        provider_tx_id: Optional[str],
-        user_id_str: Optional[str],
-        payload: dict[str, Any],
-        fallback_tx_id: Optional[str] = None,
-    ) -> bool:
-        """Fulfills target application unlocks (+ 5-file HeadBot dispatch) or wallet credits idempotently."""
-        query = self.db.query(PaymentTransaction).with_for_update()
-        tx = None
-        if provider_tx_id:
-            tx = query.filter(PaymentTransaction.provider_transaction_id == provider_tx_id).first()
-        if not tx and fallback_tx_id:
-            try:
-                tx = query.filter(PaymentTransaction.id == uuid.UUID(str(fallback_tx_id))).first()
-            except ValueError:
-                tx = None
+    def _matches_order(self, tx, data):
+        meta = data.get("custom_data" if tx.provider == PaymentProvider.PADDLE else "metadata")
+        if tx.status == PaymentStatus.PENDING:
+            expected_app = (tx.raw_payload or {}).get("pending_application_id")
+            if isinstance(meta, dict) and (meta.get("application_id") or None) != expected_app:
+                return False
+        if not isinstance(meta, dict) or tx.purchase_tier not in PRICING_TIERS or (
+            meta.get("tier") != tx.purchase_tier or meta.get("user_id") != str(tx.user_id)
+            or meta.get("transaction_id") != str(tx.id)
+        ):
+            return False
+        currency = data.get("currency")
+        total = tx.amount * 100
+        if tx.provider == PaymentProvider.STRIPE:
+            return (data.get("payment_status") == "paid" and data.get("amount_total") == total
+                    and currency == tx.currency.lower() and data.get("id") == tx.provider_transaction_id)
+        if tx.provider == PaymentProvider.TAP:
+            return (data.get("status") == "CAPTURED" and currency == tx.currency
+                    and data.get("id") == tx.provider_transaction_id
+                    and str(data.get("amount", "")).replace(".", "", 1).isdigit()
+                    and Decimal(str(data["amount"])) == tx.amount)
+        if tx.provider == PaymentProvider.PADDLE:
+            items = data.get("items") or []
+            price = self._resolve_paddle_price_id(tx.purchase_tier)
+            return (bool(price) and data.get("status") == "completed" and data.get("currency_code") == tx.currency
+                    and data.get("id") == tx.provider_transaction_id
+                    and data.get("details", {}).get("totals", {}).get("grand_total") == str(int(total))
+                    and len(items) == 1 and items[0].get("quantity") == 1
+                    and items[0].get("price", {}).get("id") == price)
+        cart = data.get("product_cart") or []
+        product = self._resolve_dodo_product_id(tx.purchase_tier)
+        return (bool(product) and data.get("status") == "succeeded" and currency == tx.currency
+                and data.get("checkout_session_id") == tx.provider_transaction_id and bool(data.get("payment_id"))
+                and data.get("total_amount") == total and len(cart) == 1
+                and cart[0].get("quantity") == 1 and cart[0].get("product_id") == product)
 
-        if not tx:
-            logger.error(f"Transaction not found for provider ID {provider_tx_id}")
+    def _fulfill_payment(self, provider_tx_id, user_id_str, payload, fallback_tx_id=None, *, provider):
+        if settings.production_billing and "mock" in str(provider_tx_id).lower():
+            return False
+        if not provider_tx_id or not fallback_tx_id:
+            return False
+        tx = self.db.query(PaymentTransaction).populate_existing().filter_by(
+            provider=provider, provider_transaction_id=provider_tx_id
+        ).with_for_update().first()
+        if not tx or str(tx.id) != fallback_tx_id or str(tx.user_id) != user_id_str:
+            return False
+        try:
+            if not self._matches_order(tx, payload):
+                return False
+        except (ValueError, TypeError, AttributeError, KeyError, IndexError):
             return False
 
         # Idempotency guard: prevent duplicate credit grants or duplicate unlock dispatches
@@ -823,29 +894,15 @@ class PaymentGateway:
             logger.info(f"Transaction {tx.id} already completed. Skipping credit grant.")
             return True
 
-        user = self.db.query(User).filter(User.id == tx.user_id).first()
+        if tx.status != PaymentStatus.PENDING:
+            return False
+        user = self.db.query(User).populate_existing().filter(User.id == tx.user_id).with_for_update().first()
         if not user:
             return False
 
         pending_ctx = dict(tx.raw_payload) if isinstance(tx.raw_payload, dict) else {}
-        payload_meta = (
-            payload.get("custom_data")
-            if isinstance(payload.get("custom_data"), dict)
-            else payload.get("metadata")
-            if isinstance(payload.get("metadata"), dict)
-            else {}
-        )
-        app_id_str = (
-            pending_ctx.get("pending_application_id")
-            or payload_meta.get("application_id")
-            or ""
-        )
-        wants_manager = bool(
-            pending_ctx.get("add_manager")
-            or str(payload_meta.get("add_manager", "")).lower() == "true"
-            or str(payload_meta.get("include_manager", "")).lower() == "true"
-            or tx.purchase_tier in ("tier_bundle_with_manager_20", "tier_manager_addon_10", "tier_contact_1")
-        )
+        app_id_str = pending_ctx.get("pending_application_id")
+        wants_manager = tx.purchase_tier in ("tier_bundle_with_manager_20", "tier_manager_addon_10")
 
         target_app: Optional[JobApplication] = None
         if app_id_str:
@@ -861,6 +918,8 @@ class PaymentGateway:
             except ValueError:
                 target_app = None
 
+        if app_id_str and target_app is None:
+            return False
         if target_app is not None:
             now_utc = datetime.now(timezone.utc)
             if not target_app.is_unlocked:
@@ -876,6 +935,8 @@ class PaymentGateway:
             user.subscription_tier = PlanType.PRO_MONTHLY
             now = datetime.now(timezone.utc)
             current_expiry = user.subscription_expires_at or now
+            if current_expiry.tzinfo is None:
+                current_expiry = current_expiry.replace(tzinfo=timezone.utc)
             base_date = max(now, current_expiry)
             user.subscription_expires_at = base_date + timedelta(days=30)
             logger.info(f"Updated user {user.id} PRO subscription to {user.subscription_expires_at}")
@@ -883,7 +944,7 @@ class PaymentGateway:
             # Grant 20 monthly bonus contact credits
             bonus_contacts = tx.contact_credits_granted if tx.contact_credits_granted > 0 else 20
             credit_service.grant_credits_package(
-                db=self.db,
+                db=self.db, commit=False,
                 user=user,
                 vacancy_amount=0,
                 contact_amount=bonus_contacts,
@@ -897,18 +958,15 @@ class PaymentGateway:
                 profile.cv_unlocked_at = datetime.now(timezone.utc)
                 logger.info(f"Granted CV download entitlement to user {user.id}")
             else:
-                logger.warning(
-                    f"CV download purchase for user {user.id} has no profile row; entitlement not stored."
-                )
+                return False
         else:
             vac_to_grant = tx.vacancy_credits_granted
             cont_to_grant = tx.contact_credits_granted
-            # Fallback for legacy transactions where vacancy_credits_granted is 0
-            if vac_to_grant == 0 and cont_to_grant == 0:
-                vac_to_grant = tx.credits_granted if tx.credits_granted > 0 else 5
+            if not vac_to_grant and not cont_to_grant:
+                return False
 
             credit_service.grant_credits_package(
-                db=self.db,
+                db=self.db, commit=False,
                 user=user,
                 vacancy_amount=vac_to_grant,
                 contact_amount=cont_to_grant,
@@ -916,9 +974,12 @@ class PaymentGateway:
                 reference_id=str(tx.id),
             )
 
-        if provider_tx_id and not tx.provider_transaction_id:
-            tx.provider_transaction_id = provider_tx_id
-        tx.status = PaymentStatus.COMPLETED
+        claimed = self.db.query(PaymentTransaction).filter_by(
+            id=tx.id, status=PaymentStatus.PENDING
+        ).update({"status": PaymentStatus.COMPLETED}, synchronize_session="fetch")
+        if not claimed:
+            self.db.rollback()
+            return False
         tx.completed_at = datetime.now(timezone.utc)
         tx.raw_payload = payload
         record_activity_event(self.db, "payment_succeeded", user_id=user.id)

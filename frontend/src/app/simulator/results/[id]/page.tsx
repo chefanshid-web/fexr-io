@@ -177,6 +177,11 @@ function SimulatorResultsContent() {
     if (params.get("payment") !== "success") return;
     window.history.replaceState({}, "", `/simulator/results/${routeId}`);
     void (async () => {
+      setErrorMsg("Payment pending verification.");
+      if (!(await api.confirmPendingCheckout())) {
+        setErrorMsg("Payment unconfirmed. Check your wallet before retrying.");
+        return;
+      }
       for (let i = 0; i < 6; i += 1) {
         const me = await api.getMe().catch(() => null);
         if (me && (me.contact_credits ?? me.credits ?? 0) >= 1) break;

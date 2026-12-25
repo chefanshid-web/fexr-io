@@ -232,6 +232,7 @@ def grant_credits_package(
     contact_amount: int = 0,
     reason: str = "package_purchase",
     reference_id: Optional[str] = None,
+    *, commit: bool = True,
 ) -> Tuple[int, int]:
     """
     Atomically grants vacancy and/or contact credits to the user account in a single transaction.
@@ -267,7 +268,8 @@ def grant_credits_package(
             reference_id=reference_id,
         ))
 
-    db.commit()
+    if commit:
+        db.commit()
     return (locked_user.vacancy_credits or 0, locked_user.contact_credits or 0)
 
 

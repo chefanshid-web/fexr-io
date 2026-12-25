@@ -83,6 +83,10 @@ class Settings(BaseSettings):
     SMTP_APP_PASSWORD: str = ""
     ENVIRONMENT: str = "development"
 
+    @property
+    def production_billing(self) -> bool:
+        return self.ENVIRONMENT.strip().lower() in {"production", "prod"}
+
     # Payments
     # No mock keys are hardcoded: live vs sandbox mode is driven strictly by env vars.
     # Empty values keep each gateway in explicit mock/sandbox mode.

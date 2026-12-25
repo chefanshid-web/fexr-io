@@ -1806,6 +1806,22 @@ class ApiClient {
     });
   }
 
+  async confirmPendingCheckout(): Promise<boolean> {
+    const id = sessionStorage.getItem("pendingCheckout");
+    if (!id) return false;
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const result = await this.paymentStatus(id).catch(() => null);
+      if (sessionStorage.getItem("pendingCheckout") !== id) return false;
+      if (result?.settled) {
+        sessionStorage.removeItem("pendingCheckout");
+        return true;
+      }
+      if (result?.status === "failed" || result?.status === "refunded") break;
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+    }
+    return false;
+  }
+
   async paymentStatus(id: string) {
     return this.request<{ settled: boolean; status: string }>(`/payments/transactions/${encodeURIComponent(id)}`);
   }

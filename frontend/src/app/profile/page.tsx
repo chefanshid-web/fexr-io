@@ -286,7 +286,11 @@ export default function ProfileViewPage() {
     window.history.replaceState({}, "", "/profile");
 
     (async () => {
-      flashToast("Payment received — confirming your unlock…");
+      flashToast("Payment pending verification.");
+      if (!(await api.confirmPendingCheckout())) {
+        setError("Payment unconfirmed. Check your wallet before retrying.");
+        return;
+      }
       await loadUser();
 
       const pending = readPendingApply();

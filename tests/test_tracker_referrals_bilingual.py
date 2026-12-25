@@ -186,7 +186,10 @@ def test_viral_referral_loop_credits_referrer_once_on_first_free_unlock(client, 
     assert gateway._fulfill_payment(
         tx.provider_transaction_id,
         str(user_b.id),
-        {"event": "checkout.session.completed"},
+        {"id": tx.provider_transaction_id, "payment_status": "paid",
+         "amount_total": int(tx.amount * 100), "currency": "aed",
+         "metadata": {"tier": tx.purchase_tier, "transaction_id": str(tx.id), "user_id": str(tx.user_id)}},
+        provider=tx.provider,
         fallback_tx_id=str(tx.id),
     ) is True
 

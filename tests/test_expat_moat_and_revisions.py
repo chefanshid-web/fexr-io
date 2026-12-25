@@ -373,7 +373,10 @@ def test_option_a_paid_only_referral_reward_unit(db_session):
     assert gateway._fulfill_payment(
         tx.provider_transaction_id,
         str(friend.id),
-        {"event": "checkout.session.completed"},
+        {"id": tx.provider_transaction_id, "payment_status": "paid",
+         "amount_total": int(tx.amount * 100), "currency": "aed",
+         "metadata": {"tier": tx.purchase_tier, "transaction_id": str(tx.id), "user_id": str(tx.user_id)}},
+        provider=tx.provider,
         fallback_tx_id=str(tx.id),
     ) is True
     db_session.refresh(referrer)

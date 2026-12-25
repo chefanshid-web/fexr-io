@@ -50,7 +50,9 @@ def test_cv_download_tier_is_a_one_time_ten_aed_purchase():
     assert tier["contact_credits"] == 0
 
 
-def test_cv_tier_fulfilment_sets_profile_entitlement(db_session, test_user, test_profile):
+def test_cv_tier_fulfilment_sets_profile_entitlement(db_session, test_user, test_profile, monkeypatch):
+    from config import settings
+    monkeypatch.setattr(settings, "DODO_PRODUCT_SINGLE", "cv_product")
     tx = PaymentTransaction(
         user_id=test_user.id,
         provider=PaymentProvider.DODO,
@@ -73,7 +75,11 @@ def test_cv_tier_fulfilment_sets_profile_entitlement(db_session, test_user, test
     assert gateway._fulfill_payment(
         provider_tx_id="pay_cv_test_1",
         user_id_str=str(test_user.id),
-        payload={"status": "succeeded"},
+        provider=tx.provider, fallback_tx_id=str(tx.id),
+        payload={"status": "succeeded", "total_amount": 1000, "currency": "AED",
+                 "checkout_session_id": tx.provider_transaction_id, "payment_id": "pay_123",
+                 "product_cart": [{"product_id": "cv_product", "quantity": 1}],
+                 "metadata": {"tier": tx.purchase_tier, "user_id": str(tx.user_id), "transaction_id": str(tx.id)}},
     )
 
     db_session.refresh(test_profile)

@@ -176,6 +176,13 @@ export default function RecruiterWorkspacePage() {
         }
 
         if (isPaymentSuccess && typeof window !== "undefined") {
+          flash("Payment pending verification.");
+          const settled = await api.confirmPendingCheckout();
+          if (cancelled) return;
+          if (!settled) {
+            setError("Payment unconfirmed. Check your wallet before retrying.");
+            return;
+          }
           let pendingUnlock: string | null = null;
           let pendingJob: string | null = null;
           try {
