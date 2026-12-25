@@ -1806,6 +1806,10 @@ class ApiClient {
     });
   }
 
+  async paymentStatus(id: string) {
+    return this.request<{ settled: boolean; status: string }>(`/payments/transactions/${encodeURIComponent(id)}`);
+  }
+
   async createCheckout(payload: CheckoutPayload): Promise<CheckoutResponse> {
     return this.request<CheckoutResponse>("/payments/checkout", {
       method: "POST",

@@ -385,21 +385,30 @@ export default function DashboardPage() {
     const mockDodo = params.get("mock_dodo");
 
     if (paymentState === "success") {
-      setAppliedJobToast(
-        "Payment confirmed. Your credits and unlocked application bundle are active (email delivery in progress)."
-      );
-      setWalletPulsing(true);
-      const pulseTimer = setTimeout(() => setWalletPulsing(false), 1800);
-      api.getMe().then((u) => setUser(u)).catch(() => {});
-      api.listApplications().then((apps) => setApplications(apps)).catch(() => {});
-      const refreshTimer = setTimeout(() => {
-        api.getMe().then((u) => setUser(u)).catch(() => {});
-        api.listApplications().then((apps) => setApplications(apps)).catch(() => {});
-      }, 2500);
-      window.history.replaceState({}, "", "/dashboard");
+      const id = params.get("tx") || sessionStorage.getItem("pendingCheckout");
+      setAppliedJobToast("Payment pending verification. Credits will update after settlement.");
+      if (!id) return;
+      let stopped = false;
+      let timer: ReturnType<typeof setTimeout>;
+      const verify = async (remaining: number) => {
+        const result = await api.paymentStatus(id).catch(() => null);
+        if (stopped) return;
+        if (result?.settled) {
+          sessionStorage.removeItem("pendingCheckout");
+          window.history.replaceState({}, "", "/dashboard");
+          setAppliedJobToast("Payment confirmed.");
+          api.getMe().then(setUser).catch(() => {});
+          api.listApplications().then(setApplications).catch(() => {});
+        } else if (remaining > 0) {
+          timer = setTimeout(() => verify(remaining - 1), 2500);
+        } else {
+          setAppliedJobToast("Payment unconfirmed. Check your wallet before retrying.");
+        }
+      };
+      void verify(12);
       return () => {
-        clearTimeout(pulseTimer);
-        clearTimeout(refreshTimer);
+        stopped = true;
+        clearTimeout(timer);
       };
     }
 

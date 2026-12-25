@@ -129,7 +129,6 @@ export default function PaymentModal({
   returnPath = null,
   allowedTiers = null,
   onPaymentStart,
-  onSuccess,
 }: PaymentModalProps) {
   const [selectedTier, setSelectedTier] = useState<string>(defaultTier);
   const [loadingProvider, setLoadingProvider] = useState<PaymentProvider | null>(null);
@@ -224,7 +223,7 @@ export default function PaymentModal({
 
       const res = await api.createCheckout(payload);
       if (res?.checkout_url) {
-        if (onSuccess) onSuccess();
+        sessionStorage.setItem("pendingCheckout", res.transaction_id);
         window.location.href = res.checkout_url;
         return;
       } else {

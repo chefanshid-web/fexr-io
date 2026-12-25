@@ -12,7 +12,9 @@ from sqlalchemy.orm import Session
 from api.deps import get_current_user
 from database import get_db
 from enums import PaymentProvider
-from models import User
+from models import User, PaymentTransaction
+from enums import PaymentStatus
+from uuid import UUID
 from schemas import CheckoutRequest, CheckoutResponse, TopUpRequest
 from services.activity_service import record_activity_event
 from services.payment_service import PaymentGateway, PRICING_TIERS
@@ -22,6 +24,17 @@ from decimal import Decimal
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/payments", tags=["Payments"])
+
+
+@router.get("/transactions/{transaction_id}")
+def transaction_status(transaction_id: UUID, current_user: User = Depends(get_current_user),
+                       db: Session = Depends(get_db)):
+    tx = db.query(PaymentTransaction).filter_by(id=transaction_id, user_id=current_user.id).first()
+    if not tx:
+        raise HTTPException(404, "Transaction not found")
+    settled = (tx.status == PaymentStatus.COMPLETED and tx.completed_at is not None
+               and bool(tx.provider_transaction_id) and tx.amount > 0)
+    return {"settled": settled, "status": tx.status.value}
 
 
 @router.post("/checkout", response_model=CheckoutResponse)
