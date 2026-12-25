@@ -172,7 +172,7 @@ def test_expat_filtering_and_enrichment_badges(client, db_session, test_user, te
         "Likely eligible",
         "Needs verification",
     }
-    assert backend_card["eligibility_tier"] in {"likely_eligible", "needs_verification"}
+    assert backend_card["eligibility_tier"] in {"likely_eligible", "uncertain"}
     assert backend_card["visa_feasibility_note"]
     assert backend_card["match_rationale"]
 

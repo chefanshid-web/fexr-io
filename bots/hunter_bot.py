@@ -20,6 +20,7 @@ from bs4 import BeautifulSoup
 import httpx
 
 from config import settings
+from services.gcc_eligibility import evaluate
 from services.enrichment_pipeline import search_apify_jobs
 
 logger = logging.getLogger(__name__)
@@ -1188,6 +1189,7 @@ def enrich_expat_job_listing(
     candidate_skills: Optional[List[str]] = None,
     visa_status: Optional[str] = None,
     nationality: Optional[str] = None,
+    country=None, location=None, years=None, qualifications="",
 ) -> Dict[str, Any]:
     """Enriches a discovered job with live timestamp, expat/visa feasibility, warnings, and match rationale."""
     enriched = dict(job)
@@ -1219,71 +1221,14 @@ def enrich_expat_job_listing(
         warnings.append("Commission-Only Role")
     enriched["warning_flags"] = warnings
 
-    v_norm = (visa_status or "").strip().lower()
-    prefers_inside_uae = any(
-        k in combined_lower
-        for k in (
-            "inside uae", "uae only", "visit visa", "cancelled visa",
-            "available in uae", "currently in uae", "already in dubai",
-            "transferable iqama", "local candidates", "immediate joiner",
-        )
+    target = country or next((code for key, code in _LOCATION_COUNTRY_MAP.items()
+                              if key in str(job.get("location") or "").lower()), None)
+    eligibility_tier, note = evaluate(
+        target, combined_lower if desc else "", nationality, visa_status, location, years,
+        f"{qualifications} {candidate_skills or []}",
     )
-    explicit_sponsorship = any(
-        k in combined_lower
-        for k in (
-            "visa sponsorship", "sponsorship provided", "visa provided",
-            "relocation", "expat", "international candidates", "employment visa",
-        )
-    )
-    is_restricted_role = is_nationalization_restricted(title, desc)
-
-    if is_restricted_role:
-        eligibility_tier = "restricted"
-        badge = "Restricted"
-        if is_gcc_national(nationality):
-            note = "Nationalization quota role; GCC national status matches criteria."
-        else:
-            note = "Nationalization quota role (Emiratisation / Saudization / Nitaqat). GCC nationals prioritized."
-    elif is_gcc_national(nationality):
-        eligibility_tier = "likely_eligible"
-        badge = "Likely eligible"
-        note = "GCC National fast-track; direct onboarding without expat sponsorship."
-    elif explicit_sponsorship:
-        eligibility_tier = "likely_eligible"
-        badge = "Likely eligible"
-        note = "Posting mentions visa sponsorship or relocation support for international applicants."
-    elif prefers_inside_uae:
-        if "visit" in v_norm or "transferable" in v_norm or "golden" in v_norm or "freelance" in v_norm:
-            eligibility_tier = "needs_verification" if warnings else "likely_eligible"
-            badge = "Needs verification" if warnings else "Likely eligible"
-            if "visit" in v_norm:
-                note = "Inside-UAE preference aligns with visit visa; confirm conversion timeline & any role license rules."
-            else:
-                note = "Inside-GCC preference aligns with transferable residency; verify notice period & role requirements."
-        else:
-            eligibility_tier = "needs_verification"
-            badge = "Needs verification"
-            note = "Employer prefers local/inside-GCC availability; state joining notice & relocation flexibility upfront."
-    elif "visit" in v_norm or "transferable" in v_norm or "golden" in v_norm or "freelance" in v_norm:
-        if warnings:
-            eligibility_tier = "needs_verification"
-            badge = "Needs verification"
-            note = f"Inside-GCC residency fits, but check role requirement: {warnings[0]}."
-        else:
-            eligibility_tier = "likely_eligible"
-            badge = "Likely eligible"
-            if "visit" in v_norm:
-                note = "Inside-UAE visit visa enables local onboarding; confirm employer visa transfer."
-            else:
-                note = "Transferable GCC residency aligns with standard local hiring."
-    else:
-        eligibility_tier = "needs_verification"
-        badge = "Needs verification"
-        if "outside" in v_norm or "needs_sponsorship" in v_norm:
-            note = "Sponsorship not explicitly confirmed in posting; verify overseas entry permit support before applying."
-        else:
-            note = "Visa sponsorship terms unstated in posting; confirm eligibility with employer."
-
+    badge = {"likely_eligible": "Likely eligible", "uncertain": "Needs verification",
+             "restricted": "Restricted"}[eligibility_tier]
     enriched["eligibility_tier"] = eligibility_tier
     enriched["expat_eligibility_badge"] = badge
     enriched["visa_feasibility_note"] = note
@@ -1313,6 +1258,7 @@ def search_jobs_for_user(
     is_admin: bool = False,
     mask_links: bool = True,
     search_fn: Optional[Any] = None,
+    years=None, qualifications="",
 ) -> List[Dict[str, Any]]:
     """
     Executes a role-isolated job search for a candidate or proxy profile.
@@ -1346,7 +1292,6 @@ def search_jobs_for_user(
 
     raw_jobs = runner(**call_kwargs)
 
-    allow_national_only = is_gcc_national(nationality)
     filtered_jobs: List[Dict[str, Any]] = []
     for item in raw_jobs:
         comp = re.sub(r"\s+", " ", str(item.get("company_name") or "")).strip()
@@ -1357,19 +1302,16 @@ def search_jobs_for_user(
         explicit_url = item.get("apply_url") or item.get("job_url")
         if not mask_links and not is_valid_real_job(comp, explicit_url):
             continue
-        if not allow_national_only and is_nationalization_restricted(
-            item.get("job_title", ""),
-            item.get("job_description", ""),
-        ):
-            continue
-
         enriched = enrich_expat_job_listing(
             item,
             candidate_role=isolated_query,
             candidate_skills=skills,
             visa_status=visa_status,
-            nationality=nationality,
+            nationality=nationality, country=resolved_country, location=location,
+            years=years, qualifications=qualifications,
         )
+        if enriched["eligibility_tier"] == "restricted" and enriched["visa_feasibility_note"].endswith("nationals only."):
+            continue
         item_wm = enriched.get("work_mode") or "onsite"
         if wm_filter == "onsite" and item_wm != "onsite":
             continue

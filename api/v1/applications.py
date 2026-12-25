@@ -555,6 +555,8 @@ def search_jobs_endpoint(
         except ValueError:
             pass
 
+    from services.ats_preflight import audit_chronology
+    months = audit_chronology(getattr(user_profile, "work_history", None) or []).get("total_experience_months")
     jobs = search_jobs_for_user(
         target_job_title=search_query,
         location=getattr(user_profile, "current_location", None) if user_profile else None,
@@ -568,6 +570,8 @@ def search_jobs_endpoint(
         is_admin=is_admin,
         mask_links=True,
         search_fn=search_jobs,
+        qualifications=str(getattr(user_profile, "education_history", []) or getattr(user_profile, "education", [])),
+        years=months / 12 if months else None,
     )
     enriched_items: List[HunterJobItem] = []
     for job in jobs:

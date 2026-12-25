@@ -977,7 +977,7 @@ class MatchedJobVacancy(BaseModel):
     description_snippet: str
     full_description: str
     hiring_manager_teaser: Optional[str] = None
-    eligibility_tier: Optional[str] = None
+    eligibility_tier: Optional[Literal["likely_eligible", "uncertain", "restricted"]] = None
     expat_eligibility_badge: Optional[str] = None
     visa_feasibility_note: Optional[str] = None
     verified_live_label: Optional[str] = None
@@ -1010,7 +1010,7 @@ class HunterJobItem(BaseModel):
     verified_live_at: Optional[str] = None
     company_careers_url: Optional[str] = None
     verified_live_label: Optional[str] = None
-    eligibility_tier: Optional[str] = None
+    eligibility_tier: Optional[Literal["likely_eligible", "uncertain", "restricted"]] = None
     expat_eligibility_badge: Optional[str] = None
     visa_feasibility_note: Optional[str] = None
     warning_flags: List[str] = Field(default_factory=list)

@@ -1822,7 +1822,7 @@ export default function DashboardPage() {
                                 </span>
                               )}
                               {job.expat_eligibility_badge && (() => {
-                                const tier = job.eligibility_tier || (job.expat_eligibility_badge.toLowerCase().includes("restricted") ? "restricted" : job.expat_eligibility_badge.toLowerCase().includes("likely") ? "likely_eligible" : "needs_verification");
+                                const tier = job.eligibility_tier || (job.expat_eligibility_badge.toLowerCase().includes("restricted") ? "restricted" : job.expat_eligibility_badge.toLowerCase().includes("likely") ? "likely_eligible" : "uncertain");
                                 const badgeClass =
                                   tier === "likely_eligible"
                                     ? "border-[var(--status-verified)]/40 bg-[var(--status-verified)]/12 text-[var(--status-verified)] font-semibold"

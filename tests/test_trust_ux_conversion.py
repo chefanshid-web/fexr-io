@@ -134,7 +134,7 @@ def test_honest_3_tier_eligibility_labels():
         visa_status="inside_uae_visit",
         nationality="Indian",
     )
-    assert verify["eligibility_tier"] == "needs_verification"
+    assert verify["eligibility_tier"] == "uncertain"
     assert verify["expat_eligibility_badge"] == "Needs verification"
 
     restricted = enrich_expat_job_listing(

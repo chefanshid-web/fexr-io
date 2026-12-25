@@ -978,7 +978,7 @@ export interface HunterJob {
   vacancy_status?: "Open" | "Expired" | "Unverified";
   verified_live_at?: string | null;
   verified_live_label?: string | null;
-  eligibility_tier?: "likely_eligible" | "needs_verification" | "restricted" | string | null;
+  eligibility_tier?: "likely_eligible" | "uncertain" | "restricted" | string | null;
   expat_eligibility_badge?: string | null;
   visa_feasibility_note?: string | null;
   warning_flags?: string[];
