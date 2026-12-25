@@ -87,3 +87,7 @@ Completed comprehensive Full-App Audit & Hardening + AI Credibility & Discoverab
 ## 2026-12-26 01:40 [T3 Code]
 Audited the mobile public funnel and confirmed pre-release 404s for ATS, how-it-works, changelog and llms-full.txt. Implemented approved funnel updates covering pricing and checkout fees, sample preview, EN/AR navigation, mobile ATS access, support, loading and role-based sign-in. Verified three generated HTML pages and the public text asset. 247 pytest tests passed. TypeScript, lint and production build passed.
 Files: frontend/src/app/ats-check/page.tsx, frontend/src/app/globals.css, frontend/src/app/layout.tsx, frontend/src/app/login/page.tsx, frontend/src/app/match/layout.tsx, frontend/src/app/match/page.tsx, frontend/src/app/page.tsx, frontend/src/components/GlobalUXWidgets.tsx, frontend/src/components/JourneyStepper.tsx, frontend/src/components/PublicFooter.tsx, frontend/src/components/SamplePackModal.tsx, frontend/src/components/usePublicLanguage.tsx, PROGRESS.md
+
+## 2026-12-26 03:33 [T3 Code]
+Updated mobile checkout copy, controls, support fallback and CV entitlement explanation. Added per-product live gateway discovery sharing the checkout guard and regression coverage. Configuration checks do not certify provider settlement.
+Files: api/v1/payments.py, frontend/src/components/PaymentModal.tsx, frontend/src/lib/api.ts, services/payment_service.py, tests/test_checkout_methods.py, PROGRESS.md

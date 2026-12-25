@@ -26,6 +26,16 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/payments", tags=["Payments"])
 
 
+@router.get("/methods")
+def payment_methods(purchase_tier: str, response: Response):
+    """Expose only configured checkout choices, never credentials or failure details."""
+    response.headers["Cache-Control"] = "no-store"
+    if purchase_tier not in PRICING_TIERS:
+        raise HTTPException(400, "Unknown purchase tier")
+    return {"providers": [p.value for p in (PaymentProvider.DODO, PaymentProvider.STRIPE, PaymentProvider.TAP)
+                          if PaymentGateway.live_checkout_ready(p, purchase_tier)]}
+
+
 @router.get("/transactions/{transaction_id}")
 def transaction_status(transaction_id: UUID, current_user: User = Depends(get_current_user),
                        db: Session = Depends(get_db)):

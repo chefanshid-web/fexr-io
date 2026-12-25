@@ -157,9 +157,35 @@ export default function PaymentModal({
     };
   }, [isOpen, loadingProvider, onClose]);
 
+  const [methods, setMethods] = useState<{ tier: string; providers: string[] } | null>(null);
+  useEffect(() => {
+    let active = true;
+    setError("");
+    setMethods(null);
+    setLoadingProvider(null);
+    if (isOpen) {
+      api.paymentMethods(selectedTier)
+        .then(({ providers }) => {
+          if (active) setMethods({ tier: selectedTier, providers });
+        })
+        .catch(() => {
+          if (active) setMethods({ tier: selectedTier, providers: [] });
+        });
+    }
+    return () => { active = false; };
+  }, [isOpen, selectedTier]);
+
   if (!isOpen) return null;
 
   const currentTier = PRICING_TIERS_CLIENT[selectedTier] || PRICING_TIERS_CLIENT.tier_single_unlock_10;
+  const cvOnly = currentTier.id === "tier_cv_download_10";
+  const choices = [
+    { id: "dodo", name: "Dodo", cards: "Cards, Apple Pay or Google Pay" },
+    { id: "stripe", name: "Stripe", cards: "Cards or Apple Pay" },
+    { id: "tap", name: "Tap", cards: "GCC cards, Mada or KNET" },
+  ] as const;
+  const ready = methods?.tier === currentTier.id;
+  const available = choices.filter(choice => ready && methods?.providers.includes(choice.id));
   const totalWithFee = (currentTier.priceAed + GATEWAY_FEE_AED).toFixed(2);
   const restrictToAllowed = Boolean(allowedTiers && allowedTiers.length > 0);
   const visibleTiers = (restrictToAllowed ? allowedTiers! : Object.keys(PRICING_TIERS_CLIENT))
@@ -173,8 +199,8 @@ export default function PaymentModal({
   const deliverablesForTier = (() => {
     if (currentTier.id === "tier_cv_download_10") {
       return [
-        "Lifetime PDF downloads of your master FLEXIR CV",
-        "Text-pure 1-column ATS layout with zero graphic clutter",
+        "Unlimited PDF downloads of your saved CV",
+        "Single-column, ATS-friendly CV",
       ];
     }
     if (currentTier.id === "tier_contact_1") {
@@ -232,9 +258,8 @@ export default function PaymentModal({
         );
         setLoadingProvider(null);
       }
-    } catch (err) {
-      console.error("Checkout session failed:", err);
-      setError(err instanceof Error ? err.message : "Payment initialization failed. Please try again.");
+    } catch {
+      setError("We couldn't open checkout. Try another payment method or contact support.");
       setLoadingProvider(null);
     }
   };
@@ -252,41 +277,35 @@ export default function PaymentModal({
             <LogoIcon size={24} />
             <div>
               <h3 className="text-base font-bold text-[var(--ink-primary)]">{title}</h3>
-              <p className="font-mono text-[11px] text-[var(--ink-muted)] mt-0.5">
-                FLEXIR.AI · GCC Pricing (AED) · Non-Expiring Credits
+              <p className="font-mono text-xs text-[var(--ink-muted)] mt-0.5">
+                {cvOnly ? "One-time purchase · Unlimited PDF downloads" : "One-time purchase · Prices in AED"}
               </p>
             </div>
           </div>
           <button
             type="button"
-            onClick={onClose}
+            disabled={loadingProvider !== null} onClick={onClose}
             aria-label="Close payment dialog"
             autoFocus
-            className="text-[var(--ink-muted)] hover:text-[var(--ink-primary)] font-bold p-1 transition-colors cursor-pointer"
+            className="text-[var(--ink-muted)] hover:text-[var(--ink-primary)] font-bold min-h-11 min-w-11 shrink-0 transition-colors cursor-pointer"
           >
             ✕
           </button>
         </div>
 
-        {error && (
-          <div
-            role="alert"
-            className="border border-[var(--status-critical)]/45 bg-[var(--status-critical)]/10 text-[var(--ink-primary)] text-xs p-3 rounded-control flex items-center justify-between"
-          >
-            <span>{error}</span>
-            <button type="button" onClick={() => setError("")} className="font-bold ml-2 text-[var(--status-critical)]">
-              ✕
-            </button>
-          </div>
+        {cvOnly && (
+          <p className="text-sm leading-5">
+            This unlocks your standalone CV PDF. Your first application pack is free and does not require this purchase.
+          </p>
         )}
 
         {/* Tiers List */}
         <div className="space-y-2.5" role="group" aria-labelledby="payment-plan-heading">
           <p
             id="payment-plan-heading"
-            className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]"
+            className="font-mono text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]"
           >
-            Select Your Plan or Sprint Pack
+            Your purchase
           </p>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -299,7 +318,7 @@ export default function PaymentModal({
                     key={id}
                     type="button"
                     aria-pressed={isSelected}
-                    onClick={() => setSelectedTier(id)}
+                    disabled={loadingProvider !== null} onClick={() => setSelectedTier(id)}
                     className={`relative text-left p-3.5 rounded-panel border cursor-pointer transition-all ${
                       isSelected
                         ? "border-[var(--accent-brass)] bg-[var(--accent-brass)]/10"
@@ -317,7 +336,7 @@ export default function PaymentModal({
                         {tier.priceAed} AED
                       </div>
                     </div>
-                    <p className="text-[11px] text-[var(--ink-muted)] mt-1 leading-snug">{tier.description}</p>
+                    <p className="text-xs text-[var(--ink-muted)] mt-1 leading-snug">{tier.description}</p>
                   </button>
                 );
               })}
@@ -328,7 +347,7 @@ export default function PaymentModal({
             <button
               type="button"
               aria-pressed={selectedTier === "tier_contact_1"}
-              onClick={() => setSelectedTier("tier_contact_1")}
+              disabled={loadingProvider !== null} onClick={() => setSelectedTier("tier_contact_1")}
               className={`w-full text-left p-3 rounded-panel border cursor-pointer transition-all flex items-center justify-between gap-3 ${
                 selectedTier === "tier_contact_1"
                   ? "border-[var(--accent-brass)] bg-[var(--accent-brass)]/10"
@@ -339,7 +358,7 @@ export default function PaymentModal({
                 <div className="text-xs font-bold text-[var(--ink-primary)]">
                   UAE Line Manager Add-On Only
                 </div>
-                <p className="text-[11px] text-[var(--ink-muted)] mt-0.5">
+                <p className="text-xs text-[var(--ink-muted)] mt-0.5">
                   Direct unlock for Department Head LinkedIn, Domain Email &amp; Outreach Script
                 </p>
               </div>
@@ -352,10 +371,10 @@ export default function PaymentModal({
 
         {/* Included Deliverables Before Checkout */}
         <div className="ledger-recessed rounded-control border hairline p-3 space-y-1.5">
-          <div className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--status-verified)]">
-            Included Before Checkout
+          <div className="font-mono text-xs font-semibold uppercase tracking-wider text-[var(--status-verified)]">
+            What you will receive
           </div>
-          <ul className="space-y-1 text-[11px] text-[var(--ink-muted)]">
+          <ul className="space-y-1 text-xs text-[var(--ink-muted)]">
             {deliverablesForTier.map((item) => (
               <li key={item} className="flex items-start gap-2">
                 <span className="text-[var(--status-verified)] font-bold">✓</span>
@@ -373,7 +392,7 @@ export default function PaymentModal({
               {currentTier.priceAed.toFixed(2)} AED
             </span>
           </div>
-          <div className="flex items-center justify-between text-[var(--ink-muted)] text-[11px]">
+          <div className="flex items-center justify-between text-[var(--ink-muted)] text-xs">
             <span>Payment Processing Fee:</span>
             <span className="font-mono font-semibold tabular-nums">+{GATEWAY_FEE_AED.toFixed(2)} AED</span>
           </div>
@@ -384,7 +403,7 @@ export default function PaymentModal({
                 {totalWithFee} AED
               </span>
             </div>
-            <div className="font-mono text-[var(--status-verified)] font-medium text-[11px] tabular-nums">
+            <div className="font-mono text-[var(--status-verified)] font-medium text-xs tabular-nums">
               {currentTier.id === "tier_unlimited" ? (
                 <span>Unlimited Packs + 20 Contacts/mo</span>
               ) : currentTier.id === "tier_cv_download_10" ? (
@@ -403,60 +422,21 @@ export default function PaymentModal({
           </div>
         </div>
 
-        {/* Payment Buttons */}
-        <div className="space-y-2 pt-1">
-          <button
-            type="button"
-            onClick={() => handleCheckout("dodo")}
-            disabled={loadingProvider !== null}
-            className="brass-cta w-full justify-center py-3 text-xs"
-          >
-            {loadingProvider === "dodo" ? (
-              <>
-                <span className="w-3.5 h-3.5 border-2 border-current border-t-transparent rounded-full animate-spin" />
-                <span>Connecting to Dodo Payments...</span>
-              </>
-            ) : (
-              <span>Pay {totalWithFee} AED with Card / Apple Pay / Google Pay (Dodo)</span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleCheckout("stripe")}
-            disabled={loadingProvider !== null}
-            className="slate-ghost w-full justify-center py-2.5 text-xs"
-          >
-            {loadingProvider === "stripe" ? (
-              <>
-                <span className="w-3.5 h-3.5 border-2 border-current border-t-transparent rounded-full animate-spin" />
-                <span>Connecting to Stripe...</span>
-              </>
-            ) : (
-              <span>Pay {totalWithFee} AED with Card / Apple Pay (Stripe)</span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleCheckout("tap")}
-            disabled={loadingProvider !== null}
-            className="slate-ghost w-full justify-center py-2.5 text-xs"
-          >
-            {loadingProvider === "tap" ? (
-              <>
-                <span className="w-3.5 h-3.5 border-2 border-current border-t-transparent rounded-full animate-spin" />
-                <span>Connecting to Tap Payments...</span>
-              </>
-            ) : (
-              <span>Pay {totalWithFee} AED with GCC Card / Mada / KNET (Tap)</span>
-            )}
-          </button>
+        <div className="space-y-3 pt-1" aria-live="polite">
+          {!ready ? <p>Checking payment options…</p> : available.length === 0 ? (
+            <p role="status">Online payments are temporarily unavailable. Please try again later or contact support.</p>
+          ) : available.map(({ id, name, cards }, index) => (
+            <button key={id} type="button" onClick={() => handleCheckout(id)}
+              disabled={loadingProvider !== null}
+              className={`w-full rounded-xl min-h-11 py-3 px-3 text-sm font-semibold disabled:opacity-60 ${index === 0 ? "bg-[#e4bb72] text-black" : "border border-current"}`}>
+              <span className="block">{loadingProvider === id ? "Opening checkout…" : `Pay ${totalWithFee} AED via ${name}`}</span>
+              <span className="block text-xs font-normal mt-1">{cards}</span>
+            </button>
+          ))}
+          {error && <p role="alert" className="text-sm">{error}</p>}
+          {available.length > 0 && <p className="text-xs text-center">You will finish payment with the selected provider. Options depend on your device and region.</p>}
+          <a className="flex items-center justify-center min-h-11 text-sm underline" href="mailto:flexirjobsuae@gmail.com">Contact support</a>
         </div>
-
-        <p className="font-mono text-[10px] text-center text-[var(--ink-muted)]">
-          256-Bit SSL Encrypted GCC Gateway · Non-expiring credits · 7-day refund policy
-        </p>
       </div>
     </div>
   );

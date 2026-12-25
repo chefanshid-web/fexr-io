@@ -1822,6 +1822,12 @@ class ApiClient {
     return false;
   }
 
+  async paymentMethods(tier: string) {
+    return this.request<{ providers: string[] }>(
+      `/payments/methods?purchase_tier=${encodeURIComponent(tier)}`
+    );
+  }
+
   async paymentStatus(id: string) {
     return this.request<{ settled: boolean; status: string }>(`/payments/transactions/${encodeURIComponent(id)}`);
   }

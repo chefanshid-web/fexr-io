@@ -185,6 +185,25 @@ class PaymentGateway:
         joiner = "&" if "?" in path else "?"
         return f"{frontend_base}{path}{joiner}payment=success"
 
+    @staticmethod
+    def live_checkout_ready(provider: PaymentProvider, purchase_tier: Optional[str]) -> bool:
+        if purchase_tier and purchase_tier not in PRICING_TIERS:
+            return False
+        key, secret, live = {
+            PaymentProvider.STRIPE: (settings.STRIPE_SECRET_KEY, settings.STRIPE_WEBHOOK_SECRET,
+                                     settings.STRIPE_SECRET_KEY.startswith("sk_live_")),
+            PaymentProvider.TAP: (settings.TAP_API_KEY, settings.TAP_WEBHOOK_SECRET,
+                                  settings.TAP_API_KEY.startswith("sk_live_")),
+            PaymentProvider.PADDLE: (settings.PADDLE_API_KEY, settings.PADDLE_WEBHOOK_SECRET,
+                                     settings.PADDLE_ENVIRONMENT == "production" and PaymentGateway._resolve_paddle_price_id(purchase_tier)),
+            PaymentProvider.DODO: (settings.DODO_API_KEY, settings.DODO_WEBHOOK_SECRET,
+                                   settings.DODO_ENVIRONMENT == "live_mode" and PaymentGateway._resolve_dodo_product_id(purchase_tier)),
+        }[provider]
+        if not live or any(not value.strip() or any(x in value.lower() for x in ("mock", "sandbox", "your_key"))
+                           for value in (key, secret)):
+            return False
+        return True
+
     def create_checkout_session(
         self,
         user: User,
@@ -205,20 +224,8 @@ class PaymentGateway:
         if not purchase_tier or purchase_tier not in PRICING_TIERS:
             raise ValueError(f"Invalid or unsupported purchase_tier: {purchase_tier!r}")
 
-        if settings.production_billing:
-            key, secret, live = {
-                PaymentProvider.STRIPE: (settings.STRIPE_SECRET_KEY, settings.STRIPE_WEBHOOK_SECRET,
-                                         settings.STRIPE_SECRET_KEY.startswith("sk_live_")),
-                PaymentProvider.TAP: (settings.TAP_API_KEY, settings.TAP_WEBHOOK_SECRET,
-                                      settings.TAP_API_KEY.startswith("sk_live_")),
-                PaymentProvider.PADDLE: (settings.PADDLE_API_KEY, settings.PADDLE_WEBHOOK_SECRET,
-                                         settings.PADDLE_ENVIRONMENT == "production" and self._resolve_paddle_price_id(purchase_tier)),
-                PaymentProvider.DODO: (settings.DODO_API_KEY, settings.DODO_WEBHOOK_SECRET,
-                                       settings.DODO_ENVIRONMENT == "live_mode" and self._resolve_dodo_product_id(purchase_tier)),
-            }[provider]
-            if not live or any(not value.strip() or any(x in value.lower() for x in ("mock", "sandbox", "your_key"))
-                               for value in (key, secret)):
-                raise HTTPException(503, "Live checkout or webhook configuration is missing.")
+        if settings.production_billing and not self.live_checkout_ready(provider, purchase_tier):
+            raise HTTPException(503, "Live checkout or webhook configuration is missing.")
         if application_id:
             app = self.db.query(JobApplication).filter_by(id=uuid.UUID(str(application_id)), user_id=user.id).first()
             if not app or purchase_tier not in {"tier_single_unlock_10", "tier_bundle_with_manager_20", "tier_manager_addon_10"}:
