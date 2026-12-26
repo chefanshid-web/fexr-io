@@ -13,6 +13,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from config import settings
+import asyncio
+from sqlalchemy import text
 from database import engine
 from models import Base, RefreshToken
 from api.v1.router import api_router
@@ -153,6 +155,22 @@ async def global_exception_handler(request: Request, exc: Exception):
     return response
 
 
+def _probe_database():
+    with engine.connect() as connection:
+        connection.execute(text("SELECT 1")).scalar_one()
+
+
+@app.get("/ready", tags=["System"])
+async def readiness():
+    from fastapi import HTTPException
+
+    try:
+        await asyncio.wait_for(asyncio.to_thread(_probe_database), timeout=3)
+    except Exception:
+        raise HTTPException(503, "Database unavailable") from None
+    return {"status": "ready", "database": "connected"}
+
+
 @app.get("/health", tags=["System"])
 def health_check():
     """Liveness probe plus boolean integration-readiness flags (zero secrets)."""
@@ -163,7 +181,7 @@ def health_check():
     return {
         "status": "healthy",
         "service": settings.PROJECT_NAME,
-        "database": "connected",
+        "database": "unchecked",
         "otp_policy": "direct_recipient_only_v2",
         "connectors": {
             "gemini": bool(gemini_key) and not gemini_key.startswith(("AIzaSy_mock", "test_", "AIzaSyFake")),

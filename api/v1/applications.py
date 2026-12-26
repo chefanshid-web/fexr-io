@@ -2074,10 +2074,15 @@ def unlock_application_bundle(
         or getattr(current_user, "is_superuser", False)
         or getattr(current_user, "role", "") == "admin"
     )
+    # Row-lock User to prevent concurrent free-unlock double-claim race conditions
+    locked_user = db.query(User).populate_existing().filter(User.id == current_user.id).with_for_update().first()
+    if locked_user is not None:
+        current_user = locked_user
+
     app_query = db.query(JobApplication).filter(JobApplication.id == application_id)
     if not is_admin:
         app_query = app_query.filter(JobApplication.user_id == current_user.id)
-    application = app_query.first()
+    application = app_query.populate_existing().with_for_update().first()
     if not application:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Application not found.")
 
@@ -2131,11 +2136,6 @@ def unlock_application_bundle(
             message="Admin Bypass: Application bundle and manager unlocked with 0 AED fee.",
         )
 
-    # Row-lock User to prevent concurrent free-unlock double-claim race conditions
-    locked_user = db.query(User).populate_existing().filter(User.id == current_user.id).with_for_update().first()
-    if locked_user is not None:
-        current_user = locked_user
-
     has_sub = credit_service.has_active_subscription(current_user)
 
     # Check availability before spending a wallet balance on a bundle add-on.
@@ -2162,13 +2162,15 @@ def unlock_application_bundle(
         # Check if user requested manager add-on
         if include_manager:
             if (current_user.contact_credits or 0) >= 1:
-                credit_service.deduct_contact_credits(
+                if not credit_service.deduct_contact_credits(
                     db=db,
                     user=current_user,
                     amount=1,
                     reason="unlock_manager_addon",
-                    reference_id=str(application.id),
-                )
+                    reference_id=str(application.id), commit=False,
+                ):
+                    db.rollback()
+                    raise HTTPException(409, "Credit balance changed. Please retry.")
                 application.has_manager_addon = True
                 application.line_manager_info = contact
                 application.has_unlocked_manager = True
@@ -2242,7 +2244,7 @@ def unlock_application_bundle(
                 user=current_user,
                 amount=1,
                 reason="unlock_manager_addon",
-                reference_id=str(application.id),
+                reference_id=str(application.id), commit=False,
             ):
                 application.has_manager_addon = True
                 application.line_manager_info = contact
@@ -2300,37 +2302,43 @@ def unlock_application_bundle(
         20 if (include_manager and (current_user.contact_credits or 0) < 1) else 10
     )
     if has_sufficient_for_request:
-        credit_service.deduct_vacancy_credits(
+        if not credit_service.deduct_vacancy_credits(
             db=db,
             user=current_user,
             amount=10,
             reason="unlock_application_bundle",
-            reference_id=str(application.id),
-        )
+            reference_id=str(application.id), commit=False,
+        ):
+            db.rollback()
+            raise HTTPException(409, "Credit balance changed. Please retry.")
         application.is_unlocked = True
         application.unlocked_at = datetime.now(timezone.utc)
         application.apply_url = apply_url
 
         if include_manager:
             if (current_user.contact_credits or 0) >= 1:
-                credit_service.deduct_contact_credits(
+                if not credit_service.deduct_contact_credits(
                     db=db,
                     user=current_user,
                     amount=1,
                     reason="unlock_manager_addon",
-                    reference_id=str(application.id),
-                )
+                    reference_id=str(application.id), commit=False,
+                ):
+                    db.rollback()
+                    raise HTTPException(409, "Credit balance changed. Please retry.")
                 application.has_manager_addon = True
                 application.line_manager_info = contact
                 application.has_unlocked_manager = True
             elif user_credits >= 20:  # 10 for job + 10 for manager
-                credit_service.deduct_vacancy_credits(
+                if not credit_service.deduct_vacancy_credits(
                     db=db,
                     user=current_user,
                     amount=10,
                     reason="unlock_manager_addon",
-                    reference_id=str(application.id),
-                )
+                    reference_id=str(application.id), commit=False,
+                ):
+                    db.rollback()
+                    raise HTTPException(409, "Credit balance changed. Please retry.")
                 application.has_manager_addon = True
                 application.line_manager_info = contact
                 application.has_unlocked_manager = True

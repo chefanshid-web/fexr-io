@@ -84,6 +84,33 @@ Completed comprehensive Full-App Audit & Hardening + AI Credibility & Discoverab
 - AI Credibility & Trust Layer (`/llms.txt`, `/llms-full.txt`, `Organization`/`SoftwareApplication`/`FAQPage` JSON-LD, and Gulf Architectural Slate & Brushed Brass public trust pages `/about`, `/how-it-works`, `/privacy`, `/changelog`, `/terms`, `/refund`, `robots.txt`, `sitemap.xml`): `frontend/public/llms.txt`, `frontend/public/llms-full.txt`, `frontend/public/robots.txt`, `frontend/public/sitemap.xml`, `frontend/src/app/layout.tsx`, `frontend/src/app/match/layout.tsx`, `frontend/src/app/match/page.tsx`, `frontend/src/app/page.tsx`, `frontend/src/app/ats-check/page.tsx`, `frontend/src/app/tools/page.tsx`, `frontend/src/app/about/page.tsx`, `frontend/src/app/how-it-works/page.tsx`, `frontend/src/app/privacy/page.tsx`, `frontend/src/app/changelog/page.tsx`, `frontend/src/app/terms/page.tsx`, `frontend/src/app/refund/page.tsx`, `frontend/src/components/PublicHeader.tsx`, `frontend/src/components/PublicFooter.tsx`
 - Security & hardening regression tests: `tests/test_security_and_hardening.py`
 
+
+## 2026-12-25 01:25 [Antigravity]
+Executed P0 #2 (Remove Invented Candidate Qualifications & Require Verified Profile) in isolation (`217 passed, 3 warnings` in `python -u -m pytest -q`; `npx tsc --noEmit`, `npm run lint`, and `npm run build` exit `0` across 25 routes):
+- Backend gate & separate role suggestions: `schemas.py` (`DiscoveryGenerateResponse.suggested_skills`), `api/v1/applications.py` (deleted `domain_defaults` auto-provisioning, added `_suggest_role_skills` display-only helper and `_is_verified_complete_profile` check enforcing structured HTTP `422` `profile_required` with `redirect_to` and `suggested_skills` for all users including `chefanshid@gmail.com` when `candidate_override` is absent; Admin Proxy Mode with `candidate_override` kept at `0 AED`).
+- Frontend `422` handling & dashboard banner: `frontend/src/lib/api.ts` (`ApiStructuredError`, `buildApiError`, `DiscoveryGenerateResponse.suggested_skills`), `frontend/src/app/dashboard/page.tsx` (`profileGateNotice` alert banner linking to `/onboarding` or `/profile` with read-only unverified `suggested_skills` chips).
+- Tests updated & added: `tests/test_admin_cache_and_fees.py`, `tests/test_tracker_referrals_bilingual.py`.
+
+
+## 2026-12-25 01:58 [Antigravity]
+Executed P0 #3 (Stop Artificially Inflated Match Scores & Separate Job Fit vs ATS Coverage) in isolation (`225 passed, 3 warnings` in `python -u -m pytest -q`; `python -m alembic heads` = `e2f3a4b5c6d7 (head)`; `npx tsc --noEmit`, `npm run lint`, and `npm run build` exit `0` across 25 routes):
+- Database, migration & schemas: `models.py` (nullable `JobApplication.fit_score`, `ats_keyword_coverage`, `score_status`), `alembic/versions/e2f3a4b5c6d7_nullable_fit_score_and_status.py`, `schemas.py` (`ScoreStatus`, distinct `job_fit_score` vs `ats_keyword_coverage` and nullable scores across `JobApplicationResponse`, `DiscoveryGenerateResponse`, `MatchedJobVacancy`, `InstantMatchItem`).
+- Scoring engine, APIs & email: `bots/matcher_bot.py` (`compute_job_fit_score`, `recalculate_fit_score`, floor-free `compute_ats_breakdown` & `_evaluate_fit` returning `None` + `insufficient_data` when evidence missing), `bots/prep_bot.py`, `api/v1/applications.py` (removed `confirmed_skills` `max(..., 92)` floor, `or 92` fallbacks, and hardcoded `86..96` vacancy scores), `api/v1/public.py` (removed `82..95` floor in `_build_instant_matches`), `services/email_service.py` (nullable score fallback with `"Insufficient data"` copy).
+- Frontend honest UI rendering: `frontend/src/lib/api.ts`, `frontend/src/app/dashboard/page.tsx`, `frontend/src/app/match/page.tsx`, `frontend/src/app/admin/page.tsx`, `frontend/src/components/profile/ProfileView.tsx`, `frontend/src/app/community/page.tsx`, `frontend/src/app/simulator/page.tsx`.
+- Verification tests: `tests/test_honest_scoring_p03.py` (new, 8 tests), `tests/test_competitive_leapfrog.py`, `tests/test_search_isolation_and_ats_jump.py`.
+
+
+## 2026-12-25 02:47 [Antigravity]
+Executed P0 #4 (Remove Fabricated Hiring-Manager Contacts & Auto-Refund Contact Credit) in isolation (`228 passed, 3 warnings` in `python -u -m pytest -q`; `npx tsc --noEmit`, `npm run lint`, and `npm run build` exit `0` across 25 routes):
+- Removed fabricated manager fallback names/emails/synthetic `/in/...` URLs and exposed explicit `no_verified_contact_found` + `verification_tier` (`source_verified` | `inferred_unverified` | `domain_mx_only` | `unavailable`), `official_careers_url`, and `linkedin_search_url`: `bots/network_bot.py`, `schemas.py`, `api/v1/public.py`.
+- Added idempotent contact credit refund & ledger entry (`manager_contact_unavailable_refund`) across `/unlock-manager` and paid `add_manager` paths with `credit_refunded`: `services/credit_service.py`, `api/v1/applications.py`.
+- Honest UI rendering for `no_verified_contact_found`, credit restoration notices, verification tier badges, official careers & LinkedIn search actions, and hiding broken email/Gmail actions without a verified email: `frontend/src/lib/api.ts`, `frontend/src/app/dashboard/page.tsx`, `frontend/src/app/admin/page.tsx`.
+- Regression & updated tests: `tests/test_no_fake_managers_p04.py` (new, 3 tests), `tests/test_network.py`, `tests/test_zero_api_manager_enrichment.py`, `tests/test_community_and_support.py`, `tests/test_trust_ux_conversion.py`.
+
+## 2026-12-25 06:44 [T3 Code]
+P0 #4 follow-up 708cef2bf40c5387daa38e327b2b9e4c4048a0ae verified contact evidence and official routes, protected last-credit refunds and bundle balances, and restricted email actions. 229 pytest tests passed. TypeScript, lint and build passed.
+Files: api/v1/applications.py, bots/network_bot.py, frontend/src/app/dashboard/page.tsx, services/credit_service.py, tests/test_network.py, tests/test_no_fake_managers_p04.py, tests/test_zero_api_manager_enrichment.py, PROGRESS.md
+
 ## 2026-12-26 01:40 [T3 Code]
 Audited the mobile public funnel and confirmed pre-release 404s for ATS, how-it-works, changelog and llms-full.txt. Implemented approved funnel updates covering pricing and checkout fees, sample preview, EN/AR navigation, mobile ATS access, support, loading and role-based sign-in. Verified three generated HTML pages and the public text asset. 247 pytest tests passed. TypeScript, lint and production build passed.
 Files: frontend/src/app/ats-check/page.tsx, frontend/src/app/globals.css, frontend/src/app/layout.tsx, frontend/src/app/login/page.tsx, frontend/src/app/match/layout.tsx, frontend/src/app/match/page.tsx, frontend/src/app/page.tsx, frontend/src/components/GlobalUXWidgets.tsx, frontend/src/components/JourneyStepper.tsx, frontend/src/components/PublicFooter.tsx, frontend/src/components/SamplePackModal.tsx, frontend/src/components/usePublicLanguage.tsx, PROGRESS.md
@@ -91,3 +118,11 @@ Files: frontend/src/app/ats-check/page.tsx, frontend/src/app/globals.css, fronte
 ## 2026-12-26 03:33 [T3 Code]
 Updated mobile checkout copy, controls, support fallback and CV entitlement explanation. Added per-product live gateway discovery sharing the checkout guard and regression coverage. Configuration checks do not certify provider settlement.
 Files: api/v1/payments.py, frontend/src/components/PaymentModal.tsx, frontend/src/lib/api.ts, services/payment_service.py, tests/test_checkout_methods.py, PROGRESS.md
+
+## 2026-12-26 13:51 [T3 Code]
+Audited FLEXIR.AI b12ce56 with REA and local release checks. 251 tests passed, frontend checks passed. Recorded six findings. Temporary archive removed.
+Files: C:\Projects\scratch\fexr-io\FLEXIR_REA_AUDIT_b12ce56.md, C:\Projects\scratch\fexr-io\REA-b12ce56.json, C:\Projects\scratch\fexr-io\PROGRESS.md
+
+## 2026-12-26 14:05 [T3 Code]
+Addressed all six REA findings locally. Verified PostgreSQL migration, paid/free concurrency, rollback, readiness, pass restrictions, Docker exclusions, frontend checks and REA inventory. 257 tests passed. Hosted CI and provider settlement pending.
+Files: C:\Projects\scratch\fexr-io\.dockerignore, C:\Projects\scratch\fexr-io\Dockerfile, C:\Projects\scratch\fexr-io\PROGRESS.md, C:\Projects\scratch\fexr-io\api\v1\applications.py, C:\Projects\scratch\fexr-io\frontend\src\components\PaymentModal.tsx, C:\Projects\scratch\fexr-io\main.py, C:\Projects\scratch\fexr-io\render.yaml, C:\Projects\scratch\fexr-io\services\credit_service.py, C:\Projects\scratch\fexr-io\services\payment_service.py, C:\Projects\scratch\fexr-io\.github\workflows\release.yml, C:\Projects\scratch\fexr-io\tests\test_release_audit.py, C:\Projects\scratch\fexr-io\FLEXIR_REA_RECHECK.md, C:\Projects\scratch\fexr-io\REA-recheck.json

@@ -56,7 +56,8 @@ def get_balance(db: Session, user_id: UUID) -> int:
 
 
 def deduct_vacancy_credits(
-    db: Session, user: User, amount: int = 1, reason: str = "vacancy_analysis", reference_id: Optional[str] = None
+    db: Session, user: User, amount: int = 1, reason: str = "vacancy_analysis", reference_id: Optional[str] = None,
+    *, commit: bool = True,
 ) -> bool:
     """
     Atomically deducts vacancy credits with a row lock.
@@ -88,7 +89,8 @@ def deduct_vacancy_credits(
         reference_id=reference_id,
     )
     db.add(ledger_entry)
-    db.commit()
+    if commit:
+        db.commit()
     return True
 
 

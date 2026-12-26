@@ -63,7 +63,7 @@ PRICING_TIERS: dict[str, dict[str, Any]] = {
         "contact_credits": 10,
     },
     "tier_unlimited": {
-        "name": "Unlimited Monthly Career Co-Pilot",
+        "name": "Unlimited 30-day pass (one-time payment)",
         "plan_type": PlanType.PRO_MONTHLY,
         "amount": Decimal("99.00"),
         "currency": "AED",
@@ -187,6 +187,8 @@ class PaymentGateway:
 
     @staticmethod
     def live_checkout_ready(provider: PaymentProvider, purchase_tier: Optional[str]) -> bool:
+        if purchase_tier == "tier_unlimited" and provider not in (PaymentProvider.STRIPE, PaymentProvider.TAP):
+            return False
         if purchase_tier and purchase_tier not in PRICING_TIERS:
             return False
         key, secret, live = {
@@ -224,6 +226,8 @@ class PaymentGateway:
         if not purchase_tier or purchase_tier not in PRICING_TIERS:
             raise ValueError(f"Invalid or unsupported purchase_tier: {purchase_tier!r}")
 
+        if purchase_tier == "tier_unlimited" and provider not in (PaymentProvider.STRIPE, PaymentProvider.TAP):
+            raise HTTPException(400, "This pass requires a one-time checkout.")
         if settings.production_billing and not self.live_checkout_ready(provider, purchase_tier):
             raise HTTPException(503, "Live checkout or webhook configuration is missing.")
         if application_id:

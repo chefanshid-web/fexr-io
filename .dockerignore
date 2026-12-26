@@ -16,3 +16,15 @@ Dockerfile*
 docker-compose*
 *.md
 
+
+**/*.env
+**/.env*
+**/*.db
+**/*.db-*
+**/*.sqlite*
+**/node_modules
+**/.next
+**/.vercel
+**/.neon
+**/.agents
+**/REA-*.json

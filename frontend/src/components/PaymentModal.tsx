@@ -85,13 +85,13 @@ export const PRICING_TIERS_CLIENT: Record<string, PricingTierConfig> = {
   },
   tier_unlimited: {
     id: "tier_unlimited",
-    name: "Unlimited Monthly",
+    name: "Unlimited 30-day pass",
     priceAed: 99,
     plan_type: "pro_monthly",
     vacancy_credits: 0,
     contact_credits: 20,
     badge: "Pro Unlimited",
-    description: "Unlimited job applications + 20 Line Manager Unlocks every month",
+    description: "Unlimited job applications for 30 days + 20 Line Manager Unlocks. Pay once. Renew manually.",
   },
   tier_contact_1: {
     id: "tier_contact_1",
@@ -405,7 +405,7 @@ export default function PaymentModal({
             </div>
             <div className="font-mono text-[var(--status-verified)] font-medium text-xs tabular-nums">
               {currentTier.id === "tier_unlimited" ? (
-                <span>Unlimited Packs + 20 Contacts/mo</span>
+                <span>30 days + 20 contacts. No auto-renewal.</span>
               ) : currentTier.id === "tier_cv_download_10" ? (
                 <span>One-time CV export · unlimited PDF downloads</span>
               ) : currentTier.id === "tier_contact_1" ? (
