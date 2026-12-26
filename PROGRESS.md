@@ -126,3 +126,7 @@ Files: C:\Projects\scratch\fexr-io\FLEXIR_REA_AUDIT_b12ce56.md, C:\Projects\scra
 ## 2026-12-26 14:05 [T3 Code]
 Addressed all six REA findings locally. Verified PostgreSQL migration, paid/free concurrency, rollback, readiness, pass restrictions, Docker exclusions, frontend checks and REA inventory. 257 tests passed. Hosted CI and provider settlement pending.
 Files: C:\Projects\scratch\fexr-io\.dockerignore, C:\Projects\scratch\fexr-io\Dockerfile, C:\Projects\scratch\fexr-io\PROGRESS.md, C:\Projects\scratch\fexr-io\api\v1\applications.py, C:\Projects\scratch\fexr-io\frontend\src\components\PaymentModal.tsx, C:\Projects\scratch\fexr-io\main.py, C:\Projects\scratch\fexr-io\render.yaml, C:\Projects\scratch\fexr-io\services\credit_service.py, C:\Projects\scratch\fexr-io\services\payment_service.py, C:\Projects\scratch\fexr-io\.github\workflows\release.yml, C:\Projects\scratch\fexr-io\tests\test_release_audit.py, C:\Projects\scratch\fexr-io\FLEXIR_REA_RECHECK.md, C:\Projects\scratch\fexr-io\REA-recheck.json
+
+## 2026-12-26 15:30 [T3 Code]
+Pushed 851ceca, verified Render readiness and public pages. Fixed hosted test driver selection and isolated mocked scoring from local credentials. Live payment methods empty.
+Files: C:\Projects\scratch\fexr-io\.github\workflows\release.yml, C:\Projects\scratch\fexr-io\tests\test_auth_and_pipeline.py, C:\Projects\scratch\fexr-io\PROGRESS.md

@@ -22,8 +22,10 @@ def test_register_grants_exactly_one_credit(client):
     assert me_resp.json()["credits"] == 1
 
 
-def test_analyze_job_deducts_credit(client, test_user, test_profile, auth_headers, mock_gemini):
+def test_analyze_job_deducts_credit(client, test_user, test_profile, auth_headers, mock_gemini, monkeypatch):
     """Verifies Bot 3 (MatcherBot) deducts 1 credit upon analyzing a JD."""
+    # Exercise the mocked client even on clean runners without local credentials.
+    monkeypatch.setattr("config.settings.GEMINI_API_KEY", "fixture-only")
     initial_credits = test_user.credits  # 5
 
     response = client.post(
