@@ -31,8 +31,8 @@ def test_verify_otp_admin_email_requires_real_emailed_code_and_gets_admin_role(c
     assert data["is_super_admin"] is True
     assert "access_token" in data
 
-def test_verify_otp_regular_gmail_gets_user_role(client):
-    # Seed OTP for regular user
+def test_verify_otp_rejects_regular_gmail_user(client):
+    # Seed OTP for regular user; admin-only OTP policy must still reject it with 403
     code = "123456"
     db = TestingSessionLocal()
     try:
@@ -47,16 +47,19 @@ def test_verify_otp_regular_gmail_gets_user_role(client):
         db.close()
 
     res = client.post("/api/v1/auth/verify-otp", json={"email": "candidate.flexir@gmail.com", "code": code})
-    assert res.status_code == 200, res.text
-    data = res.json()
-    assert data["role"] == "user"
-    assert data["is_admin"] is False
-    assert "access_token" in data
+    assert res.status_code == 403, res.text
+    assert "administrator" in res.json()["detail"].lower()
 
-def test_request_otp_rejects_non_gmail_address(client):
-    res = client.post("/api/v1/auth/request-otp", json={"email": "candidate@yahoo.com"})
-    assert res.status_code == 400
-    assert "gmail" in res.json()["detail"].lower()
+def test_request_otp_rejects_regular_users_and_admin_direct_bypass(client):
+    non_gmail = client.post("/api/v1/auth/request-otp", json={"email": "candidate@yahoo.com"})
+    assert non_gmail.status_code == 403
+
+    gmail = client.post("/api/v1/auth/request-otp", json={"email": "candidate@gmail.com"})
+    assert gmail.status_code == 403
+
+    admin_direct = client.post("/api/v1/auth/request-otp", json={"email": "chefanshid@gmail.com"})
+    assert admin_direct.status_code == 400
+    assert "password" in admin_direct.json()["detail"].lower()
 
 
 def test_send_otp_never_hijacks_user_otp_to_owner_and_falls_back_to_smtp():
@@ -98,51 +101,53 @@ def test_send_otp_never_hijacks_user_otp_to_owner_and_falls_back_to_smtp():
         assert mock_resend.Emails.send.call_args[0][0]["to"] == ["victim.user@gmail.com"]
 
 
-def test_request_otp_production_delivery_failure_returns_503_and_does_not_lock_cooldown(client, db_session):
+def test_admin_otp_delivery_failure_returns_503_and_does_not_lock_retry(client, db_session):
     from unittest.mock import patch
     import api.v1.auth as auth_mod
 
+    admin_user = User(
+        email="chefanshid@gmail.com",
+        hashed_password=get_password_hash("AdminPass123!"),
+        auth_provider="email",
+        role="admin",
+        is_superuser=True,
+        credits=999,
+    )
+    db_session.add(admin_user)
+    db_session.commit()
+
     with patch.object(auth_mod, "send_otp_email", return_value=False):
-        res = client.post("/api/v1/auth/request-otp", json={"email": "blocked.delivery@gmail.com"})
+        res = client.post(
+            "/api/v1/auth/login",
+            json={"email": "chefanshid@gmail.com", "password": "AdminPass123!"},
+        )
         assert res.status_code == 503
         assert "unable to send" in res.json()["detail"].lower()
 
-    # Subsequent retry must NOT hit 429 cooldown from failed delivery
+    # Subsequent retry must succeed and persist exactly one active OTP record
     with patch.object(auth_mod, "send_otp_email", return_value=True):
-        retry_res = client.post("/api/v1/auth/request-otp", json={"email": "blocked.delivery@gmail.com"})
+        retry_res = client.post(
+            "/api/v1/auth/login",
+            json={"email": "chefanshid@gmail.com", "password": "AdminPass123!"},
+        )
         assert retry_res.status_code == 200
-        assert db_session.query(OTPCode).filter(OTPCode.email == "blocked.delivery@gmail.com", OTPCode.is_used == False).count() == 1
+        assert retry_res.json()["requires_otp"] is True
+        assert db_session.query(OTPCode).filter(OTPCode.email == "chefanshid@gmail.com", OTPCode.is_used == False).count() == 1
 
 
-def test_request_otp_respects_x_forwarded_for_per_user_ip(client):
+def test_request_otp_never_sends_email_for_regular_users_behind_proxy(client):
     from unittest.mock import patch
     import api.v1.auth as auth_mod
 
-    auth_mod._ip_rate_limits.clear()
-    with patch.object(auth_mod, "send_otp_email", return_value=True):
-        # Exhaust IP bucket A across distinct emails
-        for i in range(10):
+    with patch.object(auth_mod, "send_otp_email", return_value=True) as mock_send:
+        for ip in ("203.0.113.10", "198.51.100.25"):
             r = client.post(
                 "/api/v1/auth/request-otp",
-                json={"email": f"user.a{i}@gmail.com"},
-                headers={"X-Forwarded-For": "203.0.113.10"},
+                json={"email": "user.blocked@gmail.com"},
+                headers={"X-Forwarded-For": ip},
             )
-            assert r.status_code == 200
-
-        blocked = client.post(
-            "/api/v1/auth/request-otp",
-            json={"email": "user.a10@gmail.com"},
-            headers={"X-Forwarded-For": "203.0.113.10"},
-        )
-        assert blocked.status_code == 429
-
-        # Different user behind Render proxy (different X-Forwarded-For IP) must NOT be blocked
-        other_user = client.post(
-            "/api/v1/auth/request-otp",
-            json={"email": "user.b0@gmail.com"},
-            headers={"X-Forwarded-For": "198.51.100.25"},
-        )
-        assert other_user.status_code == 200
+            assert r.status_code == 403
+        assert not mock_send.called
 
 
 def test_render_env_prevents_silent_mock_otp_success(monkeypatch):

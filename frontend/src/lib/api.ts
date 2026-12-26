@@ -1301,6 +1301,7 @@ class ApiClient {
       "/auth/login/json",
       "/auth/register",
       "/auth/refresh",
+      "/auth/logout",
       "/auth/request-otp",
       "/auth/verify-otp",
       "/auth/google",

@@ -743,7 +743,7 @@ def get_matched_jobs(
         or "GCC Career Candidate"
     )
 
-    items = [dict(v) for v in _GCC_MULTI_INDUSTRY_VACANCIES]
+    items = [{**v, "is_catalog_sample": True} for v in _GCC_MULTI_INDUSTRY_VACANCIES]
     effective_query = (query or "").strip()
     profile_hint = target_title or target_industry
 
@@ -807,6 +807,9 @@ def get_matched_jobs(
         items = [v for v in items if loc in v["location"].lower()]
 
     for item in items:
+        if item.pop("is_catalog_sample", False) and item.get("company_careers_url"):
+            item["source_url"] = item["company_careers_url"]
+            item["verified_live_label"] = "Official Careers Portal (Catalog Sample)"
         _apply_vacancy_scores(item, profile)
 
     vacancies = [MatchedJobVacancy(**item) for item in items]
@@ -885,7 +888,7 @@ def _build_discovery_pack(
         is_complete, redirect_to = _is_verified_complete_profile(profile)
         if not is_complete:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail={
                     "code": "profile_required",
                     "message": "Please complete and verify your career profile before generating a tailored CV or application pack.",
@@ -1176,6 +1179,7 @@ def _build_discovery_pack(
     # Apply unlock billing rules
     is_free_unlock = False
     manager_addon_authorized = False
+    manager_addon_skipped_no_credits = False
     addon_deducted_wallet: Optional[str] = None
     if is_admin:
         is_free_unlock = True
@@ -1198,6 +1202,8 @@ def _build_discovery_pack(
                 application.has_manager_addon = True
                 manager_addon_authorized = True
                 addon_deducted_wallet = "vacancy"
+            else:
+                manager_addon_skipped_no_credits = True
         record_activity_event(
             db,
             "first_pack_generated",
@@ -1486,6 +1492,8 @@ def _build_discovery_pack(
             else (
                 "Admin Bypass: Tailored application package unlocked at 0 AED."
                 if is_admin
+                else "1st Job Application unlocked FREE! Tailored CV, Cover Letter & Prep Pack are ready. Note: Line Manager add-on requires credits or 10 AED checkout and was not included."
+                if is_free_unlock and manager_addon_skipped_no_credits
                 else "1st Job Application unlocked FREE! Tailored CV, Cover Letter & Prep Pack are ready."
                 if is_free_unlock
                 else "Application package generated and unlocked!"
@@ -2065,9 +2073,11 @@ def unlock_application_bundle(
     - Unlock #1 (free_unlocks_used == 0): 100% FREE (0 AED).
       Unlocks ATS CV (PDF + DOCX), Cover Letter (PDF + DOCX with photo),
       Prep Pack PDF, and direct apply_url.
-      Blocks Line Manager add-on unless paid or contact credit available.
-    - Unlock #2 (First Paid): Requires 10 AED direct checkout (or 20 AED if bundled with Line Manager).
-    - Unlock #3+ (Subsequent): Deducts 10 FLEXIR Credits (1 Credit = 1 AED) from user's wallet.
+      Line Manager add-on requires 1 contact credit or 10 AED checkout (+ 1.50 AED fee).
+    - Active Pro Unlimited subscription: Unlocks application bundles without deducting vacancy credits.
+      Line Manager add-on requires 1 contact credit or 10 AED checkout (+ 1.50 AED fee).
+    - Subsequent non-subscription unlocks: Deducts 10 vacancy credits (or 20 with Line Manager add-on
+      when no contact credit is available), or creates a 10 AED / 20 AED checkout (+ 1.50 AED fee).
     """
     is_admin = bool(
         getattr(current_user, "is_admin", False)

@@ -2,7 +2,7 @@ import pytest
 from services.gcc_eligibility import evaluate
 
 
-@pytest.mark.parametrize("code,nat", zip("ae sa qa kw bh om".split(), "Emirati Saudi Qatari Kuwaiti Bahraini Omani".split()))
+@pytest.mark.parametrize("code,nat", list(zip("ae sa qa kw bh om".split(), "Emirati Saudi Qatari Kuwaiti Bahraini Omani".split())))
 def test_country_specific(code, nat):
     jd = f"{nat} nationals only"
     assert evaluate(code, jd, nat)[0] == "likely_eligible"

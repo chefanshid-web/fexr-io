@@ -477,6 +477,8 @@ class PaymentGateway:
         api_url = "https://api.paddle.com/transactions" if is_prod else "https://sandbox-api.paddle.com/transactions"
 
         if paddle_key and not paddle_key.startswith("pdl_mock") and price_id:
+            # Note: Paddle catalog price_id MUST include GATEWAY_FEE_AED (1.50 AED) for AED paid tiers;
+            # _matches_order strictly verifies grand_total == tx.amount * 100.
             headers = {
                 "Authorization": f"Bearer {paddle_key}",
                 "Content-Type": "application/json",
@@ -556,6 +558,8 @@ class PaymentGateway:
         )
 
         if dodo_key and not dodo_key.startswith(("dodo_mock", "mock_")) and product_id:
+            # Note: Dodo catalog product_id MUST include GATEWAY_FEE_AED (1.50 AED) for AED paid tiers;
+            # _matches_order strictly verifies total_amount == tx.amount * 100.
             headers = {
                 "Authorization": f"Bearer {dodo_key}",
                 "Content-Type": "application/json",
@@ -862,26 +866,54 @@ class PaymentGateway:
         currency = data.get("currency")
         total = tx.amount * 100
         if tx.provider == PaymentProvider.STRIPE:
-            return (data.get("payment_status") == "paid" and data.get("amount_total") == total
+            received_amount = data.get("amount_total")
+            if received_amount != total:
+                logger.error(
+                    "Webhook amount mismatch [STRIPE] tx_id=%s tier=%s expected=%s received=%s",
+                    tx.id, tx.purchase_tier, total, received_amount,
+                )
+            return (data.get("payment_status") == "paid" and received_amount == total
                     and currency == tx.currency.lower() and data.get("id") == tx.provider_transaction_id)
         if tx.provider == PaymentProvider.TAP:
+            raw_amount = data.get("amount", "")
+            amount_ok = (
+                str(raw_amount).replace(".", "", 1).isdigit()
+                and Decimal(str(raw_amount)) == tx.amount
+            )
+            if not amount_ok:
+                logger.error(
+                    "Webhook amount mismatch [TAP] tx_id=%s tier=%s expected=%s received=%s",
+                    tx.id, tx.purchase_tier, tx.amount, raw_amount,
+                )
             return (data.get("status") == "CAPTURED" and currency == tx.currency
                     and data.get("id") == tx.provider_transaction_id
-                    and str(data.get("amount", "")).replace(".", "", 1).isdigit()
-                    and Decimal(str(data["amount"])) == tx.amount)
+                    and amount_ok)
         if tx.provider == PaymentProvider.PADDLE:
             items = data.get("items") or []
             price = self._resolve_paddle_price_id(tx.purchase_tier)
+            received_total = data.get("details", {}).get("totals", {}).get("grand_total")
+            expected_total = str(int(total))
+            if received_total != expected_total:
+                logger.error(
+                    "Webhook amount mismatch [PADDLE] tx_id=%s tier=%s expected=%s received=%s (verify catalog includes 1.50 AED gateway fee)",
+                    tx.id, tx.purchase_tier, expected_total, received_total,
+                )
             return (bool(price) and data.get("status") == "completed" and data.get("currency_code") == tx.currency
                     and data.get("id") == tx.provider_transaction_id
-                    and data.get("details", {}).get("totals", {}).get("grand_total") == str(int(total))
+                    and received_total == expected_total
                     and len(items) == 1 and items[0].get("quantity") == 1
                     and items[0].get("price", {}).get("id") == price)
         cart = data.get("product_cart") or []
         product = self._resolve_dodo_product_id(tx.purchase_tier)
+        received_dodo_total = data.get("total_amount")
+        if received_dodo_total != total:
+            logger.error(
+                "Webhook amount mismatch [DODO] tx_id=%s tier=%s expected=%s received=%s (verify catalog includes 1.50 AED gateway fee)",
+                tx.id, tx.purchase_tier, total, received_dodo_total,
+            )
         return (bool(product) and data.get("status") == "succeeded" and currency == tx.currency
                 and data.get("checkout_session_id") == tx.provider_transaction_id and bool(data.get("payment_id"))
-                and data.get("total_amount") == total and len(cart) == 1
+                and received_dodo_total == total and len(cart) == 1
                 and cart[0].get("quantity") == 1 and cart[0].get("product_id") == product)
 
     def _fulfill_payment(self, provider_tx_id, user_id_str, payload, fallback_tx_id=None, *, provider):

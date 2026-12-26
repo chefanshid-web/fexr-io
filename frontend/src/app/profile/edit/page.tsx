@@ -743,8 +743,9 @@ export default function ProfilePage() {
                           </button>
                           <button
                             type="button"
+                            disabled={saving}
                             onClick={() => handleDeleteRole(role.id || String(idx), idx)}
-                            className="px-3 py-1.5 bg-gray-50 hover:bg-red-50 text-gray-600 hover:text-red-600 border border-gray-200 rounded-lg text-[11px] font-medium transition-colors"
+                            className="px-3 py-1.5 bg-gray-50 hover:bg-red-50 text-gray-600 hover:text-red-600 border border-gray-200 rounded-lg text-[11px] font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                           >
                             Delete
                           </button>
@@ -803,8 +804,9 @@ export default function ProfilePage() {
                           </button>
                           <button
                             type="button"
+                            disabled={saving}
                             onClick={() => handleDeleteEducation(item.id || String(idx), idx)}
-                            className="px-3 py-1.5 bg-gray-50 hover:bg-red-50 text-gray-600 hover:text-red-600 border border-gray-200 rounded-lg text-[11px] font-medium transition-colors"
+                            className="px-3 py-1.5 bg-gray-50 hover:bg-red-50 text-gray-600 hover:text-red-600 border border-gray-200 rounded-lg text-[11px] font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                           >
                             Delete
                           </button>
@@ -976,8 +978,8 @@ export default function ProfilePage() {
       )}
 
       {showAddEducationModal && (
-        <div role="dialog" aria-modal="true" aria-label={editingEduId || editingEduIdx !== null ? "Edit education" : "Add education"} className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl w-full max-w-md p-5 space-y-4">
+        <div role="dialog" aria-modal="true" aria-label={editingEduId || editingEduIdx !== null ? "Edit education" : "Add education"} className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl w-full max-w-md max-h-[90vh] overflow-y-auto p-5 space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-gray-900">
                 {editingEduId || editingEduIdx !== null ? "Edit education" : "Add education"}

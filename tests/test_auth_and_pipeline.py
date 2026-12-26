@@ -89,8 +89,48 @@ def test_google_auth_invalid_token(client):
             assert "Invalid or expired" in resp.json()["detail"]
 
 
+def test_google_auth_admin_requires_otp_2fa(client, db_session):
+    """Verifies ADMIN_EMAIL via Google OAuth must complete email OTP 2FA instead of getting a direct JWT."""
+    captured_codes = []
+
+    def mock_send(email, code):
+        captured_codes.append((email, code))
+        return True
+
+    with patch("config.settings.GOOGLE_CLIENT_ID", "mock_client_id"), \
+         patch(
+             "google.oauth2.id_token.verify_oauth2_token",
+             return_value={"email": "chefanshid@gmail.com", "sub": "sub_google_admin_123"},
+         ), \
+         patch("api.v1.auth.send_otp_email", side_effect=mock_send):
+        resp = client.post("/api/v1/auth/google", json={"token": "mock_admin_google_token"})
+        assert resp.status_code == 200, resp.text
+        data = resp.json()
+        assert data["requires_otp"] is True
+        assert data["access_token"] is None
+        assert data["refresh_token"] is None
+        assert data["is_admin"] is True
+        assert data["is_super_admin"] is True
+        assert data["role"] == "admin"
+        assert data["email"] == "chefanshid@gmail.com"
+        assert len(captured_codes) == 1
+        assert captured_codes[0][0] == "chefanshid@gmail.com"
+
+        # Complete 2FA via /auth/verify-otp
+        verify_resp = client.post(
+            "/api/v1/auth/verify-otp",
+            json={"email": "chefanshid@gmail.com", "code": captured_codes[0][1]},
+        )
+        assert verify_resp.status_code == 200, verify_resp.text
+        v_data = verify_resp.json()
+        assert v_data["access_token"]
+        assert v_data["is_admin"] is True
+        assert v_data["is_super_admin"] is True
+        assert v_data["role"] == "admin"
+
+
 def test_otp_flow_request_and_verify(client):
-    """Verifies complete OTP request and verification flow."""
+    """Verifies OTP login is disabled for regular users (admin-only 2FA policy)."""
     captured_codes = []
 
     def mock_send(email, code):
@@ -98,31 +138,19 @@ def test_otp_flow_request_and_verify(client):
         return True
 
     with patch("api.v1.auth.send_otp_email", side_effect=mock_send):
-        # 1. Request OTP
+        # 1. Regular user cannot request passwordless OTP
         req_resp = client.post("/api/v1/auth/request-otp", json={"email": "otp_candidate@gmail.com"})
-        assert req_resp.status_code == 200
-        assert "sent" in req_resp.json()["message"]
-        assert len(captured_codes) == 1
-        email, code = captured_codes[0]
-        assert email == "otp_candidate@gmail.com"
-        assert len(code) == 6
+        assert req_resp.status_code == 403
+        assert len(captured_codes) == 0
 
-        # 2. Verify with wrong code -> 400
-        fail_resp = client.post("/api/v1/auth/verify-otp", json={"email": "otp_candidate@gmail.com", "code": "000000"})
-        assert fail_resp.status_code == 400
+        # 2. Regular user cannot verify OTP
+        verify_resp = client.post("/api/v1/auth/verify-otp", json={"email": "otp_candidate@gmail.com", "code": "123456"})
+        assert verify_resp.status_code == 403
 
-        # 3. Verify with valid code -> 200 and access_token
-        verify_resp = client.post("/api/v1/auth/verify-otp", json={"email": "otp_candidate@gmail.com", "code": code})
-        assert verify_resp.status_code == 200
-        token_data = verify_resp.json()
-        assert "access_token" in token_data
-        token = token_data["access_token"]
-
-        # 4. Verify user authenticated and received 1 welcome credit
-        me_resp = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"})
-        assert me_resp.status_code == 200
-        assert me_resp.json()["email"] == "otp_candidate@gmail.com"
-        assert me_resp.json()["credits"] == 1
+        # 3. Admin cannot bypass password check via /request-otp
+        admin_req = client.post("/api/v1/auth/request-otp", json={"email": "chefanshid@gmail.com"})
+        assert admin_req.status_code == 400
+        assert len(captured_codes) == 0
 
 
 def test_smart_ai_matcher_and_prep_transferable_skills(db_session, test_user, test_profile):

@@ -1,7 +1,7 @@
 // frontend/src/app/dashboard/page.tsx
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { motion } from "motion/react";
@@ -271,6 +271,7 @@ export default function DashboardPage() {
   const [appliedJobToast, setAppliedJobToast] = useState<string | null>(null);
   const [candidateName, setCandidateName] = useState<string>("");
   const [pendingPacksScroll, setPendingPacksScroll] = useState(false);
+  const pollErrorCountRef = useRef(0);
 
   useEffect(() => {
     if (!api.isAuthenticated()) {
@@ -357,7 +358,14 @@ export default function DashboardPage() {
           "all"
         )
           .then((jobs) => setHunterJobs(jobs))
-          .catch((err) => console.warn("Hunter jobs load error:", err));
+          .catch((err) => {
+            console.warn("Hunter jobs load error:", err);
+            setError(
+              err instanceof Error
+                ? err.message
+                : "Failed to load live job matches. Try searching again."
+            );
+          });
       } catch (err: any) {
         const msg = err instanceof Error ? err.message : String(err);
         if (msg.includes("credentials") || msg.includes("token expired") || msg.includes("401")) {
@@ -475,8 +483,14 @@ export default function DashboardPage() {
           const refreshed = await api.getApplicationDetail(selectedApp.id);
           setSelectedApp(refreshed);
         }
+        pollErrorCountRef.current = 0;
       } catch {
-        // Ignore polling errors
+        pollErrorCountRef.current += 1;
+        if (pollErrorCountRef.current === 3) {
+          setAppliedJobToast(
+            "Live status updates are failing due to a network error. Refresh the page if your pack looks stuck."
+          );
+        }
       }
     }, 3000);
 
@@ -2801,9 +2815,12 @@ export default function DashboardPage() {
             role="dialog"
             aria-modal="true"
             aria-label={`${selectedApp.job_posting?.job_title || "Target Application"} Package`}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setSelectedApp(null);
+            }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto"
           >
-            <div className="ledger-panel rounded-panel max-w-4xl w-full max-h-[88vh] flex flex-col shadow-room overflow-hidden">
+            <div className="ledger-panel rounded-panel max-w-4xl w-full max-h-[90vh] flex flex-col shadow-room overflow-y-auto">
               {/* Modal Header */}
               <div className="px-6 py-4 border-b hairline flex items-center justify-between bg-[var(--surface-recessed)]">
                 <div>
@@ -3777,9 +3794,12 @@ ${user?.email?.split("@")[0] || "Candidate"}`;
           role="dialog"
           aria-modal="true"
           aria-label="What Your Pack Includes"
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setPackPreviewTarget(null);
+          }}
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
         >
-          <div className="ledger-panel rounded-panel shadow-room max-w-lg w-full p-6 space-y-4">
+          <div className="ledger-panel rounded-panel shadow-room max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--accent-brass)]">
@@ -3939,14 +3959,16 @@ ${user?.email?.split("@")[0] || "Candidate"}`;
                 </button>
                 <button
                   type="button"
+                  disabled={Boolean(generatingJobId)}
                   onClick={() => {
+                    if (generatingJobId) return;
                     const target = packPreviewTarget;
                     setPackPreviewTarget(null);
                     if (target) handleGenerateApplication(target.job, target.cardIndex);
                   }}
-                  className="brass-cta"
+                  className="brass-cta disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  Confirm &amp; Generate Pack
+                  {generatingJobId ? "Generating..." : "Confirm & Generate Pack"}
                 </button>
               </div>
             </div>
@@ -3967,7 +3989,9 @@ ${user?.email?.split("@")[0] || "Candidate"}`;
               triggerWalletPulse();
             })
             .catch(() => {
-              /* Non-fatal: wallet state refreshes on next mount */
+              setAppliedJobToast(
+                "Payment succeeded, but wallet balance could not refresh. Please reload the page."
+              );
             });
         }}
       />

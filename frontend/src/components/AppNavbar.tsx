@@ -66,20 +66,28 @@ function AppNavbarNav({ pathname }: { pathname: string }) {
 export default function AppNavbar() {
   const pathname = usePathname();
   const [user, setUser] = useState<UserResponse | null>(null);
+  const [loadError, setLoadError] = useState(false);
+  const [retryCount, setRetryCount] = useState(0);
 
   useEffect(() => {
     if (!api.isAuthenticated()) return;
     let active = true;
+    setLoadError(false);
     api
       .getMe()
       .then((me) => {
-        if (active) setUser(me);
+        if (active) {
+          setUser(me);
+          setLoadError(false);
+        }
       })
-      .catch(() => null);
+      .catch(() => {
+        if (active) setLoadError(true);
+      });
     return () => {
       active = false;
     };
-  }, [pathname]);
+  }, [pathname, retryCount]);
 
   const isAdmin = Boolean(user?.is_admin || user?.is_super_admin || user?.role === "admin");
   const isSubscribed = user?.subscription_tier === "pro_monthly";
@@ -109,12 +117,24 @@ export default function AppNavbar() {
         </Suspense>
 
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-          <span
-            title="Vacancy credits for job application packs"
-            className="whitespace-nowrap rounded-control border border-[var(--status-verified)]/30 bg-[var(--status-verified)]/10 px-2.5 py-1 font-mono text-[11px] font-semibold tabular-nums text-[var(--status-verified)]"
-          >
-            {creditsLabel}
-          </span>
+          {!user && loadError ? (
+            <button
+              type="button"
+              onClick={() => setRetryCount((c) => c + 1)}
+              title="Could not load credits — click to retry"
+              aria-label="Could not load credits. Click to retry."
+              className="whitespace-nowrap rounded-control border border-[var(--status-verified)]/30 bg-[var(--status-verified)]/10 px-2.5 py-1 font-mono text-[11px] font-semibold tabular-nums text-[var(--status-verified)] cursor-pointer hover:bg-[var(--status-verified)]/20"
+            >
+              —
+            </button>
+          ) : (
+            <span
+              title="Vacancy credits for job application packs"
+              className="whitespace-nowrap rounded-control border border-[var(--status-verified)]/30 bg-[var(--status-verified)]/10 px-2.5 py-1 font-mono text-[11px] font-semibold tabular-nums text-[var(--status-verified)]"
+            >
+              {creditsLabel}
+            </span>
+          )}
           {isAdmin && (
             <Link
               href="/admin"

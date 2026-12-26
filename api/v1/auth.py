@@ -309,9 +309,9 @@ def request_otp(
     db: Session = Depends(get_db),
 ) -> OTPResponse:
     """
-    Generates a secure 6-digit one-time password (OTP), saves it to the database,
-    and dispatches it to the candidate's email address.
-    Protected by per-email cooldown, per-email window quota, and per-IP rate limiting.
+    OTP verification is restricted strictly to administrator 2FA (dispatched
+    automatically after password sign-in or Google OAuth for ADMIN_EMAIL).
+    Regular users must sign in with email + password or Google OAuth.
     """
     normalized_email = payload.email.lower().strip()
     admin_target = getattr(settings, "ADMIN_EMAIL", "chefanshid@gmail.com").strip().lower()
@@ -320,122 +320,9 @@ def request_otp(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Admin verification code is sent automatically after password sign-in.",
         )
-    if not (normalized_email.endswith("@gmail.com") or normalized_email.endswith("@googlemail.com")):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Please provide a valid Gmail address (@gmail.com) for verification code delivery.",
-        )
-    now = datetime.now(timezone.utc)
-
-    # Rate limiting (exempting configured platform superuser)
-    if normalized_email != admin_target:
-        # 1. Per-IP Rate Limiting (max 10 requests per minute) via bounded sliding window
-        client_ip = _extract_client_ip(request)
-        if client_ip != "unknown":
-            rate_limiter.check(
-                key=f"otp_request_ip:{client_ip}",
-                limit=10,
-                window_seconds=60,
-                detail="Too many verification requests from this network. Please wait a moment before trying again.",
-            )
-    
-        # 2. Per-Email Cooldown Rate Limiting (e.g. 60 seconds)
-        recent_otp = (
-            db.query(OTPCode)
-            .filter(func.lower(OTPCode.email) == func.lower(normalized_email))
-            .order_by(OTPCode.created_at.desc())
-            .first()
-        )
-        if recent_otp and recent_otp.created_at:
-            created_at = recent_otp.created_at
-            if created_at.tzinfo is None:
-                created_at = created_at.replace(tzinfo=timezone.utc)
-            elapsed = (now - created_at).total_seconds()
-            if elapsed < settings.OTP_COOLDOWN_SECONDS:
-                retry_after = max(1, int(settings.OTP_COOLDOWN_SECONDS - elapsed))
-                logger.warning(
-                    f"Rate limit exceeded for OTP request ({normalized_email}): "
-                    f"{elapsed:.1f}s since last request (cooldown: {settings.OTP_COOLDOWN_SECONDS}s)"
-                )
-                raise HTTPException(
-                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                    detail=f"Please wait {retry_after} seconds before requesting another verification code.",
-                    headers={"Retry-After": str(retry_after)},
-                )
-    
-        # 3. Per-Email Window Quota (max 5 requests per 15 minutes)
-        window_start = now - timedelta(minutes=settings.OTP_WINDOW_MINUTES)
-        recent_count = (
-            db.query(OTPCode)
-            .filter(
-                func.lower(OTPCode.email) == func.lower(normalized_email),
-                OTPCode.created_at >= window_start,
-            )
-            .count()
-        )
-        if recent_count >= settings.OTP_MAX_PER_WINDOW:
-            retry_after = settings.OTP_WINDOW_MINUTES * 60
-            logger.warning(
-                f"Rate limit window quota exceeded for OTP request ({normalized_email}): "
-                f"{recent_count} requests in the last {settings.OTP_WINDOW_MINUTES} minutes"
-            )
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail=f"Too many verification code requests. Please wait {settings.OTP_WINDOW_MINUTES} minutes before trying again.",
-                headers={"Retry-After": str(retry_after)},
-            )
-    
-    # Generate 6-digit cryptographic random code
-    code = f"{secrets.randbelow(900000) + 100000}"
-    code_hash = get_password_hash(code)
-    expires_at = now + timedelta(minutes=10)
-
-    # Save new OTP record and send email BEFORE invalidating prior valid OTPs
-    otp_record = OTPCode(
-        email=normalized_email,
-        code_hash=code_hash,
-        expires_at=expires_at,
-        is_used=False,
-    )
-    db.add(otp_record)
-    db.commit()
-
-    # Send OTP email
-    sent_ok = send_otp_email(normalized_email, code)
-    if not sent_ok:
-        # Roll back failed OTP attempt so the user is not locked behind cooldown/quota
-        db.delete(otp_record)
-        db.commit()
-        logger.error(
-            f"OTP delivery failed across all configured providers for {normalized_email}. "
-            "Verify SMTP_USER/SMTP_APP_PASSWORD or a verified RESEND_FROM_EMAIL domain on server."
-        )
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Unable to send verification email right now. Please try again in a minute.",
-        )
-
-    # Invalidate older unused codes only after new OTP has been delivered
-    db.query(OTPCode).filter(
-        func.lower(OTPCode.email) == func.lower(normalized_email),
-        OTPCode.is_used == False,
-        OTPCode.id != otp_record.id,
-    ).update({"is_used": True}, synchronize_session=False)
-    db.commit()
-
-    # In dev mode when real email credentials are not configured, expose dev_otp for instant local login
-    dev_otp_val = None
-    is_prod = getattr(settings, "ENVIRONMENT", "").lower() == "production"
-    has_resend = bool(getattr(settings, "RESEND_API_KEY", "") and not getattr(settings, "RESEND_API_KEY", "").startswith("re_your_key"))
-    has_smtp = bool(getattr(settings, "SMTP_USER", "") and getattr(settings, "SMTP_APP_PASSWORD", ""))
-
-    if not is_prod and not (has_resend or has_smtp):
-        dev_otp_val = code
-
-    return OTPResponse(
-        message="A 6-digit verification code has been sent to your email.",
-        email=normalized_email,
-        dev_otp=dev_otp_val,
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Email OTP sign-in is disabled for regular accounts. Please sign in with email and password or Google.",
     )
 
 
@@ -467,6 +354,13 @@ def verify_otp(
         window_seconds=900,
         detail="Too many failed code attempts for this email. Please wait 15 minutes before trying again.",
     )
+
+    admin_target = getattr(settings, "ADMIN_EMAIL", "chefanshid@gmail.com").strip().lower()
+    if normalized_email != admin_target:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="OTP verification is restricted to administrator 2FA. Please sign in with email and password or Google.",
+        )
 
     # Fetch active, unexpired, unused OTP records for email
     records = (
@@ -501,10 +395,9 @@ def verify_otp(
         raise HTTPException(400, "Invalid or expired OTP code.")
     db.commit()
 
-    # Find or provision user
-    admin_target = getattr(settings, "ADMIN_EMAIL", "chefanshid@gmail.com").lower()
-    is_admin_user = normalized_email == admin_target
-    user_role = "admin" if is_admin_user else "user"
+    # Find or provision admin user
+    is_admin_user = True
+    user_role = "admin"
 
     user = db.query(User).filter(func.lower(User.email) == func.lower(normalized_email)).first()
     is_new_user = user is None

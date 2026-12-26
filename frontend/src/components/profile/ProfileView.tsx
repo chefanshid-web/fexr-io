@@ -126,6 +126,36 @@ export default function ProfileView({
           ? `${Math.floor(credits / 10)} Pack Credit${Math.floor(credits / 10) === 1 ? "" : "s"} ready`
           : "Pack unlock ready";
   const [activeTab, setActiveTab] = useState<"career" | "packs" | "account">("career");
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState("");
+  const [unlockingManagerId, setUnlockingManagerId] = useState<string | null>(null);
+
+  const handleSignOut = async () => {
+    if (signingOut) return;
+    setSigningOut(true);
+    setSignOutError("");
+    try {
+      await api.logout();
+      window.location.href = "/login";
+    } catch (err) {
+      console.error("Sign out failed:", err);
+      setSignOutError("Could not complete sign out. Redirecting to login...");
+      api.clearToken();
+      window.location.href = "/login";
+    } finally {
+      setSigningOut(false);
+    }
+  };
+
+  const handleUnlockManagerClick = async (applicationId: string) => {
+    if (unlockingManagerId === applicationId) return;
+    setUnlockingManagerId(applicationId);
+    try {
+      await Promise.resolve(onUnlockManager(applicationId));
+    } finally {
+      setUnlockingManagerId((current) => (current === applicationId ? null : current));
+    }
+  };
 
   return (
     <main className="ledger-shell min-h-screen overflow-x-clip">
@@ -672,8 +702,9 @@ export default function ProfileView({
                             <div className="flex flex-wrap gap-2">
                               <button
                                 type="button"
+                                disabled={loadingApplicationId === application.id}
                                 onClick={() => onViewDocuments(application.id)}
-                                className="slate-ghost"
+                                className="slate-ghost disabled:opacity-60 disabled:cursor-not-allowed"
                               >
                                 {loadingApplicationId === application.id
                                   ? "Loading..."
@@ -704,12 +735,15 @@ export default function ProfileView({
                               ) : (
                                 <button
                                   type="button"
-                                  onClick={() => onUnlockManager(application.id)}
-                                  className="slate-ghost"
+                                  disabled={unlockingManagerId === application.id}
+                                  onClick={() => handleUnlockManagerClick(application.id)}
+                                  className="slate-ghost disabled:opacity-60 disabled:cursor-not-allowed"
                                 >
-                                  {application.has_unlocked_manager
-                                    ? "Load manager draft"
-                                    : "Unlock manager · 10 AED"}
+                                  {unlockingManagerId === application.id
+                                    ? "Loading..."
+                                    : application.has_unlocked_manager
+                                      ? "Load manager draft"
+                                      : "Unlock manager · 10 AED"}
                                 </button>
                               )}
                             </div>
@@ -811,16 +845,18 @@ export default function ProfileView({
                     </Link>
                     <button
                       type="button"
-                      onClick={() =>
-                        api.logout().then(() => {
-                          window.location.href = "/login";
-                        })
-                      }
-                      className="rounded-control border border-[var(--status-critical)]/35 bg-[var(--status-critical)]/10 px-3.5 py-2 text-xs font-semibold text-[var(--status-critical)] transition-colors duration-150 hover:bg-[var(--status-critical)]/20"
+                      disabled={signingOut}
+                      onClick={handleSignOut}
+                      className="rounded-control border border-[var(--status-critical)]/35 bg-[var(--status-critical)]/10 px-3.5 py-2 text-xs font-semibold text-[var(--status-critical)] transition-colors duration-150 hover:bg-[var(--status-critical)]/20 disabled:opacity-60 disabled:cursor-not-allowed"
                     >
-                      Sign Out
+                      {signingOut ? "Signing out..." : "Sign Out"}
                     </button>
                   </div>
+                  {signOutError && (
+                    <p role="alert" className="mt-2 text-xs text-[var(--status-critical)]">
+                      {signOutError}
+                    </p>
+                  )}
                 </div>
               </section>
             )}

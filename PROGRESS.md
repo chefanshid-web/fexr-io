@@ -130,3 +130,17 @@ Files: C:\Projects\scratch\fexr-io\.dockerignore, C:\Projects\scratch\fexr-io\Do
 ## 2026-12-26 15:30 [T3 Code]
 Pushed 851ceca, verified Render readiness and public pages. Fixed hosted test driver selection and isolated mocked scoring from local credentials. Live payment methods empty.
 Files: C:\Projects\scratch\fexr-io\.github\workflows\release.yml, C:\Projects\scratch\fexr-io\tests\test_auth_and_pipeline.py, C:\Projects\scratch\fexr-io\PROGRESS.md
+
+
+## 2026-12-26 16:55 [Antigravity]
+Created reusable FLEXIR.AI Full-Stack Bug Scanner skill + `/bug-scan` workflow and executed the first strictly READ-ONLY 5-layer scan via `/swarm` (`254 passed, 3 skipped, 0 failed` pytest; `tsc`/`lint`/`build` exit `0`; `alembic heads` single head `e2f3a4b5c6d7`; `15/15` live HTTP `200`; zero app source files modified):
+- Skill & workflow: `.agents/skills/flexir-bug-scanner/SKILL.md`, `.agents/workflows/bug-scan.md`
+- Report (untracked): `FLEXIR_BUG_SCAN_REPORT.md` (`2 Broken / 22 Risk / 14 OK`, 18 prioritized fixes awaiting approval)
+
+
+## 2026-12-26 17:08 [Antigravity]
+Applied and verified ALL 18 fixes from `FLEXIR_BUG_SCAN_REPORT.md` via `/swarm` (`255 passed, 3 skipped, 0 failed, 0 warnings` in pytest; `tsc`/`next lint`/`next build` exit `0` across `25/25` static pages; `24 files changed, 429 insertions(+), 285 deletions(-)`):
+- Auth & OTP 2FA hardening (#3, #4): `api/v1/auth_google.py`, `api/v1/auth.py`, `tests/test_otp_role_routing.py`, `tests/test_auth_and_pipeline.py`, `tests/test_security_and_hardening.py`, `tests/test_tracker_referrals_bilingual.py`
+- Payments, Applications, Hunter, Reviews & Deprecations (#5-#9, #18): `services/payment_service.py`, `api/v1/applications.py`, `bots/hunter_bot.py`, `api/v1/public.py`, `api/v1/admin.py`, `tests/test_p05_gcc.py`
+- Shared Modals, Navbar, ProfileView & API client (#1, #2, #12-#15, #17, #18): `frontend/src/components/SupportModal.tsx`, `frontend/src/components/PaymentModal.tsx`, `frontend/src/components/SamplePackModal.tsx`, `frontend/src/components/AppNavbar.tsx`, `frontend/src/components/GlobalUXWidgets.tsx`, `frontend/src/components/profile/ProfileView.tsx`, `frontend/src/lib/api.ts`
+- Page Error Handling, Double-Submit Guards & Modal Scroll/Close (#10, #11, #14, #16): `frontend/src/app/dashboard/page.tsx`, `frontend/src/app/admin/page.tsx`, `frontend/src/app/profile/edit/page.tsx`, `frontend/src/app/community/page.tsx`

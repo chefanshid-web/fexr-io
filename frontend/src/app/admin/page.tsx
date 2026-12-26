@@ -190,7 +190,11 @@ export default function AdminDashboardPage() {
             loadFailures.push("reviews");
             return [] as UserReviewItem[];
           }),
-          api.adminGetFunnelSummary(30).catch(() => null),
+          api.adminGetFunnelSummary(30).catch((e) => {
+            console.error("Failed to load admin funnel summary:", e);
+            loadFailures.push("funnel");
+            return null;
+          }),
         ]);
 
         setUsers(userList);
@@ -772,10 +776,13 @@ export default function AdminDashboardPage() {
                             {event.user_id && (
                               <button
                                 type="button"
+                                disabled={Boolean(loadingCandidateId)}
                                 onClick={() => void handleOpenCandidateProfile(event.user_id!)}
-                                className="mt-1 text-[10px] font-semibold text-indigo-700 hover:underline"
+                                className="mt-1 text-[10px] font-semibold text-indigo-700 hover:underline disabled:opacity-50 disabled:cursor-not-allowed"
                               >
-                                View read-only profile
+                                {loadingCandidateId === event.user_id
+                                  ? "Loading profile..."
+                                  : "View read-only profile"}
                               </button>
                             )}
                           </td>

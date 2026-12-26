@@ -605,14 +605,18 @@ def admin_proxy_generate_application(
 
 @router.get("/reviews", response_model=List[UserReviewResponse])
 def admin_list_reviews(
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=50, ge=1, le=200),
     admin_user: User = Depends(get_current_admin_user),
     db: Session = Depends(get_db),
 ) -> List[UserReview]:
-    """ADMIN GATE: Lists all candidate reviews with nested replies for moderation."""
+    """ADMIN GATE: Lists candidate reviews with nested replies for moderation."""
     return (
         db.query(UserReview)
         .options(selectinload(UserReview.comments))
         .order_by(UserReview.is_featured.desc(), UserReview.created_at.desc())
+        .offset(skip)
+        .limit(limit)
         .all()
     )
 

@@ -1,7 +1,7 @@
 // frontend/src/components/PaymentModal.tsx
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { api, PaymentProvider, PlanType } from "@/lib/api";
 import { LogoIcon } from "@/components/Logo";
 
@@ -133,6 +133,9 @@ export default function PaymentModal({
   const [selectedTier, setSelectedTier] = useState<string>(defaultTier);
   const [loadingProvider, setLoadingProvider] = useState<PaymentProvider | null>(null);
   const [error, setError] = useState("");
+  const [methodsError, setMethodsError] = useState("");
+  const [methodsAttempt, setMethodsAttempt] = useState(0);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (isOpen && defaultTier && PRICING_TIERS_CLIENT[defaultTier]) {
@@ -140,12 +143,30 @@ export default function PaymentModal({
     }
   }, [isOpen, defaultTier]);
 
-  // Close on ESC + lock background scroll while open (never mid-checkout).
+  // Close on ESC + Tab focus trap + lock background scroll while open (never mid-checkout).
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape" && loadingProvider === null) {
         onClose();
+        return;
+      }
+      if (e.key !== "Tab" || !dialogRef.current) return;
+      const items = dialogRef.current.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), a[href], input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      );
+      if (!items.length) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (!dialogRef.current.contains(document.activeElement)) {
+        e.preventDefault();
+        first.focus();
+      } else if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
       }
     };
     document.addEventListener("keydown", handleKeyDown);
@@ -161,6 +182,7 @@ export default function PaymentModal({
   useEffect(() => {
     let active = true;
     setError("");
+    setMethodsError("");
     setMethods(null);
     setLoadingProvider(null);
     if (isOpen) {
@@ -169,11 +191,14 @@ export default function PaymentModal({
           if (active) setMethods({ tier: selectedTier, providers });
         })
         .catch(() => {
-          if (active) setMethods({ tier: selectedTier, providers: [] });
+          if (active) {
+            setMethods(null);
+            setMethodsError("Could not load payment options. Please try again.");
+          }
         });
     }
     return () => { active = false; };
-  }, [isOpen, selectedTier]);
+  }, [isOpen, selectedTier, methodsAttempt]);
 
   if (!isOpen) return null;
 
@@ -226,6 +251,7 @@ export default function PaymentModal({
   })();
 
   const handleCheckout = async (provider: PaymentProvider) => {
+    if (loadingProvider !== null) return;
     setError("");
     setLoadingProvider(provider);
 
@@ -266,10 +292,14 @@ export default function PaymentModal({
 
   return (
     <div
+      ref={dialogRef}
       className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--surface-base)]/80 backdrop-blur-sm p-4"
       role="dialog"
       aria-modal="true"
       aria-label={title}
+      onClick={(e) => {
+        if (e.target === e.currentTarget && loadingProvider === null) onClose();
+      }}
     >
       <div className="ledger-panel rounded-panel max-w-lg w-full p-6 shadow-2xl border hairline space-y-5 max-h-[90vh] overflow-y-auto">
         <div className="flex items-center justify-between border-b hairline pb-3">
@@ -423,7 +453,18 @@ export default function PaymentModal({
         </div>
 
         <div className="space-y-3 pt-1" aria-live="polite">
-          {!ready ? <p>Checking payment options…</p> : available.length === 0 ? (
+          {methodsError ? (
+            <div role="alert" className="space-y-2">
+              <p className="text-sm">{methodsError}</p>
+              <button
+                type="button"
+                onClick={() => setMethodsAttempt((n) => n + 1)}
+                className="w-full rounded-xl min-h-11 py-2.5 px-3 text-sm font-semibold border border-current cursor-pointer"
+              >
+                Retry
+              </button>
+            </div>
+          ) : !ready ? <p>Checking payment options…</p> : available.length === 0 ? (
             <p role="status">Online payments are temporarily unavailable. Please try again later or contact support.</p>
           ) : available.map(({ id, name, cards }, index) => (
             <button key={id} type="button" onClick={() => handleCheckout(id)}

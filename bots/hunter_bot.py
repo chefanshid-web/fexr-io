@@ -63,13 +63,8 @@ def resolve_job_apply_url(
         return explicit_url.strip()
 
     key = (company_name.strip().lower(), job_title.strip().lower())
-    if key in _JOB_URL_REGISTRY:
+    if key[0] and key[1] and key in _JOB_URL_REGISTRY:
         return _JOB_URL_REGISTRY[key]
-
-    # Partial company/title match in cached registry
-    for (c_name, j_title), url in _JOB_URL_REGISTRY.items():
-        if company_name.strip().lower() in c_name or job_title.strip().lower() in j_title:
-            return url
 
     q = quote_plus(f"{job_title} {company_name}".strip())
     pub_lower = (publisher or "").lower()

@@ -22,6 +22,7 @@ export default function GlobalUXWidgets() {
     return () => clearTimeout(timer);
   }, [coldStartActive]);
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [installing, setInstalling] = useState(false);
   const [showIosInstall, setShowIosInstall] = useState(false);
   const [pwaDismissed, setPwaDismissed] = useState(true);
   const [showHelpMenu, setShowHelpMenu] = useState(false);
@@ -100,13 +101,15 @@ export default function GlobalUXWidgets() {
   };
 
   const handleInstallClick = async () => {
-    if (!deferredPrompt) return;
+    if (!deferredPrompt || installing) return;
+    setInstalling(true);
     try {
       await deferredPrompt.prompt();
-      await deferredPrompt.userChoice.catch(() => null);
-    } catch {
-      // Browser declined or prompt already consumed
+      await deferredPrompt.userChoice;
+    } catch (err) {
+      console.error("PWA install prompt failed:", err);
     } finally {
+      setInstalling(false);
       dismissPwa();
     }
   };
@@ -153,10 +156,11 @@ export default function GlobalUXWidgets() {
             {deferredPrompt && (
               <button
                 type="button"
+                disabled={installing}
                 onClick={handleInstallClick}
-                className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl text-[11px] cursor-pointer"
+                className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl text-[11px] cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
               >
-                Install
+                {installing ? "Installing…" : "Install"}
               </button>
             )}
             <button

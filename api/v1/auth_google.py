@@ -110,7 +110,19 @@ def verify_and_login_google(token: str, db: Session, referral_code: Optional[str
             detail="Account is inactive or disabled.",
         )
 
-    guarantee_superuser_if_admin_email(user, db)
+    admin_target = getattr(settings, "ADMIN_EMAIL", "chefanshid@gmail.com").strip().lower()
+    is_admin_target = normalized_email == admin_target
+    if is_admin_target or user.role == "admin" or user.is_superuser:
+        user = guarantee_superuser_if_admin_email(user, db)
+
+    if is_admin_target:
+        from api.v1.auth import _dispatch_admin_login_otp
+        if is_new_user:
+            record_activity_event(db, "sign_up", user_id=user.id)
+            record_activity_event(db, "signup_completed", user_id=user.id)
+            db.commit()
+        return _dispatch_admin_login_otp(user, db)
+
     record_activity_event(
         db,
         "sign_up" if is_new_user else "sign_in",

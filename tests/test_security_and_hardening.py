@@ -96,16 +96,19 @@ def test_auth_logout_does_not_500_and_revokes_refresh_token(client, db_session, 
 
 
 def test_verify_otp_rate_limits_brute_force(client):
+    from config import settings
+
+    admin_email = getattr(settings, "ADMIN_EMAIL", "chefanshid@gmail.com").strip().lower()
     for i in range(10):
         resp = client.post(
             "/api/v1/auth/verify-otp",
-            json={"email": "victim@gmail.com", "code": f"{100000 + i}"},
+            json={"email": admin_email, "code": f"{100000 + i}"},
         )
         assert resp.status_code == 400
 
     blocked = client.post(
         "/api/v1/auth/verify-otp",
-        json={"email": "victim@gmail.com", "code": "999999"},
+        json={"email": admin_email, "code": "999999"},
     )
     assert blocked.status_code == 429
 

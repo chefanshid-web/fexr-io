@@ -104,23 +104,13 @@ def test_viral_referral_loop_credits_referrer_once_on_first_free_unlock(client, 
     assert ref_code and ref_code.startswith("FX")
     initial_vac_credits = me_a["vacancy_credits"]
 
-    # Referred candidate signs up via OTP using referrer's code
-    db_session.add(
-        OTPCode(
-            email="friend.sara@gmail.com",
-            code_hash=get_password_hash("246810"),
-            expires_at=datetime.now(timezone.utc) + timedelta(minutes=10),
-            is_used=False,
-        )
+    # Referred candidate signs up via email/password using referrer's code
+    reg_b = client.post(
+        "/api/v1/auth/register",
+        json={"email": "friend.sara@gmail.com", "password": "Password123!", "referral_code": ref_code},
     )
-    db_session.commit()
-
-    verify_b = client.post(
-        "/api/v1/auth/verify-otp",
-        json={"email": "friend.sara@gmail.com", "code": "246810", "referral_code": ref_code},
-    )
-    assert verify_b.status_code == 200
-    headers_b = {"Authorization": f"Bearer {verify_b.json()['access_token']}"}
+    assert reg_b.status_code == 201
+    headers_b = {"Authorization": f"Bearer {reg_b.json()['access_token']}"}
 
     # Referrer's referral_count is 1, credits not yet granted before 1st unlock
     me_a_mid = client.get("/api/v1/auth/me", headers=headers_a).json()

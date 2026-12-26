@@ -24,6 +24,7 @@ export default function SupportModal({
   const [statusState, setStatusState] = useState<"idle" | "sending" | "success">("idle");
   const [error, setError] = useState("");
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (isOpen) {
@@ -38,6 +39,24 @@ export default function SupportModal({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape" && statusState !== "sending") {
         onClose();
+        return;
+      }
+      if (e.key !== "Tab" || !dialogRef.current) return;
+      const items = dialogRef.current.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), a[href], input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      );
+      if (!items.length) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (!dialogRef.current.contains(document.activeElement)) {
+        e.preventDefault();
+        first.focus();
+      } else if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
       }
     };
     const prevOverflow = document.body.style.overflow;
@@ -59,7 +78,7 @@ export default function SupportModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (statusState === "sending") return;
+    if (statusState === "sending" || statusState === "success") return;
     const cleanSubject = (subject.trim() || "Candidate Support Request");
     const cleanMessage = message.trim();
     if (cleanSubject.length < 2) {
@@ -98,9 +117,13 @@ export default function SupportModal({
 
   return (
     <div
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-label="Support and Dispute Ticket"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && statusState !== "sending") onClose();
+      }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-in fade-in duration-200"
     >
       <div className="bg-white text-gray-900 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-gray-100 space-y-4 animate-in slide-in-from-bottom-4 duration-300">
@@ -115,8 +138,9 @@ export default function SupportModal({
           <button
             type="button"
             aria-label="Close support dialog"
+            disabled={statusState === "sending"}
             onClick={onClose}
-            className="text-gray-400 hover:text-gray-700 font-bold p-1 hover:scale-105 active:scale-95 transition-transform cursor-pointer"
+            className="text-gray-400 hover:text-gray-700 font-bold p-1 hover:scale-105 active:scale-95 transition-transform cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             ✕
           </button>
@@ -167,15 +191,16 @@ export default function SupportModal({
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
+              disabled={statusState === "sending"}
               onClick={onClose}
-              className="px-4 py-2 border border-gray-300 text-gray-700 rounded-xl text-xs font-semibold hover:bg-gray-50 hover:scale-105 active:scale-95 transition-all"
+              className="px-4 py-2 border border-gray-300 text-gray-700 rounded-xl text-xs font-semibold hover:bg-gray-50 hover:scale-105 active:scale-95 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
             >
               Cancel
             </button>
             <button
               type="submit"
-              disabled={statusState === "sending" || !message.trim()}
-              className={`px-5 py-2 text-white font-bold rounded-xl text-xs shadow-md hover:scale-105 active:scale-95 transition-all flex items-center gap-1.5 cursor-pointer ${
+              disabled={statusState === "sending" || statusState === "success" || !message.trim()}
+              className={`px-5 py-2 text-white font-bold rounded-xl text-xs shadow-md hover:scale-105 active:scale-95 transition-all flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed ${
                 statusState === "success"
                   ? "bg-emerald-600"
                   : "bg-blue-600 hover:bg-blue-700 disabled:bg-blue-300"

@@ -54,6 +54,9 @@ export default function SamplePackModal({
       role="dialog"
       aria-modal="true"
       aria-label="Sample application pack"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
       className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4"
     >
       <div className="bg-white text-gray-900 rounded-3xl border border-gray-200 shadow-2xl max-w-2xl w-full max-h-[calc(100dvh-2rem)] flex flex-col overflow-y-auto animate-in zoom-in-95 duration-200">

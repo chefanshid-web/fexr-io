@@ -11,7 +11,7 @@ import re
 from types import SimpleNamespace
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile, status
 from sqlalchemy.orm import Session
 
 from bots.hunter_bot import derive_company_careers_url, detect_work_mode, search_jobs
@@ -84,7 +84,10 @@ def public_connector_status() -> dict[str, bool]:
 
 
 @router.get("/reviews", response_model=PublicReviewsResponse)
-def get_public_reviews(db: Session = Depends(get_db)) -> PublicReviewsResponse:
+def get_public_reviews(
+    limit: int = Query(default=12, ge=1, le=50),
+    db: Session = Depends(get_db),
+) -> PublicReviewsResponse:
     """
     Returns featured/approved candidate reviews and aggregate rating stats
     for public /match and /login social proof.
@@ -99,9 +102,9 @@ def get_public_reviews(db: Session = Depends(get_db)) -> PublicReviewsResponse:
     avg = round(sum(r.rating for r in all_reviews) / total, 1) if total > 0 else 0.0
     featured = [r for r in all_reviews if r.is_featured]
     if featured:
-        display_reviews = featured[:12]
+        display_reviews = featured[:limit]
     else:
-        display_reviews = [r for r in all_reviews if r.rating >= 4][:12]
+        display_reviews = [r for r in all_reviews if r.rating >= 4][:limit]
 
     return PublicReviewsResponse(
         average_rating=avg,
